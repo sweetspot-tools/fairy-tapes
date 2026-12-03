@@ -19,6 +19,13 @@
 // SilkscreenView::setValueDrawer); NOTES LAYER is only stored. RE-ROLL gives the instance a new seed with the screws
 // and tapes cleared. Behaviour settings go to the instance decor (state v3): display window (DuckScope points), display
 // peaks (peak hold of the LEVEL meters), tempo fallback (used by the processor).
+// Window: 1000 x 470 logical px times the host's content scale factor (IPlugViewContentScaleSupport) times the SIZE of
+// this plug-in's preferences (ui/prefs.h, PillowTalk.prefs, key size=75|90|100|125), read when the view is made; the frame
+// is zoomed by the same factor, so the views keep their logical coordinates. checkSizeConstraint accepts only that size.
+// A new host factor, or a new SIZE chosen on the back, while the views are shown asks the host for the new window
+// (IPlugFrame::resizeView); if the host refuses, the window keeps its size and zoom (SIZE: the choice is still saved and
+// applies the next time the editor is made). open() reads the other preferences again, never SIZE. Model: Deep Throat's
+// and Happy Ending's editors.
 #pragma once
 
 #include "params.h"
@@ -41,6 +48,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -69,12 +77,13 @@ namespace FairyTapes::PillowTalk::Ui {
 class DuckScope;
 class TapeView;
 struct EditorPreview;   // offscreen render tool (tools/render_editor.cpp)
+struct EditorTest;      // editor tests without a window (tests/test_editor.cpp)
 
 class Editor : public Steinberg::Vst::VSTGUIEditor,
                public Steinberg::IPlugViewContentScaleSupport,
                public VSTGUI::IControlListener {
 public:
-  // Logical size; the window is this times the host's content scale factor.
+  // Logical size; the window is this times the host's content scale factor times the SIZE of the preferences.
   static constexpr int kWidth = kEditorWidth;
   static constexpr int kHeight = kEditorHeight;
 
@@ -92,7 +101,7 @@ public:
   void beginEdit(int32_t) override {}
   void endEdit(int32_t) override {}
 
-  // IPlugView: fixed logical size, scaled by the content scale factor.
+  // IPlugView: fixed logical size, scaled by the content scale factor and SIZE; only that size is accepted.
   Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString type) override;
   Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect* rect) override;
 
@@ -127,7 +136,11 @@ public:
 
 private:
   friend struct EditorPreview;
+  friend struct EditorTest;
 
+  // Both sides of the panel in `host` (the frame; the tests pass a container): the front with the views, the hidden back
+  // and the turn between them, its snapshots at the window's zoom.
+  void createSides(VSTGUI::CViewContainer* host);
   void createViews(VSTGUI::CViewContainer* parent);
   void watchParameters();
   void unwatchParameters();
@@ -162,8 +175,25 @@ private:
   void changeSetting(int key, int index);
   void reroll();
   void applyBackWear();
+  // Reads the preferences in `file` (any problem: the defaults) and applies them; with `withSize` also SIZE (the window).
+  // The constructor passes prefsPath() with SIZE; open() reads the rest again (reloadAppearanceOnOpen). Choices made on
+  // the back are written to `file`.
+  void loadAppearance(const std::filesystem::path& file, bool withSize = true);
+  // The preferences again when the view opens: Wear and the fonts may have changed in another instance since this editor
+  // was made; SIZE is not read again (the host was told the window size, it changes only from the back).
+  void reloadAppearanceOnOpen();
+  // The window for a host factor and a SIZE: the reported size (setRect), the frame's zoom and, while the views are
+  // shown, a request to the host (IPlugFrame::resizeView). The host may refuse: then everything stays as it was and false
+  // is returned (scale_ and size_ are only changed when it returns true).
+  bool applyWindowSize(double scale, EditorSize size);
+  // SIZE chosen on the back: shown as selected, the window asked for when it differs from the one the editor has (a
+  // refused one stays in the preferences and applies the next time the editor is made).
+  void setSize(EditorSize size);
+  PixelSize windowSize() const { return scaledEditorSize(scale_, size_); }
 
   double scale_ = 1.0;  // sanitized content scale factor
+  EditorSize size_ = EditorSize::S100;   // the SIZE the window has (prefs_.size may be ahead of it when the host refused)
+  std::filesystem::path prefsFile_;      // where the preferences were read and the back's choices are written
   FairyTapes::Ui::Skin skin_;
   std::array<FairyTapes::Ui::NormalizedControl*, kNumParams> controls_{};  // views are owned by the frame
   DuckScope* scope_ = nullptr;
@@ -177,7 +207,7 @@ private:
   FairyTapes::Ui::TextLink* backLink_ = nullptr;     // "BACK ->" in the header
   FairyTapes::Ui::PanelFlip flip_;
   int backTab_ = 0;                                  // the back's tab, kept while the editor lives
-  Prefs prefs_;                                      // the user preferences, as loaded at open and changed on the back
+  Prefs prefs_;                                      // the user preferences, as loaded and changed on the back
   bool handwrittenValues_ = true;
   Behaviour behaviour_;                              // the decor's behaviour settings, as last seen
   VSTGUI::CTextEdit* tapeEdit_ = nullptr;

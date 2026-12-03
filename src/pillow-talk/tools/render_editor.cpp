@@ -2,7 +2,7 @@
 //   pillow_talk_render out.png [bypass] [sync] [meters] [scope] [wear=off|light|heavy] [seed=<n>] [no-grain]
 //                      [text=<s>] [text1..text6=<s>] [font=zeyada|rocksalt|homemade] [screw1..screw4=<deg>]
 //                      [values=standard|tape] [window=3|6|12] [peaks=off|1.5|3] [back] [tab=settings|routing|credits]
-//                      [flip=<0..1>] [cycles=<n>]
+//                      [flip=<0..1>] [cycles=<n>] [size=75|90|100|125]
 // The seed and the tape texts go through the controller's decor (as a stored state would): text= writes on every tape
 // slot, textN= on slot N-1 (only the slots the seed and Wear show are drawn; the tool prints them). The wear level goes
 // through Editor::setWearLevel and the font through Editor::setTapeFont; without wear= / font= they come from the user
@@ -11,6 +11,8 @@
 // window= and peaks= are the behaviour settings of the instance (stored in the decor, as the back panel does).
 // back draws the back of the panel (tab= SETTINGS, ROUTING or CREDITS) instead of the front; flip=<p> draws the turn from the
 // front to the back at progress p. cycles=<n> builds and removes the editor's views n times first (for leak checkers).
+// size= picks the SIZE of the window (else the preferences file decides, as when the editor is made): the PNG is drawn
+// through the editor's frame zoom (1000 x 470 times SIZE), as the window shows it.
 // Used to check the look of the code-drawn GUI against docs/mockups/pillow_rack.html on a machine without a host.
 #include "controller.h"
 #include "ui/back_settings.h"
@@ -28,6 +30,8 @@
 
 #include "pluginterfaces/base/ipluginbase.h"
 #include "vstgui/lib/cbitmap.h"
+#include "vstgui/lib/cdrawcontext.h"
+#include "vstgui/lib/cgraphicstransform.h"
 #include "vstgui/lib/coffscreencontext.h"
 #include "vstgui/lib/cviewcontainer.h"
 #include "vstgui/lib/platform/platformfactory.h"
@@ -60,6 +64,7 @@ struct EditorPreview {
     int tab = 0;
     double flip = -1;   // < 0: no turn
     int cycles = 0;
+    int size = -1;   // -1: from the preferences, else EditorSize
   };
 
   static VSTGUI::SharedPointer<VSTGUI::CBitmap> snap(VSTGUI::CView* v) {
@@ -139,18 +144,27 @@ struct EditorPreview {
                 ed.handwrittenValues() ? "tape font" : "standard", ed.scope_ ? ed.scope_->points() : 0,
                 displayPeakHoldSeconds(ed.behaviour_.displayPeaks), ed.behaviour_.tempoFallbackBpm);
     if (ed.back_) ed.back_->setTab(opt.tab);
-    auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(Editor::kWidth, Editor::kHeight), 1.0);
+    if (opt.size >= 0) ed.setSize(static_cast<EditorSize>(opt.size));   // no host: the window is just reported
+    const PixelSize window = ed.windowSize();
+    const double zoom = FairyTapes::Ui::frameZoom(ed.scale_, ed.size_);
+    std::printf("%s: window %d x %d, zoom %.2f, SIZE row shows %d\n", path, window.width, window.height, zoom,
+                ed.back_ ? ed.back_->selected(kSetSize) : -1);
+    // The window's pixels: the logical panel scaled by the zoom, as the frame draws it.
+    auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(window.width, window.height), 1.0);
     if (!ctx) return false;
     ctx->beginDraw();
-    if (opt.flip >= 0 && ed.back_) {
-      auto turn = VSTGUI::makeOwned<FairyTapes::Ui::FlipView>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), snap(root),
-                                                             snap(ed.back_));
-      turn->setProgress(opt.flip);
-      turn->draw(ctx);
-    } else if (opt.back && ed.back_) {
-      ed.back_->draw(ctx);
-    } else {
-      root->draw(ctx);
+    {
+      VSTGUI::CDrawContext::Transform zoomed(*ctx, VSTGUI::CGraphicsTransform().scale(zoom, zoom));
+      if (opt.flip >= 0 && ed.back_) {
+        auto turn = VSTGUI::makeOwned<FairyTapes::Ui::FlipView>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), snap(root),
+                                                               snap(ed.back_));
+        turn->setProgress(opt.flip);
+        turn->draw(ctx);
+      } else if (opt.back && ed.back_) {
+        ed.back_->draw(ctx);
+      } else {
+        root->draw(ctx);
+      }
     }
     ctx->endDraw();
     auto png = VSTGUI::getPlatformFactory().createBitmapMemoryPNGRepresentation(ctx->getBitmap()->getPlatformBitmap());
@@ -171,7 +185,7 @@ int main(int argc, char** argv) {
                  "usage: %s out.png [bypass] [sync] [meters] [scope] [wear=off|light|heavy] [seed=<n>] [no-grain]\n"
                  "       [text=<s>] [text1..text6=<s>] [font=zeyada|rocksalt|homemade] [screw1..screw4=<deg>]\n"
                  "       [values=standard|tape] [window=3|6|12] [peaks=off|1.5|3] [back] [tab=settings|routing|credits]\n"
-                 "       [flip=<0..1>] [cycles=<n>]\n",
+                 "       [flip=<0..1>] [cycles=<n>] [size=75|90|100|125]\n",
                  argv[0]);
     return 2;
   }
@@ -233,6 +247,9 @@ int main(int argc, char** argv) {
       opt.tab = !std::strcmp(argv[i] + 4, "credits") ? 2 : !std::strcmp(argv[i] + 4, "routing") ? 1 : 0;
     } else if (!std::strncmp(argv[i], "flip=", 5)) {
       opt.flip = std::strtod(argv[i] + 5, nullptr);
+    } else if (!std::strncmp(argv[i], "size=", 5)) {
+      Ui::EditorSize z = Ui::EditorSize::S100;
+      if (FairyTapes::Ui::parseSizeLabel(argv[i] + 5, z)) opt.size = static_cast<int>(z);
     } else if (!std::strncmp(argv[i], "cycles=", 7)) {
       opt.cycles = std::atoi(argv[i] + 7);
     } else if (!std::strncmp(argv[i], "seed=", 5)) {

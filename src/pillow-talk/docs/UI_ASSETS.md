@@ -34,7 +34,7 @@ Nessuna immagine di usura. Graffi, macchie e sporco sono un elenco di segni vett
 
 ## HiDPI e vincoli
 
-- Dimensione logica fissa 1000 x 470 (era 628 fino al 2026-10-21): `checkSizeConstraint` forza questa dimensione per il fattore di scala. Su Windows e Linux l'host passa il fattore (`setContentScaleFactor`) e il frame VSTGUI si ingrandisce; su macOS la scala Retina è del sistema. Il disegno da codice resta nitido a ogni scala.
+- Dimensione logica fissa 1000 x 470 (era 628 fino al 2026-10-21). La finestra è questa dimensione per il fattore di scala dell'host per la SIZE scelta sul retro (75 / 90 / 100 / 125 %, preferenza di Pillow Talk, chiave `size=`; dal 2026-12-04), e `checkSizeConstraint` accetta solo quella. Su Windows e Linux l'host passa il fattore (`setContentScaleFactor`); su macOS la scala Retina è del sistema e conta solo SIZE. Il frame VSTGUI è zoomato del prodotto (`fairy_ui/editor_size.h`: `frameZoom`) e le viste restano in coordinate logiche, quindi il disegno da codice resta nitido a ogni scala. Una SIZE nuova chiede la finestra all'host (`IPlugFrame::resizeView`); se l'host rifiuta, la finestra resta com'era e la scelta vale alla prossima apertura.
 - I controlli attenuati sono disegnati con opacità ridotta e restano operativi.
 - Testi e posizioni sono nel codice (`layout.h`, `editor.cpp`, `panel_view.cpp`).
 

@@ -42,7 +42,8 @@ void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, st
 
 bool isDefault(const Prefs& p) {
   const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues;
+  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
+         p.size == d.size;
 }
 
 void test_defaults() {
@@ -51,6 +52,7 @@ void test_defaults() {
   ASSERT_TRUE(p.notes);
   ASSERT_TRUE(p.tapeFont == TapeFont::Zeyada);
   ASSERT_TRUE(p.handwrittenValues);
+  ASSERT_TRUE(p.size == FairyTapes::Ui::EditorSize::S100);   // SIZE 100 %
 }
 
 void test_missing_file_gives_defaults() {
@@ -109,6 +111,30 @@ void test_round_trip() {
   ASSERT_TRUE(!fs::exists(fs::path(f) += ".tmp", ec));   // no temporary file left behind
 }
 
+// size= (SIZE of the editor window, this plug-in only): 75 / 90 / 100 / 125 or the label ("90 %"); anything else is the
+// default 100 on its own; every size is written back and read again with the rest unchanged.
+void test_size_key() {
+  using FairyTapes::Ui::EditorSize;
+  ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90 && parsePrefs("size=125 %\n").size == EditorSize::S125);
+  ASSERT_TRUE(parsePrefs("size=75\n").size == EditorSize::S75 && parsePrefs("size=100\n").size == EditorSize::S100);
+  for (const char* bad : {"size=80\n", "size=\n", "size=big\n", "size=-90\n", "size=1250\n"})
+    ASSERT_TRUE(parsePrefs(bad).size == EditorSize::S100);
+  const Prefs mixed = parsePrefs("wear=Heavy\nsize=huge\nnotes=Hide\n");   // a bad size leaves the other keys alone
+  ASSERT_TRUE(mixed.wear == WearLevel::Heavy && !mixed.notes && mixed.size == EditorSize::S100);
+  const fs::path f = tempDir() / "size" / "PillowTalk.prefs";
+  for (EditorSize z : {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125}) {
+    Prefs p;
+    p.size = z;
+    p.wear = WearLevel::Off;
+    p.tapeFont = TapeFont::RockSalt;
+    const std::string text = serializePrefs(p);
+    ASSERT_TRUE(text.find(std::string("size=") + FairyTapes::Ui::sizeKey(z) + "\n") != std::string::npos);
+    ASSERT_TRUE(savePrefs(f, p));
+    const Prefs q = loadPrefs(f);
+    ASSERT_TRUE(q.size == z && q.wear == WearLevel::Off && q.tapeFont == TapeFont::RockSalt);
+  }
+}
+
 void test_save_fails_on_unwritable_path() {
   ASSERT_TRUE(!savePrefs(fs::path(), Prefs{}));
   const fs::path blocker = tempDir() / "blocker";
@@ -149,6 +175,7 @@ int main() {
   RUN_TEST(test_bad_values_fall_back_one_by_one);
   RUN_TEST(test_missing_fields_keep_defaults);
   RUN_TEST(test_round_trip);
+  RUN_TEST(test_size_key);
   RUN_TEST(test_save_fails_on_unwritable_path);
   RUN_TEST(test_path_per_os);
   std::error_code ec;

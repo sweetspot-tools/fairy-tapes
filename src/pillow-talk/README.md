@@ -79,8 +79,11 @@ panel). If the sidechain is connected but silent, the echo stays open.
 
 ## Editor
 
-The editor is a rack panel of 1000 x 470 logical pixels, drawn entirely by code. On Windows and Linux it follows the
-scale factor the host gives (2000 x 940 at 200 %); on macOS the system handles Retina. You cannot resize it.
+The editor is a rack panel of 1000 x 470 logical pixels, drawn entirely by code. The window is that size times **SIZE**
+(75, 90, 100 or 125 %, default 100 %, chosen on the back) and, on Windows and Linux, times the scale factor the host gives
+(2000 x 940 at 200 %, 1800 x 846 at 200 % with SIZE 90 %); on macOS the system handles Retina. You cannot drag it to
+another size. Changing SIZE on the back asks the host for the new window at once; if the host refuses, the window stays
+as it is and the choice, which is saved, applies the next time the editor is opened.
 
 The front panel has five boxes:
 
@@ -120,7 +123,8 @@ IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purp
 - **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy; NOTES LAYER Hide /
   Show (stored only, nothing is drawn yet); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT Standard / Tape
   font (the yellow values under the knobs); LOOK **Re-roll** (a new seed: new wear, tapes and screws; screw rotations
-  back to 0 and blank tapes).
+  back to 0 and blank tapes); SIZE 75 / 90 / 100 / 125 % (the editor window, for Pillow Talk only: the other plug-ins
+  keep their own size).
 - **SETTINGS, Behaviour** (saved in the project): DISPLAY WINDOW 3 / 6 / 12 s; DISPLAY PEAKS Off / 1.5 / 3 s (default
   1.5 s); TEMPO FALLBACK 120 BPM (the only value: the tempo used for note values when the host sends none).
 - **ROUTING:** the signal flow diagram shown above.
@@ -129,7 +133,7 @@ IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purp
 ### Where preferences live
 
 The Appearance settings are kept in `FairyTapes/PillowTalk.prefs` (lines `key=value`, keys `wear`, `notes`, `tapeFont`,
-`valuesFont`), a file of its own, separate from the other plug-ins:
+`valuesFont`, `size=75|90|100|125`), a file of its own, separate from the other plug-ins:
 
 | System | Path |
 |---|---|
@@ -152,7 +156,7 @@ configured as a whole. Build in a scratch folder outside the repository, and onl
 cmake -S . -B /tmp/pillow-talk-build -DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON
 cmake --build /tmp/pillow-talk-build -j2 --target pillow_talk pillow_talk_tests pillow_talk_decor_tests \
   pillow_talk_screw_math_tests pillow_talk_tapes_tests pillow_talk_prefs_tests pillow_talk_credits_tests \
-  pillow_talk_back_settings_tests pillow_talk_layout_tests pillow_talk_factory_test \
+  pillow_talk_back_settings_tests pillow_talk_layout_tests pillow_talk_editor_tests pillow_talk_factory_test \
   pillow_talk_processor_level_test pillow_talk_state_module_test
 ctest --test-dir /tmp/pillow-talk-build -R pillow_talk --output-on-failure
 ```
@@ -232,7 +236,8 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `cmake --build <build> --target pillow_talk_render`. Main options: `bypass`, `sync`, `meters`, `scope`, `no-grain`,
 `wear=off|light|heavy`, `seed=<n>`, `text=` / `text1..6=`, `font=zeyada|rocksalt|homemade`, `screw1..4=<degrees>`,
 `values=standard|tape`, `window=3|6|12`, `peaks=off|1.5|3`, `back`, `tab=settings|routing|credits`, `flip=<0..1>`,
-`cycles=<n>`. The full list is at the top of `tools/render_editor.cpp`.
+`cycles=<n>`, `size=75|90|100|125` (the PNG drawn at that zoom: 900 x 423 at 90 %; without it the preferences file
+decides). The full list is at the top of `tools/render_editor.cpp`.
 
 ### Manual check list
 
@@ -245,6 +250,9 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 - [ ] Wear Off / Light / Heavy; write on a tape; turn the screws; flip to the back; settings that persist.
 - [ ] HiDPI (Windows or Linux at 150 to 200 %): size = 1000 x 470 times the factor, sharp; moving the window to a screen
       with another scale resizes it.
+- [ ] SIZE on the back (75 / 90 / 100 / 125 %): the window resizes at once and stays sharp; SIZE times the host factor
+      (for example 125 % at 150 %); closing and opening the editor keeps the choice. Tried so far only against a simulated
+      host (tests/test_editor.cpp), including one that refuses the resize.
 - [ ] Dimmed controls can still be clicked (on purpose).
 - [ ] Linux: X11 embedding only; with native Wayland the editor is refused.
 

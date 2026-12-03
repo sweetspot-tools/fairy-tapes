@@ -2,7 +2,9 @@
  * Fairy Tapes · Pillow Talk — the contents of the back panel for the shared template (fairy_ui/back_panel.h): the tabs,
  * the SETTINGS items exactly as in the preview (pillow_rack.html), the notes and the credits (ui/credits.h). Appearance
  * settings live in the user preferences (ui/prefs.h), behaviour settings in the instance state (state.h: Behaviour,
- * state v3). Pure, unit tested (tests/test_back_settings.cpp); the editor adds the callbacks and applies the changes.
+ * state v3). APPEARANCE ends with SIZE (75 / 90 / 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md): six
+ * rows, so the back has its own geometry (ui/back_layout.h). Pure, unit tested (tests/test_back_settings.cpp); the editor
+ * adds the callbacks and applies the changes.
  */
 #pragma once
 
@@ -27,11 +29,22 @@ enum SettingKey : int {
   kSetDisplayWindow,   // BEHAVIOUR:  3 S / 6 S / 12 S                -> Behaviour::displayWindow
   kSetDisplayPeaks,    //             OFF / 1.5 S / 3 S               -> Behaviour::displayPeaks
   kSetTempoFallback,   //             120 BPM                         -> Behaviour::tempoFallbackBpm
+  kSetSize,            // APPEARANCE: 75 % / 90 % / 100 % / 125 % (after LOOK on the back) -> Prefs::size
 };
 
 // TEMPO FALLBACK offers one value in the preview.
 constexpr float kTempoFallbackOptions[] = {120.f};
 constexpr int kTempoFallbackCount = static_cast<int>(sizeof(kTempoFallbackOptions) / sizeof(kTempoFallbackOptions[0]));
+
+namespace detail {
+constexpr EditorSize kSizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+constexpr int kNumSizes = static_cast<int>(sizeof(kSizes) / sizeof(kSizes[0]));
+inline int sizeIndex(EditorSize s) {
+  for (int i = 0; i < kNumSizes; ++i)
+    if (kSizes[i] == s) return i;
+  return 2;
+}
+} // namespace detail
 
 // The option shown as selected for `key`.
 inline int selectedFor(int key, const Prefs& p, const Behaviour& b) {
@@ -40,6 +53,7 @@ inline int selectedFor(int key, const Prefs& p, const Behaviour& b) {
   case kSetNotes: return p.notes ? 1 : 0;
   case kSetTapeFont: return static_cast<int>(p.tapeFont);
   case kSetValuesFont: return p.handwrittenValues ? 1 : 0;
+  case kSetSize: return detail::sizeIndex(p.size);
   case kSetDisplayWindow: return static_cast<int>(b.displayWindow < (uint32_t)kDisplayWindowCount ? b.displayWindow : Behaviour{}.displayWindow);
   case kSetDisplayPeaks: return static_cast<int>(b.displayPeaks < (uint32_t)kDisplayPeaksCount ? b.displayPeaks : Behaviour{}.displayPeaks);
   case kSetTempoFallback: {
@@ -73,6 +87,10 @@ inline SettingTarget applySetting(int key, int index, Prefs& p, Behaviour& b) {
   case kSetValuesFont:
     if (!in(2)) return SettingTarget::None;
     p.handwrittenValues = index == 1;
+    return SettingTarget::Prefs;
+  case kSetSize:
+    if (!in(detail::kNumSizes)) return SettingTarget::None;
+    p.size = detail::kSizes[index];
     return SettingTarget::Prefs;
   case kSetDisplayWindow:
     if (!in(kDisplayWindowCount)) return SettingTarget::None;
@@ -115,6 +133,9 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& 
                                 selectedFor(kSetTapeFont, p, b), true));
   c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
   c.items.push_back(buttonItem(kSetLook, A, "LOOK", "RE-ROLL", "new wear, dirt and screws"));
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  c.items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, p, b), 63));
   c.items.push_back(choiceItem(kSetDisplayWindow, B, "DISPLAY WINDOW", "time shown by the ducking display", {"3 S", "6 S", "12 S"},
                                selectedFor(kSetDisplayWindow, p, b)));
   c.items.push_back(choiceItem(kSetDisplayPeaks, B, "DISPLAY PEAKS", "hold the highest peak", {"OFF", "1.5 S", "3 S"},

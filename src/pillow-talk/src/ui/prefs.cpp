@@ -58,6 +58,9 @@ Prefs parsePrefs(const std::string& text) {
     } else if (key == "valuesFont") {
       if (value == "Tape") p.handwrittenValues = true;
       else if (value == "Standard") p.handwrittenValues = false;
+    } else if (key == "size") {
+      EditorSize z = EditorSize::S100;
+      if (FairyTapes::Ui::parseSizeLabel(value, z)) p.size = z;
     }
   }
   return p;
@@ -70,6 +73,7 @@ std::string serializePrefs(const Prefs& p) {
   out << "notes=" << (p.notes ? "Show" : "Hide") << "\n";
   out << "tapeFont=" << name(p.tapeFont) << "\n";
   out << "valuesFont=" << (p.handwrittenValues ? "Tape" : "Standard") << "\n";
+  out << "size=" << FairyTapes::Ui::sizeKey(p.size) << "\n";
   return out.str();
 }
 

@@ -1,10 +1,12 @@
 /**
  * Fairy Tapes · Pillow Talk — the contents of the back panel (ui/back_settings.h): SETTINGS exactly as the preview
- * (pillow_rack.html: APPEARANCE wear, notes layer, tape font, values font, look; BEHAVIOUR display window, display peaks,
- * tempo fallback), the current values from the preferences and the instance behaviour, what a choice changes, and that
- * the content fits the shared template. Build target: pillow_talk_back_settings_tests.
+ * (pillow_rack.html: APPEARANCE wear, notes layer, tape font, values font, look, size; BEHAVIOUR display window, display
+ * peaks, tempo fallback), the current values from the preferences and the instance behaviour, what a choice changes, and
+ * that the content fits the plug-in's back geometry (ui/back_layout.h). Build target: pillow_talk_back_settings_tests.
  */
+#include "ui/back_layout.h"
 #include "ui/back_settings.h"
+#include "ui/editor_size.h"
 #include "ui/routing_diagram.h"
 
 #include <cstdio>
@@ -35,7 +37,7 @@ const FairyTapes::Ui::BackItem* item(const FairyTapes::Ui::BackContent& c, int k
 
 void test_settings_are_the_preview_ones() {
   const auto c = backContent(Prefs{}, Behaviour{});
-  ASSERT_TRUE(FairyTapes::Ui::backContentProblems(c, FairyTapes::Ui::Back::kShort).empty());   // the 1000 x 470 back
+  ASSERT_TRUE(FairyTapes::Ui::backContentProblems(c, kBackLayout).empty());   // the 1000 x 470 back of this plug-in
   ASSERT_TRUE(c.headerLine == "PILLOW TALK  \xC2\xB7  TAPE ECHO VST3");
   ASSERT_TRUE(c.tabs.size() == 3 && c.tabs[0].label == "SETTINGS" && c.tabs[1].label == "ROUTING" && c.tabs[2].label == "CREDITS");
   ASSERT_TRUE(c.tabs[1].kind == FairyTapes::Ui::BackTabKind::Routing && !c.routing.flow.empty());   // the preview's diagram
@@ -46,6 +48,7 @@ void test_settings_are_the_preview_ones() {
       {kSetTapeFont, BackColumn::Appearance, BackItemKind::Stepper, "TAPE FONT", {"Zeyada", "Rock Salt", "Homemade Apple"}},
       {kSetValuesFont, BackColumn::Appearance, BackItemKind::Choice, "VALUES FONT", {"STANDARD", "TAPE FONT"}},
       {kSetLook, BackColumn::Appearance, BackItemKind::Button, "LOOK", {"RE-ROLL"}},
+      {kSetSize, BackColumn::Appearance, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
       {kSetDisplayWindow, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY WINDOW", {"3 S", "6 S", "12 S"}},
       {kSetDisplayPeaks, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY PEAKS", {"OFF", "1.5 S", "3 S"}},
       {kSetTempoFallback, BackColumn::Behaviour, BackItemKind::Choice, "TEMPO FALLBACK", {"120 BPM"}},
@@ -103,6 +106,68 @@ void test_applying_a_choice() {
   ASSERT_TRUE(applySetting(kSetLook, 0, p, b) == SettingTarget::None);   // a button, not a choice
   ASSERT_TRUE(applySetting(12345, 0, p, b) == SettingTarget::None);
 }
+// SIZE (DESIGN_SYSTEM, every plug-in its own): the sixth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
+// plug-in (Prefs::size, key size= in PillowTalk.prefs, default 100); a click changes only that field, never the behaviour.
+void test_size_row() {
+  using FairyTapes::Ui::EditorSize;
+  const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+  ASSERT_TRUE(Prefs{}.size == EditorSize::S100);
+  ASSERT_TRUE(item(backContent(Prefs{}, Behaviour{}), kSetSize)->selected == 2);
+  for (int i = 0; i < 4; ++i) {
+    Prefs p;
+    p.size = sizes[i];
+    const auto c = backContent(p, Behaviour{});
+    const auto* it = item(c, kSetSize);
+    ASSERT_TRUE(it != nullptr && c.items[5].key == kSetSize);   // right after LOOK
+    ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::Appearance);
+    ASSERT_TRUE(it->hint == "editor size of this plugin" && it->cellWidth == 63);
+    ASSERT_TRUE(it->selected == i && selectedFor(kSetSize, p, Behaviour{}) == i);
+    const auto problems = FairyTapes::Ui::backContentProblems(c, kBackLayout);
+    for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+    ASSERT_TRUE(problems.empty());
+    Prefs q;
+    q.wear = WearLevel::Heavy;
+    q.notes = false;
+    Behaviour b;
+    b.displayWindow = 2;
+    ASSERT_TRUE(applySetting(kSetSize, i, q, b) == SettingTarget::Prefs);
+    ASSERT_TRUE(q.size == sizes[i] && q.wear == WearLevel::Heavy && !q.notes && b.displayWindow == 2);
+  }
+  Prefs p;
+  Behaviour b;
+  for (int bad : {-1, 4, 99}) ASSERT_TRUE(applySetting(kSetSize, bad, p, b) == SettingTarget::None && p.size == EditorSize::S100);
+  // the window: logical 1000 x 470 x host factor x SIZE (470 x 0.75 = 352.5 and 470 x 1.25 = 587.5 round up)
+  ASSERT_TRUE(scaledEditorSize(1.0).width == 1000 && scaledEditorSize(1.0).height == 470);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S90).width == 900 && scaledEditorSize(1.0, EditorSize::S90).height == 423);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S75).width == 750 && scaledEditorSize(1.0, EditorSize::S75).height == 353);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S125).width == 1250 && scaledEditorSize(1.0, EditorSize::S125).height == 588);
+  ASSERT_TRUE(scaledEditorSize(2.0, EditorSize::S90).width == 1800 && scaledEditorSize(2.0, EditorSize::S90).height == 846);
+  ASSERT_TRUE(scaledEditorSize(0.0, EditorSize::S125).width == 1250);   // a bad host factor counts as 1
+}
+
+// The back geometry of Pillow Talk (ui/back_layout.h): the short template (Back::kShort) with room for six APPEARANCE rows
+// (SIZE is the sixth): taller SETTINGS columns, a row every 34 px, NOTES lower; CREDITS and ROUTING as kShort.
+void test_back_layout_fits_six_rows() {
+  using namespace FairyTapes::Ui;
+  const BackLayout& L = kBackLayout;
+  const BackLayout& S = Back::kShort;
+  ASSERT_TRUE(L.height == kEditorHeight && L.width == kEditorWidth && L.maxRows >= 6);
+  ASSERT_TRUE(L.rowStep >= Back::kRowHeight + 8);   // rows never touch
+  // every APPEARANCE row, its control and its hint (baseline 32 px under the row top) inside the box, with a margin
+  for (int row = 0; row < 6; ++row) {
+    const double y = itemRowY(row, L);
+    ASSERT_TRUE(y >= L.subtitleBaseline + 8);
+    ASSERT_TRUE(y + 32 + 4 <= L.appearance.y + L.appearance.h);
+  }
+  // the boxes do not overlap and stay inside the panel
+  ASSERT_TRUE(L.appearance.y + L.appearance.h + 8 <= L.notes.y && L.behaviour.h == L.appearance.h);
+  ASSERT_TRUE(L.notes.y + L.notes.h <= L.height - 16);
+  ASSERT_TRUE(L.notesFirstBaseline > L.notes.y + 16 && L.notesFirstBaseline + 3 * L.notesStep + 6 <= L.notes.y + L.notes.h);
+  // the other tabs are kShort's
+  ASSERT_TRUE(L.creditsTitle.y == S.creditsTitle.y && L.components.h == S.components.h && L.notices.y == S.notices.y);
+  ASSERT_TRUE(L.flow.h == S.flow.h && L.legend.y == S.legend.y && L.custom.h == S.custom.h && L.headerRight == S.headerRight);
+}
+
 void test_reroll_gives_a_new_look_and_keeps_the_behaviour() {
   Decor d;
   d.seed = 1234;
@@ -140,6 +205,8 @@ int main() {
   RUN_TEST(test_settings_are_the_preview_ones);
   RUN_TEST(test_current_values_are_selected);
   RUN_TEST(test_applying_a_choice);
+  RUN_TEST(test_size_row);
+  RUN_TEST(test_back_layout_fits_six_rows);
   RUN_TEST(test_reroll_gives_a_new_look_and_keeps_the_behaviour);
   RUN_TEST(test_routing_voice_point_after_the_band_pass);
   std::printf("%d passed, %d failed\n", g_passed, g_failed);

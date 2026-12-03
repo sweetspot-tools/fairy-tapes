@@ -216,3 +216,14 @@
 ### Task 11: Editor allineato alla preview 1000 × 470 (2026-10-21)
 
 - [x] **Step 1:** DELAY e AUTO DUCK sulla stessa riga, SYNC nell'angolo di ciascun blocco, griglia delle note al posto di Time / Hold, pannello e retro a 1000 × 470, viti e nastri ricollocati; test aggiornati prima del codice (`test_layout`, `test_decor`, `test_back_settings`, dimensioni dell'editor). Fatto 2026-10-23.
+
+---
+
+### Task 12: SIZE sul retro (75 / 90 / 100 / 125 %, 2026-12-04)
+
+Regola comune (`docs/DESIGN_SYSTEM.md`), modello Deep Throat (commit 3e47e14) e Happy Ending (994b725); spec §10.
+
+- [x] **Step 1: Test che prima falliscono** (visti fallire: non compilavano): `test_prefs.cpp` `test_size_key` (chiave `size=`, valori sbagliati, andata e ritorno); `test_back_settings.cpp` `test_size_row` (sesta riga dopo LOOK, scelta, valori fuori campo, `scaledEditorSize`) e `test_back_layout_fits_six_rows` (geometria propria del retro); nuovo `test_editor.cpp` (`pillow_talk_editor_tests`: finestra da preferenze e fattore dell'host, vista creata dal controller, retro con la geometria propria, ridimensionamento chiesto all'host, host che rifiuta, `open()` che non rilegge SIZE). `test_factory.cpp` usa una cartella di preferenze vuota.
+- [x] **Step 2: Implementare** `Prefs::size`, `kSetSize`, `ui/back_layout.h`, `scaledEditorSize(factor, size)`; editor: SIZE letta alla creazione, `applyWindowSize` / `setSize` / `loadAppearance` / `reloadAppearanceOnOpen` / `createSides`, salvataggio nel file letto, `BackView` con `kBackLayout`.
+- [x] **Step 3:** `pillow_talk_render size=`; preview (righe ogni 34 px, SIZE, NOTES più in basso); README, `UI_ASSETS.md`, spec.
+- [ ] **Step 4:** prova in Reaper e Cubase (ridimensionamento, rifiuto dell'host, fattore di scala, leggibilità delle righe più fitte).

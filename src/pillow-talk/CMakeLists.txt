@@ -174,6 +174,30 @@ target_include_directories(pillow_talk_layout_tests PRIVATE
 target_link_libraries(pillow_talk_layout_tests PRIVATE fairy_ui)
 add_test(NAME pillow_talk_layout_tests COMMAND pillow_talk_layout_tests)
 
+# Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
+# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
+# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+if(UNIX AND NOT APPLE)
+  add_executable(pillow_talk_editor_tests
+    tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    src/controller.cpp
+    src/engine.cpp
+    src/dsp/ducker.cpp
+    src/dsp/tape_echo.cpp
+    src/ui/duck_scope.cpp
+    src/ui/editor.cpp
+    src/ui/panel_view.cpp
+    src/ui/prefs.cpp
+    src/ui/decor.cpp
+    src/ui/tape_view.cpp
+  )
+  target_include_directories(pillow_talk_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+  target_link_libraries(pillow_talk_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+  add_test(NAME pillow_talk_editor_tests COMMAND pillow_talk_editor_tests)
+endif()
+
 # Developer tool: draws the editor offscreen into a PNG (no host needed). Not built by default.
 add_executable(pillow_talk_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
