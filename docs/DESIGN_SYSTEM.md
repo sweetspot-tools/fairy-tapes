@@ -11,7 +11,7 @@ Regole visive condivise da tutti i plugin della suite. Materiale dei controlli e
 
 ## Livelli (dal fondo)
 
-1. sfondo e grana · 2. bordi e titoli dei riquadri · 3. serigrafia e valori dei controlli (scale, nomi, valori correnti) · 4. usura (graffi, aloni, macchie, nastro, residui) · 5. viti · 6. manopole, pulsanti e LED.
+1. sfondo e grana · 2. bordi e titoli dei riquadri · 3. serigrafia e valori dei controlli (scale, nomi, valori correnti) · 4. usura (graffi, aloni, macchie, nastro, residui), con lo strato note (segni di richiamo) sopra l'usura e sotto nastri e viti · 5. viti · 6. manopole, pulsanti e LED.
 
 L'usura lascia passare i clic; solo il nastro li cattura (per scriverci sopra). La serigrafia si attenua con il suo modulo e con il bypass globale.
 
@@ -37,6 +37,16 @@ Schema comune per i compressori e i limiter con una release regolabile (regola d
 ## Usura (un seme per istanza)
 
 Tutto il casuale deriva da un **seme** salvato nello stato: il layout si genera una volta e non cambia a ogni apertura. Impostazione Wear (Off, Light, Heavy) nelle preferenze dell'utente. Elementi: graffi (chiari sul nero, scuri sul bianco), aloni appena percettibili, **macchie opache a bordo netto** (niente aloni sfocati, niente ombre), nastro di carta con scritte e residui di colla, viti a taglio o a croce con angolo casuale (ruotabili con il mouse, una può mancare con probabilità bassa). Le scritte stanno sopra a tutto il nastro; nastro, graffi e macchie coprono anche i valori gialli.
+
+## Segni di richiamo (obbligatori per ogni plugin)
+
+**Regola dell'utente del 2026-12-04: ogni plugin della suite ha i segni di richiamo di The Stripper**, uguali nell'aspetto e nel comportamento, anche nelle preview.
+
+- **Cosa sono:** un tratto di biro blu (`#2a4fa8`, opacità circa 84 %, 1,4 px, estremi tondi, leggermente tremolante dal seme dell'istanza) attraverso i puntini della scala di una manopola, all'angolo del valore "richiamato" (da R + 3,5 a R + 14,5 dal centro del cappuccio). Si vede solo quando la manopola si è spostata di almeno il **2 %** della corsa da quel valore. **Solo manopole** (non pulsanti né selettori); una manopola nascosta dal layout non ha segno.
+- **Quando si prendono:** impostazione di BEHAVIOUR **RECALL MARKS** Auto / Manual (salvata nel progetto): Auto = ai valori appena caricati a ogni caricamento del progetto; Manual = solo con il pulsante **MARK NOW** (BEHAVIOUR, sotto RECALL MARKS), e i segni salvati restano. Un'istanza nuova non ha segni. I segni (flag di validità più un valore normalizzato per parametro) e il modo stanno nello stato del progetto, con i valori ripuliti (0..1; un valore non finito prende quello caricato del parametro); gli stati vecchi si caricano senza segni salvati e in Auto.
+- **Strato note:** i segni stanno sopra l'usura e sotto nastri, viti e controlli, e lasciano passare i clic; la preferenza **NOTES LAYER** Hide / Show li nasconde o li mostra.
+- **Gesto:** doppio clic = valore predefinito; **Alt + doppio clic** (o Ctrl / Cmd) riporta la manopola al segno, solo mentre il segno è visibile (altrimenti è il doppio clic normale). Va scritto nelle NOTES del retro.
+- **Pezzi comuni (`shared/ui`):** `fairy_ui/recall_marks.h` (puro: `kRecallThreshold`, `recallMarkVisible`, `recallMarkStroke`, `recallMarkSeed`, `RecallMode` con `recallModeFromIndex`, `sanitizeRecallValue` e `RecallMarks<N>` con `projectLoaded` / `markNow` / `target` / `value`; test `fairy_ui_recall_marks_tests`), `FairyTapes::Ui::RecallMarksView` in `fairy_ui_widgets` (guidata dai dati: per ogni manopola id, centro e raggio del cappuccio; `setValues`, `setMarksExist`, `setKnobShown`, `setSeed`; test `fairy_ui_recall_marks_view_tests`) e `AnalogKnob::altDoubleClickTarget` per il gesto. Restano al plugin: dove salvare segni e modo nel suo stato, chiamare `projectLoaded` al caricamento del progetto, le due voci del retro e il collegamento nell'editor. Primo plugin sul codice comune: Pillow Talk (2026-12-04); gli altri seguono `docs/superpowers/notes/recall-marks-rollout.md`.
 
 ## Controlli
 
