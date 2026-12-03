@@ -191,6 +191,7 @@ void test_processor_state(Module& m) {
   d.screwAngles[0] = 10.f;
   d.screwAngles[2] = 90.f;
   d.tapeTexts = {"VOX", "LEAD"};
+  d.recall.markNow(p);   // RECALL MARKS Auto: a load marks the loaded values, so these marks come out unchanged
   const std::vector<uint8_t> blob = stateBytes(p, d);
   MemStream in = streamOf(blob);
   peer.got.clear();
@@ -260,6 +261,51 @@ void test_processor_state(Module& m) {
   }
   CHECK(decorOf(savedBytes(comp)).seed == 1234);
 
+  cp->disconnect(&peer);
+  cp->release();
+  comp->terminate();
+  comp->release();
+}
+
+// Recall marks (state v4): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
+// peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
+void test_processor_recall_marks(Module& m) {
+  auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
+  CHECK(comp && comp->initialize(&g_host) == kResultOk);
+  if (!comp) return;
+  CHECK(!decorOf(savedBytes(comp)).recall.valid);   // a fresh instance has no marks
+  Peer peer;
+  IConnectionPoint* cp = connectionOf(comp);
+  CHECK(cp && cp->connect(&peer) == kResultOk);
+
+  double p[kNumParams];
+  loadDefaults(p);
+  p[kTone] = 0.25;
+  Decor s;
+  s.seed = 99;
+  s.recall.valid = true;
+  s.recall.values.fill(0.9);
+  MemStream autoState = streamOf(stateBytes(p, s));   // Auto (default)
+  peer.got.clear();
+  CHECK(comp->setState(&autoState) == kResultOk);
+  Decor a = decorOf(savedBytes(comp));
+  CHECK(a.recall.valid && a.recall.values[kTone] == 0.25);
+  CHECK(!peer.got.empty() && peer.got.back().recall.valid && peer.got.back().recall.values[kTone] == 0.25);
+
+  s.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  MemStream manualState = streamOf(stateBytes(p, s));
+  CHECK(comp->setState(&manualState) == kResultOk);
+  a = decorOf(savedBytes(comp));
+  CHECK(a.behaviour.recallMode == 1 && a.recall.valid && a.recall.values[kTone] == 0.9);
+
+  Decor marked = a;   // "Mark now" in the editor
+  marked.recall.values.fill(0.4);
+  if (IMessage* msg = newMessage()) {
+    encodeDecorMessage(msg, marked);
+    CHECK(cp->notify(msg) == kResultOk);
+    msg->release();
+  }
+  CHECK(decorOf(savedBytes(comp)).recall.values[FairyTapes::DeepThroat::kInput] == 0.4);
   cp->disconnect(&peer);
   cp->release();
   comp->terminate();
@@ -410,7 +456,7 @@ void test_processor_latency(Module& m) {
   in.pos = 0;
   CHECK(comp->setState(&in) == kResultOk);   // LIVE again
   std::vector<uint8_t> v2 = stateBytes(p, live);
-  v2.resize(v2.size() - 4);
+  v2.resize(v2.size() - kRecallBytes - 4);   // without the behaviour block and the recall marks
   v2[0] = 2;
   MemStream v2s = streamOf(v2);
   CHECK(comp->setState(&v2s) == kResultOk);
@@ -483,6 +529,7 @@ int main() {
   test_controller_decor(m);
   test_processor_latency(m);
   test_controller_latency_restart(m);
+  test_processor_recall_marks(m);
   m.close();
   std::printf("deep_throat_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;

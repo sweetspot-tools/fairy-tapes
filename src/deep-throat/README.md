@@ -113,11 +113,12 @@ The plug-in reports the latency to the host. Changing LATENCY asks the host to r
 The editor opens from the host like any VST3 editor. It is 1000 × 614, scaled by the host's scale factor and by **SIZE** (75, 90, 100 or 125 %, on the back). If the host refuses a new window size, the window stays as it is and the choice applies the next time the editor is opened.
 
 - **Front:** one control for each of the 25 parameters. On a knob, double-click sets the default value; click the printed value to type one (Enter confirms, Esc cancels; `6.5` and `6,5` both work, whatever the system language). The stepped controls (Mode, Ratio, Dist, SC HPF) always show the step the DSP uses, even when the host sends a value between steps. A module with IN off dims its controls and labels (its Listen too). Bypass dims everything except its own button, the IN and OUT rows of LEVEL, the clip LEDs and the labels of the header, LEVEL and MODE. Read-only labels show what the mode does: detector, mode description, `MAX ±`, HPF and MUD CUT, the three Tone dB values, and Ratio and Dist in AUTO. With LATENCY LIVE, MODE shows **LEVEL DETECTOR · LIVE** in amber under the mode buttons (never dimmed) and the detector label reads LEVEL in every mode.
+- **Recall marks:** a blue pen mark on a knob's scale shows where the knob was when the project was loaded (or when you pressed MARK NOW on the back). It appears once the knob moves 2 % of its travel or more away from it. **Alt + double-click** (or Ctrl / Cmd + double-click) returns the knob to its mark while the mark shows; otherwise it acts as a plain double-click. Knobs only (not the buttons, MODE or RATIO / DIST / SC HPF), the same marks as in the other Fairy Tapes plug-ins; NOTES LAYER Hide on the back hides them.
 - **LEVEL:** input and output peaks, compressor gain reduction (GR), and clip LEDs held for 2 s (a click clears them).
 - **SCOPE:** about 8.8 s of voice envelope, Rider gain and the band of detected breaths. The BREATH lamp and the breath band go dark with Breath IN off or with Bypass. The Rider gain line rests on 0 dB with RIDER IN off or with Bypass. The GR row empties under Bypass.
 - **When the host stops processing** (plug-in deactivated or not processed), the meters fall to empty, the clip LEDs and the BREATH lamp go off and the SCOPE draws silence after about half a second, instead of freezing on the last values.
 - **Wear, tapes and screws:** generated from a seed saved with the plug-in instance; knobs and buttons get their own wear and grain. Click a tape to write on it (at most 14 characters). Drag a screw to turn it. Texts and angles are saved with the project.
-- **Back:** the **BACK →** link at the top right flips the panel. Tabs: **SETTINGS** (APPEARANCE: Wear Off/Light/Heavy, tape font, values font, RE-ROLL for a new instance seed, SIZE of the editor window; BEHAVIOUR: LATENCY MIX/LIVE, saved with the project; NOTES), **MODES** (the values each mode sets, active column in yellow), **ROUTING** (the signal flow shown above), **CREDITS** (version, licence, third-party components). **← BACK** returns to the front.
+- **Back:** the **BACK →** link at the top right flips the panel. Tabs: **SETTINGS** (APPEARANCE: Wear Off/Light/Heavy, NOTES LAYER Hide/Show (the recall marks), tape font, values font, RE-ROLL for a new instance seed, SIZE of the editor window; BEHAVIOUR, saved with the project: LATENCY MIX/LIVE, RECALL MARKS Auto/Manual (Auto: the marks are set at every project load; Manual: only with MARK NOW, and kept with the project) and **MARK NOW** (the marks at the current values); NOTES), **MODES** (the values each mode sets, active column in yellow), **ROUTING** (the signal flow shown above), **CREDITS** (version, licence, third-party components). **← BACK** returns to the front.
 - **Preferences:** the APPEARANCE choices apply per user, in every project (see Technical notes for the file). BEHAVIOUR belongs to the instance and is saved with the project.
 
 ## Known limits
@@ -188,7 +189,7 @@ SCOPE and LEVEL are fed by the engine through hidden read-only parameters (IDs f
 
 ### State
 
-Version 3: version, the 25 normalized parameters, the decor (seed, four screw angles, tape texts), then the behaviour block (uint32 LATENCY: 0 MIX, 1 LIVE; an unknown value loads as MIX). Version 1 (parameters only) and version 2 (no behaviour block) still load, as MIX and, for version 1, with the default decor. The "Decor" message between controller and processor carries the same decor and behaviour blob. A corrupt state is refused as a whole. See `src/state.h`.
+Version 4: version, the 25 normalized parameters, the decor (seed, four screw angles, tape texts), the behaviour block (uint32 LATENCY: 0 MIX, 1 LIVE; an unknown value loads as MIX), then the **recall marks** (mode Auto / Manual, whether marks exist, one value per parameter; shared code in `shared/ui/include/fairy_ui/recall_marks.h`, the same block as Pillow Talk's). Version 1 (parameters only), version 2 (no behaviour block) and version 3 (no marks) still load, as MIX and, for version 1, with the default decor; without stored marks and in Auto, so the load itself sets the marks at the loaded values. A non-finite mark takes the parameter's loaded value, a mark flag other than 0 or 1 refuses the state. The "Decor" message between controller and processor carries the same decor, behaviour and marks blob (MARK NOW marks the project as changed). A corrupt state is refused as a whole. See `src/state.h`.
 
 ### Preferences file
 
@@ -203,20 +204,20 @@ cmake --build /tmp/dt-build --target deep_throat_render -j2
 /tmp/dt-build/src/deep-throat/deep_throat_render /tmp/dt-render back=all meters scope
 ```
 
-It writes `front.png` and, with `back=all`, `back_settings.png`, `back_modes.png`, `back_routing.png` and `back_credits.png`. Other options (full list at the top of `tools/render_editor.cpp`): `bypass`, `mode=speak|sing|puke`, `module-off=<module>`, `wear=off|light|heavy`, `seed=<n>`, `text=<s>`, `font=…`, `values=standard|tape`, `screw1..4=<degrees>`, `latency=mix|live`, `size=75|90|100|125` (the front drawn at that zoom), `no-grain`, `cycles=<n>`. Without `wear=`, `font=`, `values=` and `size=` the preferences file decides.
+It writes `front.png` and, with `back=all`, `back_settings.png`, `back_modes.png`, `back_routing.png` and `back_credits.png`. Other options (full list at the top of `tools/render_editor.cpp`): `bypass`, `mode=speak|sing|puke`, `module-off=<module>`, `wear=off|light|heavy`, `seed=<n>`, `text=<s>`, `font=…`, `values=standard|tape`, `screw1..4=<degrees>`, `latency=mix|live`, `size=75|90|100|125` (the front drawn at that zoom), `recall` (MARK NOW at the current values) then `moved` (four knobs turned away, so their recall marks show), `recall-mode=auto|manual`, `notes=hide|show`, `no-grain`, `cycles=<n>`. Without `wear=`, `font=`, `values=` and `size=` the preferences file decides.
 
 ### Tests
 
 - `tests/test_deep_throat.cpp`: engine and DSP with synthetic signals (`RUN_TEST`/`ASSERT_TRUE` harness).
 - `tests/test_factory.cpp`: loads the bundle (skipped if missing): lifecycle, flags of the hidden parameters, `createView`.
-- `tests/test_state_module.cpp`: state v3 and the decor messages on the real module, LATENCY applied by the processor and the controller's latency restart (skipped if missing).
+- `tests/test_state_module.cpp`: state v4 and the decor messages on the real module, LATENCY applied by the processor and the controller's latency restart, the recall marks of a project load (skipped if missing).
 - `tests/test_ui.cpp`: the pure parts of the editor: layout, dynamic labels, value formats, preferences, decor, scope history, back tabs.
 - `tests/test_editor.cpp`: editor behaviour without a window, with a real `Controller` as host: controls, timer, meters, scope, tapes, screws, flip. Linux only.
 - `deep_throat_render_smoke`: the render tool writes a 1000 × 614 PNG.
 
 They cover:
 
-- parameters: count, ranges, choice steps (consistent with the SDK's `StringListParameter`), defaults, state save and restore (v3 with LATENCY; v1 and v2 load as MIX), refusal of wrong versions and NaN;
+- parameters: count, ranges, choice steps (consistent with the SDK's `StringListParameter`), defaults, state save and restore (v4 with LATENCY and the recall marks; v1 and v2 load as MIX, v1 to v3 without marks), refusal of wrong versions and NaN;
 - every block: Rider, FFT, breath detectors (spectral and level, sensitivity, silence, growl and loud inhale in Puke), reducer, EQ (high-pass, mud, dynamic notch and its persistence), de-esser (Freq, Listen, stereo link, Puke), compressor (ratios, times, high-pass, distortion, makeup, Mix, extreme inputs), Tone, presets;
 - the mode table and the display values (peaks, clip, GR, Rider, breath, 16 ms limiter, no allocation);
 - engine: finite values and exact silence, blocks of 0 and 1 samples, mono, latency and Bypass (MIX and LIVE), the level detector in every mode with LIVE, breath reduced end to end, breath edges covered by the look-ahead, mode changes, sample rates from 44.1 to 192 kHz, all IN off = passthrough, toggle clicks, Listen, chain order against a reference, no allocation in `process`.

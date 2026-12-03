@@ -158,6 +158,7 @@ if(UNIX AND NOT APPLE)
   # the EditorTest friend, offscreen drawing. Built like the render tool (SDK module init and factory, no plugin entry).
   add_executable(deep_throat_editor_tests
     tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
     ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
     ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
     src/controller.cpp

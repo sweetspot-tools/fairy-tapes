@@ -279,6 +279,17 @@
 
 **Esito (2026-12-03):** `ctest -R deep_throat` 6 su 6 verdi. Non verificati: SIZE e flip in un host reale, compilazione su Windows e macOS (CI).
 
+### Task 15: Segni di richiamo comuni (2026-12-04)
+
+Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligatori per ogni plugin), codice comune in `shared/ui`, modello Pillow Talk (commit c46d96f); spec del GUI §6 e §8. Adozione negli altri plugin: `docs/superpowers/notes/recall-marks-rollout.md`.
+
+**Files:** `src/deep-throat/src/{state.h,messages.h,controller.{h,cpp},processor.{h,cpp}}`, `src/ui/{back_settings.h,editor.{h,cpp},prefs.h}`, `tools/render_editor.cpp`, `tests/test_{deep_throat,ui,editor,state_module}.cpp`, `CMakeLists.txt`, `docs/mockups/deep_throat_rack.html`, `README.md`.
+
+- [x] **Step 1: Test prima, visti fallire** (non compilavano): `test_deep_throat.cpp` (stato v4, v1-v3 senza segni, valori ripuliti, flag, regola di caricamento, messaggio "Decor"; i test esistenti adeguati al blocco dopo LATENCY); `test_ui.cpp` (NOTES LAYER in APPEARANCE, RECALL MARKS e MARK NOW in BEHAVIOUR, righe dentro il template `kTall`); `test_editor.cpp` (segni sul fronte, solo manopole, MARK NOW che non tocca il seme, NOTES LAYER, Alt + doppio clic, modo dal controller senza riavvio di latenza, regola del controller, testi misurati); `test_state_module.cpp` (processor; il blob "stesso in, stesso out" ora ha i segni ai valori caricati).
+- [x] **Step 2: Implementare** stato v4 (`Behaviour::recallMode`, `Decor::recall`, `applyRecallOnLoad(values, decor)` in processor e controller); `back_settings.h` (NOTES LAYER di nuovo in APPEARANCE, ora con un effetto; RECALL MARKS e MARK NOW sotto LATENCY; quarta nota con Alt + doppio clic); editor (`RecallMarksView` sopra l'usura e sotto nastri, viti, SCOPE e controlli, `altDoubleClickTarget` su ogni manopola, NOTES LAYER, RECALL MARKS nel decor). Sei e tre righe stanno nel template `kTall` (sette righe ogni 48 px): nessuna geometria nuova.
+- [x] **Step 3:** `deep_throat_render recall moved recall-mode= notes=`; preview (segni sulle manopole, NOTES LAYER, RECALL MARKS, MARK NOW, quarta nota); README e spec del GUI.
+- [ ] **Step 4:** prova in Reaper e Cubase (segni dopo il caricamento di un progetto, Alt/Ctrl + doppio clic, MARK NOW che segna il progetto modificato).
+
 ---
 
 ## Self-review

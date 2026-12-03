@@ -24,6 +24,8 @@
 #include "fairy_ui/knob_math.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
+#include "fairy_ui/recall_marks.h"
+#include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/sanitize.h"
 #include "fairy_ui/screw_view.h"
 #include "fairy_ui/silkscreen_view.h"
@@ -64,6 +66,8 @@ using FairyTapes::Ui::RackKnob;
 using FairyTapes::Ui::RackLed;
 using FairyTapes::Ui::RackLitChoice;
 using FairyTapes::Ui::RackToggle;
+using FairyTapes::Ui::RecallKnob;
+using FairyTapes::Ui::RecallMarksView;
 using FairyTapes::Ui::ScrewView;
 using FairyTapes::Ui::SilkscreenView;
 using FairyTapes::Ui::TapeAlign;
@@ -109,6 +113,16 @@ protected:
 };
 
 CRect toCRect(const Rect& r) { return CRect(r.x, r.y, r.x + r.w, r.y + r.h); }
+
+bool sameRecall(const RecallMarks& a, const RecallMarks& b) { return a.valid == b.valid && a.values == b.values; }
+
+// The knobs of the layout, where their scales are: the recall marks view draws on them.
+std::vector<RecallKnob> recallKnobs() {
+  std::vector<RecallKnob> out;
+  for (const ControlSpec& c : kControls)
+    if (c.kind == Kind::Knob) out.push_back({static_cast<int>(c.id), knobCentreX(c), knobCentreY(c), c.capRadius});
+  return out;
+}
 
 constexpr uint32_t bit(ParamID id) { return 1u << id; }
 
@@ -349,6 +363,7 @@ void Editor::resetViewPointers() {
   readouts_ = nullptr;
   lamp_ = nullptr;
   wear_ = nullptr;
+  recallView_ = nullptr;
   tapes_.clear();
   screws_.fill(nullptr);
   controls_.fill(nullptr);
@@ -409,6 +424,9 @@ void Editor::createViews(CViewContainer* parent) {
   // 4-6: wear, paper tapes, screws (inserted under the SCOPE); then the SCOPE, under the controls (it never overlaps one).
   wear_ = new WearView(all, wearMarks(seed_, wearLevel_));
   parent->addView(wear_);
+  recallView_ = new RecallMarksView(all, recallKnobs(), seed_);   // the pen marks: over the wear, below tapes and controls
+  parent->addView(recallView_);
+  applyNotesLayer();
   scope_ = new ScopeView(toCRect(kScopeRect));
   parent->addView(scope_);
   placeScrews();    // inserted before the SCOPE
@@ -424,6 +442,12 @@ void Editor::createViews(CViewContainer* parent) {
       auto* knob = new RackKnob(rect, this, tag, spec.capRadius, &skin_);
       const ParamID id = spec.id;
       knob->onValueClick = [this, id] { editValue(id); };
+      knob->altDoubleClickTarget = [this, id](float& value) {   // Alt/Ctrl + double click: back to the mark, if it shows
+        double target = 0.0;
+        if (!recall_.target(id, currentNorm(id), target)) return false;   // no mark showing: the plain double click
+        value = static_cast<float>(target);
+        return true;
+      };
       control = knob;
       break;
     }
@@ -471,6 +495,7 @@ void Editor::createViews(CViewContainer* parent) {
   if (owner_) displayBeat_ = owner_->displayBeat();
   displayIdleRuns_ = owner_ ? kDisplayStaleRuns : 0;   // no beat to watch without Deep Throat's controller
   watchParameters();   // every control, value, text and dimming from the controller
+  updateRecallMarks();
 }
 
 // One click clears both clip LEDs: the hidden writable trigger goes to the processor, which clears the flags and answers
@@ -589,6 +614,7 @@ void Editor::syncFromController(ParamID id) {
 
 void Editor::applySideEffects(ParamID id, double norm) {
   if (silk_ && isKnobParam(id)) silk_->setValueText(static_cast<int>(id), formatKnobValue(id, norm));
+  if (recallView_ && isKnobParam(id)) recallView_->setValues(static_cast<int>(id), norm, recall_.value(id));
   const bool on = norm >= 0.5;
   if (id == kBypass) {
     dim_.bypass = on;
@@ -709,13 +735,17 @@ void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
   }
   const EditorSize sizeChoice = prefs_.size;
   prefsFile_ = file;
-  prefs_ = p;   // the fields the editor does not show (notes) are kept for the next save
+  prefs_ = p;
   if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
   setWearLevel(p.wear);
   setTapeFont(p.tapeFont);
   setValuesFont(p.handwrittenValues);
+  applyNotesLayer();
   if (withSize) applyWindowSize(scale_, p.size);
-  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+  if (back_) {
+    back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+    back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
+  }
 }
 
 void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
@@ -739,6 +769,11 @@ void Editor::refreshDecor() {
   const bool textsChanged = d.tapeTexts != tapeTexts_;
   tapeTexts_ = d.tapeTexts;
   if (d.behaviour.latency != latency_) applyLatency(d.behaviour.latency);   // state recall, undo, another editor
+  if (d.behaviour.recallMode != recallMode_) applyRecallMode(d.behaviour.recallMode);
+  if (!sameRecall(d.recall, recall_)) {   // a project load, MARK NOW, undo
+    recall_ = d.recall;
+    updateRecallMarks();
+  }
   for (int i = 0; i < kNumScrewViews; ++i) screwAngles_[static_cast<std::size_t>(i)] = d.screwAngles[i];
   if (d.seed != 0 && d.seed != seed_) {
     seed_ = d.seed;
@@ -778,6 +813,7 @@ void Editor::setValuesFont(bool handwritten) {
 // Wear of the knobs and buttons (caps and faces, with their grain), from a per-control seed, at the panel's level (as
 // Pillow Talk and Happy Ending): without it the controls show neither grain nor wear (DESIGN_SYSTEM "Materiale e texture").
 void Editor::applyControlWear() {
+  if (recallView_) recallView_->setSeed(seed_);   // the wobble of the pen follows the instance
   const double amount = seed_ == 0 ? 0.0 : FairyTapes::Ui::wearAmount(wearLevel_);
   for (std::size_t id = 0; id < controls_.size(); ++id) {
     NormalizedControl* control = controls_[id];
@@ -952,10 +988,12 @@ void Editor::buildBack(CViewContainer* host) {
   if (!host) return;
   Behaviour behaviour;
   behaviour.latency = latency_;
+  behaviour.recallMode = recallMode_;
   BackContent content = backContent(prefs_, behaviour);
   for (auto& item : content.items) {
     if (item.kind == BackItemKind::Button) {
-      item.onPress = [this] { reroll(); };
+      if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
+      else item.onPress = [this] { reroll(); };
     } else {
       const int key = item.key;
       item.onChange = [this, key](int index) { changeSetting(key, index); };
@@ -980,6 +1018,45 @@ void Editor::applyLatency(LatencyMode latency) {
   refreshDynamicTexts();   // the BREATH tag and the LIVE text in MODE (no views yet: nothing to do)
 }
 
+void Editor::applyRecallMode(uint32_t mode) {
+  Behaviour b;
+  b.recallMode = mode;
+  recallMode_ = static_cast<uint32_t>(selectedFor(kSetRecallMode, prefs_, b));   // an unknown index reads as Auto
+  if (back_) back_->setSelected(kSetRecallMode, static_cast<int>(recallMode_));
+}
+
+// ---- Recall marks (shared fairy_ui/recall_marks.h; The Stripper's rules) --------------------------------------------
+double Editor::currentNorm(ParamID id) const { return controllerNorm(getController(), id); }
+
+// MARK NOW: the marks are the current values, kept in the instance decor (saved with the project, sent to the processor).
+void Editor::markRecallNow() {
+  double cur[kNumParams];
+  for (ParamID id = 0; id < kNumParams; ++id) cur[id] = currentNorm(id);
+  recall_.markNow(cur);
+  if (owner_) {
+    Decor d = owner_->decor();
+    d.recall = recall_;
+    owner_->editDecor(d);
+    decorRevision_ = owner_->decorRevision();
+  }
+  updateRecallMarks();
+}
+
+// The pen marks: the current value of every knob against its mark.
+void Editor::updateRecallMarks() {
+  if (!recallView_) return;
+  recallView_->setMarksExist(recall_.valid);
+  for (const RecallKnob& k : recallView_->knobs()) {
+    const auto id = static_cast<ParamID>(k.id);
+    recallView_->setValues(k.id, currentNorm(id), recall_.value(id));
+  }
+}
+
+// NOTES LAYER (a preference): the recall marks are the notes layer of Deep Throat.
+void Editor::applyNotesLayer() {
+  if (recallView_ && recallView_->isVisible() != prefs_.notes) recallView_->setVisible(prefs_.notes);
+}
+
 void Editor::applyBackWear() {
   if (back_) back_->setWear(FairyTapes::Ui::generateWear(seed_ ^ kBackWearSalt, wearLevel_, kWidth, kHeight));
 }
@@ -994,15 +1071,17 @@ void Editor::startFlip(bool toBack) {
 void Editor::changeSetting(int key, int index) {
   Behaviour b;
   b.latency = latency_;
+  b.recallMode = recallMode_;
   if (applyBehaviourSetting(key, index, b)) {
-    if (b.latency == latency_) return;   // the same choice again: nothing to save or restart
-    if (owner_) {   // saved with the project, sent to the processor; the controller asks the host for the restart
+    if (b.latency == latency_ && b.recallMode == recallMode_) return;   // the same choice again: nothing to save or restart
+    if (owner_) {   // saved with the project, sent to the processor; a new LATENCY: the controller asks for the restart
       Decor d = owner_->decor();
       d.behaviour = b;
       owner_->editDecor(d);
       decorRevision_ = owner_->decorRevision();
     }
-    applyLatency(b.latency);
+    if (b.latency != latency_) applyLatency(b.latency);
+    applyRecallMode(b.recallMode);
     return;
   }
   Prefs p = prefs_;
@@ -1017,6 +1096,8 @@ void Editor::changeSetting(int key, int index) {
   setWearLevel(p.wear);
   setTapeFont(p.tapeFont);
   setValuesFont(p.handwrittenValues);
+  applyNotesLayer();
+  if (key == kSetNotes && back_) back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
   if (key == kSetSize) setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
 }
 

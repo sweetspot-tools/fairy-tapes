@@ -1081,8 +1081,9 @@ void test_scope_traces_stay_inside_the_border() {
 
 
 // ---- Back of the panel: SETTINGS (Task 11) -------------------------------------------------------------------------
-// Every combination of the preference fields: the items are WEAR, TAPE FONT, VALUES FONT, LOOK in the APPEARANCE column
-// (then LATENCY in BEHAVIOUR, test_settings_latency_row), and each one shows the option of its field.
+// Every combination of the preference fields: the items are WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, LOOK (then SIZE) in
+// the APPEARANCE column (then LATENCY, RECALL MARKS and MARK NOW in BEHAVIOUR, test_settings_latency_row and
+// test_settings_recall_rows), and each one shows the option of its field.
 void test_settings_items_reflect_prefs() {
   using FairyTapes::Ui::BackColumn;
   using FairyTapes::Ui::BackItemKind;
@@ -1096,23 +1097,25 @@ void test_settings_items_reflect_prefs() {
           p.handwrittenValues = v == 1;
           p.notes = n == 1;
           const auto items = settingsItems(p);
-          ASSERT_TRUE(items.size() == 6);
-          const int keys[] = {kSetWear, kSetTapeFont, kSetValuesFont, kSetLook};
-          const char* labels[] = {"WEAR", "TAPE FONT", "VALUES FONT", "LOOK"};
-          const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice, BackItemKind::Button};
-          for (std::size_t i = 0; i < 4; ++i) {
+          ASSERT_TRUE(items.size() == 9);
+          const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook};
+          const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK"};
+          const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice,
+                                        BackItemKind::Button};
+          for (std::size_t i = 0; i < 5; ++i) {
             ASSERT_TRUE(items[i].key == keys[i] && items[i].label == labels[i] && items[i].kind == kinds[i]);
             ASSERT_TRUE(items[i].column == BackColumn::Appearance);
+            if (kinds[i] != BackItemKind::Button) ASSERT_TRUE(items[i].selected == selectedFor(keys[i], p));
           }
           ASSERT_TRUE(items[0].selected == w);
           ASSERT_TRUE((items[0].options == std::vector<std::string>{"OFF", "LIGHT", "HEAVY"}));
-          ASSERT_TRUE(items[1].selected == f && items[1].tapeFontOptions);
-          ASSERT_TRUE((items[1].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
-          ASSERT_TRUE(items[2].selected == v);
-          ASSERT_TRUE((items[2].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
-          ASSERT_TRUE(items[3].options == std::vector<std::string>{"RE-ROLL"} && items[3].note == "new wear, dirt and screws");
-          for (int key : {kSetWear, kSetTapeFont, kSetValuesFont})
-            ASSERT_TRUE(items[static_cast<std::size_t>(key - 1)].selected == selectedFor(key, p));
+          ASSERT_TRUE(items[1].selected == n && items[1].hint == "pen marks on the knobs");
+          ASSERT_TRUE((items[1].options == std::vector<std::string>{"HIDE", "SHOW"}));
+          ASSERT_TRUE(items[2].selected == f && items[2].tapeFontOptions);
+          ASSERT_TRUE((items[2].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
+          ASSERT_TRUE(items[3].selected == v);
+          ASSERT_TRUE((items[3].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
+          ASSERT_TRUE(items[4].options == std::vector<std::string>{"RE-ROLL"} && items[4].note == "new wear, dirt and screws");
           // The template accepts the whole back (rows and controls inside APPEARANCE, keys unique, ROUTING and CREDITS
           // complete).
           const auto content = backContent(p);
@@ -1153,16 +1156,21 @@ void test_settings_item_to_prefs() {
             want.handwrittenValues = i == 1;
             ASSERT_TRUE(applySetting(kSetValuesFont, i, p) && same(p, want));
             ASSERT_TRUE(selectedFor(kSetValuesFont, p) == i);
+            p = base;
+            want = base;
+            want.notes = i == 1;   // NOTES LAYER: shows or hides the recall marks
+            ASSERT_TRUE(applySetting(kSetNotes, i, p) && same(p, want) && selectedFor(kSetNotes, p) == i);
           }
           for (const auto& bad : {std::pair<int, int>{kSetWear, -1}, {kSetWear, 3}, {kSetTapeFont, 3}, {kSetTapeFont, -1},
-                                  {kSetValuesFont, 2}, {kSetValuesFont, -1}, {kSetLook, 0}, {0, 0}, {99, 1}}) {
+                                  {kSetValuesFont, 2}, {kSetValuesFont, -1}, {kSetNotes, 2}, {kSetNotes, -1}, {kSetLook, 0},
+                                  {kSetRecallMode, 1}, {kSetMarkNow, 0}, {0, 0}, {99, 1}}) {
             Prefs p = base;
             ASSERT_TRUE(!applySetting(bad.first, bad.second, p) && same(p, base));
           }
         }
 }
 
-// SIZE (DESIGN_SYSTEM, every plug-in its own): the fifth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
+// SIZE (DESIGN_SYSTEM, every plug-in its own): the sixth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
 // plug-in (Prefs::size, key size= in DeepThroat.prefs, default 100); a click changes only that field.
 void test_settings_size_row() {
   using FairyTapes::Ui::BackColumn;
@@ -1174,8 +1182,8 @@ void test_settings_size_row() {
     Prefs p;
     p.size = sizes[i];
     const auto items = settingsItems(p);
-    ASSERT_TRUE(items.size() == 6);
-    const auto& it = items[4];
+    ASSERT_TRUE(items.size() == 9);
+    const auto& it = items[5];
     ASSERT_TRUE(it.key == kSetSize && it.label == "SIZE" && it.kind == BackItemKind::Choice && it.column == BackColumn::Appearance);
     ASSERT_TRUE((it.options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}) && !it.hint.empty());
     ASSERT_TRUE(it.selected == i && selectedFor(kSetSize, p) == i);
@@ -1221,20 +1229,21 @@ void test_settings_latency_row() {
     Behaviour b;
     b.latency = m;
     const auto items = settingsItems(Prefs{}, b);
-    ASSERT_TRUE(items.size() == 6);
-    const auto& it = items[5];
+    ASSERT_TRUE(items.size() == 9);
+    const auto& it = items[6];
     ASSERT_TRUE(it.key == kSetLatency && it.label == "LATENCY" && it.kind == BackItemKind::Choice);
     ASSERT_TRUE(it.column == BackColumn::Behaviour && !it.hint.empty());
     ASSERT_TRUE((it.options == std::vector<std::string>{"MIX", "LIVE"}));
     ASSERT_TRUE(it.selected == (m == LatencyMode::Live ? 1 : 0) && selectedFor(kSetLatency, Prefs{}, b) == it.selected);
     for (const auto& other : items)
-      if (other.key != kSetLatency) ASSERT_TRUE(other.column == BackColumn::Appearance);
+      if (other.key != kSetLatency && other.key != kSetRecallMode && other.key != kSetMarkNow)
+        ASSERT_TRUE(other.column == BackColumn::Appearance);
     const auto content = backContent(Prefs{}, b);
     const auto problems = FairyTapes::Ui::backContentProblems(content, FairyTapes::Ui::backLayoutFor(kEditorHeight));
     for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
     ASSERT_TRUE(problems.empty());
   }
-  ASSERT_TRUE(backContent(Prefs{}).items[5].selected == 0);   // no behaviour given: MIX, the default
+  ASSERT_TRUE(backContent(Prefs{}).items[6].selected == 0);   // no behaviour given: MIX, the default
   Behaviour b;
   Prefs p;
   ASSERT_TRUE(applyBehaviourSetting(kSetLatency, 1, b) && b.latency == LatencyMode::Live);
@@ -1246,6 +1255,48 @@ void test_settings_latency_row() {
   std::string notes;
   for (const auto& n : settingsNotes()) notes += n + "\n";
   ASSERT_TRUE(notes.find("LATENCY") != std::string::npos && notes.find("LIVE") != std::string::npos);
+}
+
+// The recall marks (DESIGN_SYSTEM, 2026-12-04, mandatory for every plug-in; The Stripper's items): BEHAVIOUR has RECALL
+// MARKS AUTO / MANUAL (Behaviour::recallMode, saved with the project) and the MARK NOW button under LATENCY; the fourth
+// note tells the double click and the Alt + double click; the template (kTall rows) takes the six APPEARANCE rows and the
+// three BEHAVIOUR rows with every hint off the bottom border.
+void test_settings_recall_rows() {
+  using FairyTapes::Ui::BackColumn;
+  using FairyTapes::Ui::BackItemKind;
+  const auto items = settingsItems(Prefs{}, Behaviour{});
+  ASSERT_TRUE(items.size() == 9);
+  const auto& mode = items[7];
+  const auto& mark = items[8];
+  ASSERT_TRUE(mode.key == kSetRecallMode && mode.label == "RECALL MARKS" && mode.kind == BackItemKind::Choice);
+  ASSERT_TRUE(mode.column == BackColumn::Behaviour && mode.hint == "auto: set at every load" && mode.cellWidth == 84);
+  ASSERT_TRUE((mode.options == std::vector<std::string>{"AUTO", "MANUAL"}) && mode.selected == 0);   // Auto by default
+  ASSERT_TRUE(mark.key == kSetMarkNow && mark.label == "MARK NOW" && mark.kind == BackItemKind::Button);
+  ASSERT_TRUE(mark.column == BackColumn::Behaviour && mark.hint == "marks at the current values" && mark.cellWidth == 120);
+  ASSERT_TRUE(mark.options == std::vector<std::string>{"MARK NOW"});
+  Behaviour b;
+  ASSERT_TRUE(applyBehaviourSetting(kSetRecallMode, 1, b) && b.recallMode == 1 && b.latency == LatencyMode::Mix);
+  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, b) == 1 && settingsItems(Prefs{}, b)[7].selected == 1);
+  ASSERT_TRUE(!applyBehaviourSetting(kSetRecallMode, 2, b) && !applyBehaviourSetting(kSetRecallMode, -1, b) && b.recallMode == 1);
+  ASSERT_TRUE(!applyBehaviourSetting(kSetMarkNow, 0, b) && b.recallMode == 1);
+  b.recallMode = 7;   // unknown: shown as Auto
+  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, b) == 0);
+  const auto notes = settingsNotes();
+  ASSERT_TRUE(notes.size() == 4 && notes[3].find("Alt + double-click") != std::string::npos);
+  // the rows fit the template of the panel's height
+  const auto& L = FairyTapes::Ui::backLayoutFor(kEditorHeight);
+  int rows[2] = {0, 0};
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const int col = items[i].column == BackColumn::Appearance ? 0 : 1;
+    const int row = FairyTapes::Ui::itemRow(items, i);
+    rows[col] = std::max(rows[col], row + 1);
+    const auto& box = col == 0 ? L.appearance : L.behaviour;
+    ASSERT_TRUE(FairyTapes::Ui::itemRowY(row, L) + 32 + 6 <= box.y + box.h);   // the hint's descenders off the border
+  }
+  ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && L.rowStep - 32 >= 4);
+  const auto problems = FairyTapes::Ui::backContentProblems(backContent(Prefs{}, b), L);
+  for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+  ASSERT_TRUE(problems.empty());
 }
 
 // LIVE on the front (spec 9b): an amber "LEVEL DETECTOR \xC2\xB7 LIVE" in MODE, under the three mode buttons (a printed
@@ -1670,6 +1721,7 @@ int main() {
   RUN_TEST(test_settings_items_reflect_prefs);
   RUN_TEST(test_settings_item_to_prefs);
   RUN_TEST(test_settings_latency_row);
+  RUN_TEST(test_settings_recall_rows);
   RUN_TEST(test_live_detector_text);
   RUN_TEST(test_modes_rows_from_table);
   RUN_TEST(test_modes_follow_table_edit);

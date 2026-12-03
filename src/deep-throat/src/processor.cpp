@@ -151,6 +151,7 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
   if (!deserializeState(bytes.data(), bytes.size(), values, decor))
     return Steinberg::kResultFalse;
   ensureSeed(decor);   // v1 or seed 0: a new seed, saved by the next getState
+  applyRecallOnLoad(values, decor);   // RECALL MARKS Auto: the values just loaded (the controller does the same)
   for (int i = 0; i < (int)kNumParams; ++i) param_value_[i] = values[i];
   {
     std::lock_guard<std::mutex> lk(decor_mutex_);

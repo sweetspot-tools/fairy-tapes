@@ -2,7 +2,7 @@
 //   deep_throat_render <out-dir> [bypass] [mode=speak|sing|puke] [no-grain] [module-off=rider|breath|eq|deess|comp|tone] [meters] [scope]
 //                     [wear=off|light|heavy] [seed=<n>] [text=<s>] [text1..text6=<s>] [font=zeyada|rocksalt|homemade]
 //                     [values=standard|tape] [screw1..screw4=<deg>] [back=settings|modes|routing|credits|all] [cycles=<n>]
-//                     [latency=mix|live] [size=75|90|100|125]
+//                     [latency=mix|live] [size=75|90|100|125] [recall] [moved] [recall-mode=auto|manual] [notes=hide|show]
 // Writes <out-dir>/front.png (1000 x 614, or that times SIZE: size= picks it, else the user preferences file decides as
 // when the editor is made; drawn through the editor's frame zoom factor, as the window shows it); back= also writes the back of the panel on that tab (or on every tab with
 // all) as <out-dir>/back_<tab>.png, with the editor's own BackView (mode= picks the yellow column of MODES).
@@ -15,7 +15,10 @@
 // rotation of screw N-1. latency= sets BEHAVIOUR > LATENCY of the instance decor the same way (LIVE: the amber
 // "LEVEL DETECTOR . LIVE" in MODE, LIVE selected on SETTINGS). wear=, font= and values= go through
 // Editor::setWearLevel / setTapeFont / setValuesFont; without them the user preferences file decides, as when the
-// editor opens. cycles=<n> builds
+// editor opens. recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns
+// INPUT GAIN, TONE, COMP AMOUNT and EQ AMOUNT away from them, so their blue pen marks show (use after recall).
+// recall-mode= is the RECALL MARKS setting of the instance; notes= the NOTES LAYER preference (HIDE hides the marks). The
+// tool prints the marks shown. cycles=<n> builds
 // and removes the editor's views n times first (for leak checkers). Used to check the code-drawn GUI against
 // docs/mockups/deep_throat_rack.html on a machine without a host.
 #include "controller.h"
@@ -29,6 +32,7 @@
 #include "ui/tapes.h"
 
 #include "fairy_ui/back_view.h"
+#include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/screw_view.h"
 #include "fairy_ui/wear_view.h"
 
@@ -65,6 +69,7 @@ struct EditorPreview {
     int values = -1;   // -1: from the preferences, 0 standard, 1 tape font
     int back = -1;     // -1: front only, 0..3 one tab of the back, 4 every tab
     int size = -1;     // -1: from the preferences, else EditorSize
+    int notes = -1;    // -1: from the preferences, 0 hide, 1 show
   };
   static constexpr const char* kTabNames[] = {"settings", "modes", "routing", "credits"};
 
@@ -132,6 +137,11 @@ struct EditorPreview {
     if (opt.font >= 0) ed.setTapeFont(static_cast<TapeFont>(opt.font));
     if (opt.values >= 0) ed.setValuesFont(opt.values == 1);
     if (opt.size >= 0) ed.setSize(static_cast<EditorSize>(opt.size));   // no host: the window is just reported
+    if (opt.notes >= 0) {
+      ed.prefs_.notes = opt.notes == 1;
+      ed.applyNotesLayer();
+      if (ed.back_) ed.back_->setSelected(kSetNotes, opt.notes);
+    }
     const PixelSize window = ed.windowSize();
     const double zoom = FairyTapes::Ui::frameZoom(ed.scale_, ed.size_);
     for (const TapeView* t : ed.tapes_) {
@@ -153,6 +163,12 @@ struct EditorPreview {
       ctl.setParamNormalized(kDispBreath, breath);
     }
     ed.onTimer();   // dimming and display values from the controller's parameters
+    if (ed.recallView_) {
+      std::printf("recall marks %s, notes layer %s:", ed.recall_.valid ? "set" : "none", ed.recallView_->isVisible() ? "shown" : "hidden");
+      for (const auto& k : ed.recallView_->knobs())
+        if (ed.recallView_->markShown(k.id)) std::printf(" %d", k.id);
+      std::printf("\n");
+    }
     auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(Editor::kWidth, Editor::kHeight), zoom);
     bool ok = false;
     if (ctx) {
@@ -206,7 +222,7 @@ int main(int argc, char** argv) {
                  "usage: %s <out-dir> [bypass] [mode=speak|sing|puke] [no-grain] [module-off=rider|breath|eq|deess|comp|tone] [meters] [scope]\n"
                  "       [wear=off|light|heavy] [seed=<n>] [text=<s>] [text1..text6=<s>] [font=zeyada|rocksalt|homemade]\n"
                  "       [values=standard|tape] [screw1..screw4=<deg>] [back=settings|modes|routing|credits|all] [cycles=<n>]\n"
-                 "       [latency=mix|live] [size=75|90|100|125]\n",
+                 "       [latency=mix|live] [size=75|90|100|125] [recall] [moved] [recall-mode=auto|manual] [notes=hide|show]\n",
                  argv[0]);
     return 2;
   }
@@ -290,10 +306,32 @@ int main(int argc, char** argv) {
       if (FairyTapes::Ui::parseSizeLabel(argv[i] + 5, z)) opt.size = static_cast<int>(z);
     } else if (!std::strncmp(argv[i], "cycles=", 7)) {
       cycles = std::atoi(argv[i] + 7);
+    } else if (!std::strncmp(argv[i], "notes=", 6)) {
+      opt.notes = !std::strcmp(argv[i] + 6, "hide") ? 0 : 1;
     }
   }
   if (cycles > 0) Ui::EditorPreview::cycle(ctl, cycles);
   if (customDecor) ctl.editDecor(decor);
+  for (int i = 2; i < argc; ++i) {
+    if (!std::strcmp(argv[i], "recall")) {   // MARK NOW at the current values
+      Decor d = ctl.decor();
+      double cur[kNumParams];
+      for (int k = 0; k < (int)kNumParams; ++k) cur[k] = ctl.getParamNormalized(static_cast<Steinberg::Vst::ParamID>(k));
+      d.recall.markNow(cur);
+      ctl.editDecor(d);
+    } else if (!std::strcmp(argv[i], "moved")) {   // four knobs away from their marks
+      const double moves[][2] = {{kInput, 0.25}, {kTone, -0.3}, {kCompAmount, 0.3}, {kEqAmount, -0.3}};
+      for (const auto& m : moves) {
+        const auto id = static_cast<Steinberg::Vst::ParamID>(m[0]);
+        const double v = ctl.getParamNormalized(id) + m[1];
+        ctl.setParamNormalized(id, v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v);
+      }
+    } else if (!std::strncmp(argv[i], "recall-mode=", 12)) {
+      Decor d = ctl.decor();
+      d.behaviour.recallMode = !std::strcmp(argv[i] + 12, "manual") ? 1u : 0u;
+      ctl.editDecor(d);
+    }
+  }
   const bool ok = Ui::EditorPreview::render(ctl, argv[1], opt);
   ctl.terminate();
   VSTGUI::exit();

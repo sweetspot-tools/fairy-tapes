@@ -137,6 +137,7 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   Decor st;
   if (!deserializeState(bytes.data(), bytes.size(), values, st))
     return Steinberg::kResultFalse;
+  applyRecallOnLoad(values, st);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
   for (int i = 0; i < (int)kNumParams; ++i)
     setParamNormalized((Steinberg::Vst::ParamID)i, values[i]);
   bool generated = false;

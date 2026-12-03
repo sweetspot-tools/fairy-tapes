@@ -52,8 +52,8 @@ private:
   bool clear_clips_requested_ = false;
   bool clear_clips_ack_ = false;
 
-  // The instance decor (state v2) is saved here and exchanged with the controller through "Decor" messages
-  // (messages.h); process() never touches it.
+  // The instance decor (state v2; behaviour v3; recall marks v4, set at a load by applyRecallOnLoad) is saved here and
+  // exchanged with the controller through "Decor" messages (messages.h); process() never touches it.
   std::mutex decor_mutex_;   // setState/getState/notify may come from different non-audio threads
   Decor decor_;              // seed generated in the constructor or when a state has none
   // decor_.behaviour.latency, readable without the lock (setupProcessing / setActive).

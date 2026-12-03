@@ -18,6 +18,13 @@
 // spec 9b) goes to the instance decor (Controller::editDecor: saved with the project, sent to the processor, latency
 // restart asked of the host); with LIVE the front shows "LEVEL DETECTOR . LIVE" in amber in MODE, under the mode
 // buttons, and the faint detector tag of BREATH says LEVEL in every mode.
+// Recall marks (shared FairyTapes::Ui::RecallMarksView, over the wear and below the tapes, screws, SCOPE and controls;
+// mandatory for every plug-in, DESIGN_SYSTEM.md 2026-12-04; model: Pillow Talk's editor): a blue pen mark on the scale of
+// every knob that moved by 2 % or more from the value it had at the project load (RECALL MARKS AUTO) or at the last MARK
+// NOW (back, BEHAVIOUR); the marks live in the instance decor (state v4), MARK NOW stores the current values there
+// (Controller::editDecor). Knobs only. NOTES LAYER (APPEARANCE, a preference) shows or hides them. Alt/Ctrl + double click
+// on a knob returns it to its mark while the mark shows (AnalogKnob::altDoubleClickTarget), else the plain double click
+// gives the default.
 // Wear: the seed comes from the instance decor (Controller::decor, saved with the project), the level from the user
 // preferences (ui/prefs.h, read when the editor opens; a missing or bad file gives Light / Zeyada / values in the tape
 // font). The marks change in place when the seed or the level changes (no rebuild); the UI timer polls
@@ -42,6 +49,7 @@
 #pragma once
 
 #include "params.h"
+#include "state.h"
 #include "ui/editor_size.h"
 #include "ui/layout.h"
 #include "ui/prefs.h"
@@ -78,6 +86,7 @@ class WearView;
 class ScrewView;
 class BackView;
 class TextLink;
+class RecallMarksView;
 }
 
 namespace FairyTapes::DeepThroat {
@@ -229,6 +238,13 @@ private:
   void changeSetting(int key, int index);
   // The LATENCY of the instance (decor) on the back's row and in the front's texts (MODE, BREATH tag).
   void applyLatency(LatencyMode latency);
+  // RECALL MARKS of the instance (decor) on the back's row.
+  void applyRecallMode(uint32_t mode);
+  // Recall marks: MARK NOW (the current values into the instance decor), the pen marks of every knob, NOTES LAYER.
+  void markRecallNow();
+  void updateRecallMarks();
+  void applyNotesLayer();
+  double currentNorm(Steinberg::Vst::ParamID id) const;
   // Screw views for the current seed and the decor's rotations (created once, then updated in place).
   void placeScrews();
   // The end of a drag on screw `index`, which now shows `shownDeg`.
@@ -243,6 +259,7 @@ private:
   ReadoutView* readouts_ = nullptr;   // the read-out texts (panel layer, under the wear)
   ReadoutView* lamp_ = nullptr;       // the BREATH lamp (an LED: top layer)
   FairyTapes::Ui::WearView* wear_ = nullptr;
+  FairyTapes::Ui::RecallMarksView* recallView_ = nullptr;   // the pen marks, owned by the front
   std::vector<TapeView*> tapes_;                                         // layoutFromSeed order
   std::array<FairyTapes::Ui::ScrewView*, kNumScrewViews> screws_{};      // kScrewPos order
   std::array<FairyTapes::Ui::NormalizedControl*, kNumParams> controls_{};
@@ -269,6 +286,8 @@ private:
   // The instance decor as last seen (seed_ also varies the handwriting per control).
   uint32_t seed_ = kFallbackWearSeed;
   LatencyMode latency_ = LatencyMode::Mix;   // BEHAVIOUR > LATENCY of the instance
+  uint32_t recallMode_ = 0;                  // BEHAVIOUR > RECALL MARKS of the instance (0 Auto, 1 Manual)
+  RecallMarks recall_;                       // the decor's recall marks
   uint32_t decorRevision_ = 0;
   bool decorKnown_ = false;
   std::vector<std::string> tapeTexts_;

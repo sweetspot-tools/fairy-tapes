@@ -193,21 +193,24 @@ void test_state_v2_roundtrip() {
   ASSERT_TRUE(got.tapeTexts.size() == 2 && got.tapeTexts[0] == "VOX" && got.tapeTexts[1] == "LEAD 2");
 }
 
-void test_state_v3_exact_size() {
+void test_state_v4_exact_size() {
   double in[kNumParams];
   loadDefaults(in);
   std::vector<uint8_t> bytes;
   serializeState(in, Decor{}, bytes);
-  ASSERT_TRUE(bytes.size() == kStateSizeV1 + 4 + 4 * 4 + 4 + 4);   // seed + 4 angles + text count + latency
+  ASSERT_TRUE(kRecallBytes == 4 + 4 + 8 * kNumParams);   // recall mode, flag, one double per parameter
+  // seed + 4 angles + text count + latency + recall marks
+  ASSERT_TRUE(bytes.size() == kStateSizeV1 + 4 + 4 * 4 + 4 + 4 + kRecallBytes);
   Decor d;
   d.tapeTexts = {"abc", "", "hello"};
   serializeState(in, d, bytes);
-  ASSERT_TRUE(bytes.size() == kStateSizeV1 + 4 + 4 * 4 + 4 + (4 + 3) + (4 + 0) + (4 + 5) + 4);
-  ASSERT_TRUE(bytes[0] == 3 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0);
+  ASSERT_TRUE(bytes.size() == kStateSizeV1 + 4 + 4 * 4 + 4 + (4 + 3) + (4 + 0) + (4 + 5) + 4 + kRecallBytes);
+  ASSERT_TRUE(kStateVersion == 4 && bytes[0] == 4 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0);
   ASSERT_TRUE(bytes.size() <= kMaxStateBytes);
 }
 
-// LATENCY (spec 9b) is saved with the project: state v3 ends with the behaviour block (uint32 latency, 0 MIX, 1 LIVE).
+// LATENCY (spec 9b) is saved with the project: state v3 ends with the behaviour block (uint32 latency, 0 MIX, 1 LIVE);
+// v4 puts the recall marks after it.
 void test_state_v3_latency_roundtrip() {
   double in[kNumParams];
   for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
@@ -219,7 +222,7 @@ void test_state_v3_latency_roundtrip() {
     d.behaviour.latency = m;
     std::vector<uint8_t> bytes;
     serializeState(in, d, bytes);
-    ASSERT_TRUE(detail::getLE(bytes.data() + bytes.size() - 4, 4) == (m == LatencyMode::Live ? 1u : 0u));
+    ASSERT_TRUE(detail::getLE(bytes.data() + bytes.size() - kRecallBytes - 4, 4) == (m == LatencyMode::Live ? 1u : 0u));
     double out[kNumParams] = {};
     Decor got;
     got.behaviour.latency = m == LatencyMode::Live ? LatencyMode::Mix : LatencyMode::Live;   // must be replaced
@@ -232,7 +235,7 @@ void test_state_v3_latency_roundtrip() {
   d.seed = 5;
   std::vector<uint8_t> bytes;
   serializeState(in, d, bytes);
-  bytes[bytes.size() - 4] = 7;
+  bytes[bytes.size() - kRecallBytes - 4] = 7;
   Decor got;
   got.behaviour.latency = LatencyMode::Live;
   double out[kNumParams] = {};
@@ -250,7 +253,7 @@ void test_state_v1_v2_load_as_mix() {
   d.behaviour.latency = LatencyMode::Live;
   std::vector<uint8_t> v2;
   serializeState(in, d, v2);
-  v2.resize(v2.size() - 4);   // a v2 blob: the v3 layout without the behaviour block
+  v2.resize(v2.size() - kRecallBytes - 4);   // a v2 blob: the v4 layout without the behaviour block and the marks
   v2[0] = 2;
   double out[kNumParams] = {};
   Decor got;
@@ -315,7 +318,7 @@ void test_state_rejects_corrupt() {
   ASSERT_TRUE(!deserializeState(nullptr, 0, out, keep));
 
   std::vector<uint8_t> bad = bytes;
-  bad[0] = 4;   // unknown version
+  bad[0] = 5;   // unknown version
   ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out, keep) && untouched());
   bad[0] = 0;
   ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out, keep) && untouched());
@@ -408,6 +411,9 @@ void test_decor_sanitised() {
     raw.insert(raw.end(), 40, i == 0 ? '\x07' : 'q');
   }
   detail::putLE(raw, 1u, 4);   // behaviour: LATENCY LIVE
+  detail::putLE(raw, 0u, 4);   // recall marks: mode Auto, none stored
+  detail::putLE(raw, 0u, 4);
+  raw.insert(raw.end(), 8 * kNumParams, 0);
   ASSERT_TRUE(deserializeDecor(raw.data(), raw.size(), got));
   ASSERT_TRUE(got.behaviour.latency == LatencyMode::Live);
   ASSERT_TRUE(got.screwAngles[0] == 0.f && got.screwAngles[1] == 270.f && got.screwAngles[2] == 0.f);
@@ -461,7 +467,7 @@ void test_decor_message_roundtrip() {
   other.id = "Other";
   ASSERT_TRUE(!decodeDecorMessage(&other, keep) && keep.seed == 1);
   FakeMsg corrupt = m;
-  corrupt.attrs.blob.resize(corrupt.attrs.blob.size() - 1);   // cuts the behaviour block
+  corrupt.attrs.blob.resize(corrupt.attrs.blob.size() - 1);   // cuts the recall block
   ASSERT_TRUE(!decodeDecorMessage(&corrupt, keep) && keep.seed == 1);
   FakeMsg empty;
   empty.id = kMsgDecor;   // attribute missing
@@ -470,6 +476,127 @@ void test_decor_message_roundtrip() {
   huge.attrs.blob.assign(kMaxStateBytes + 1, 0);
   ASSERT_TRUE(!decodeDecorMessage(&huge, keep) && keep.seed == 1);
   ASSERT_TRUE(!decodeDecorMessage<FakeMsg>(nullptr, keep));
+}
+
+// ---- State v4: the recall marks (shared fairy_ui/recall_marks.h) and their mode ------------------------------------
+Decor recallDecor() {
+  Decor d;
+  d.seed = 31;
+  d.tapeTexts = {"VOX"};
+  d.behaviour.latency = LatencyMode::Live;
+  d.behaviour.recallMode = 1;   // Manual: the saved marks are kept at a load
+  d.recall.valid = true;
+  for (int i = 0; i < (int)kNumParams; ++i) d.recall.values[(size_t)i] = (i + 2) / 29.0;
+  return d;
+}
+
+// A v3 blob: the v4 one with the version patched and the recall marks dropped.
+std::vector<uint8_t> v3Bytes(const double* values, const Decor& d) {
+  std::vector<uint8_t> bytes;
+  serializeState(values, d, bytes);
+  bytes.resize(bytes.size() - kRecallBytes);
+  bytes[0] = 3;
+  return bytes;
+}
+
+void test_state_v4_roundtrips_recall_marks() {
+  double in[kNumParams];
+  for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
+  Decor a = recallDecor();
+  std::vector<uint8_t> bytes;
+  serializeState(in, a, bytes);
+  double out[kNumParams] = {};
+  Decor b;
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  ASSERT_TRUE(b.behaviour.recallMode == 1 && b.recall.valid && b.behaviour.latency == LatencyMode::Live);
+  for (int i = 0; i < (int)kNumParams; ++i) ASSERT_TRUE(b.recall.values[(size_t)i] == (i + 2) / 29.0);
+  a.recall.valid = false;   // no marks: the flag says so (the values are not used)
+  a.behaviour.recallMode = 0;
+  serializeState(in, a, bytes);
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  ASSERT_TRUE(!b.recall.valid && b.behaviour.recallMode == 0);
+  // every truncation of the recall block refuses the state
+  serializeState(in, recallDecor(), bytes);
+  for (size_t cut = bytes.size() - kRecallBytes; cut < bytes.size(); ++cut) {
+    Decor c;
+    ASSERT_TRUE(!deserializeState(bytes.data(), cut, out, c));
+  }
+}
+
+void test_older_states_load_without_marks() {
+  double in[kNumParams];
+  for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
+  const std::vector<uint8_t> v3 = v3Bytes(in, recallDecor());
+  double out[kNumParams] = {};
+  Decor b = recallDecor();   // marks before the load are not kept
+  ASSERT_TRUE(deserializeState(v3.data(), v3.size(), out, b));
+  ASSERT_TRUE(!b.recall.valid && b.behaviour.recallMode == 0 && b.behaviour.latency == LatencyMode::Live);
+  const std::vector<uint8_t> v1 = v1Blob(in);
+  Decor c = recallDecor();
+  ASSERT_TRUE(deserializeState(v1.data(), v1.size(), out, c));
+  ASSERT_TRUE(!c.recall.valid && c.behaviour.recallMode == 0);
+}
+
+void test_recall_marks_are_sanitised() {
+  double in[kNumParams];
+  for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
+  Decor a = recallDecor();
+  a.recall.values[kTone] = std::nan("");
+  a.recall.values[kInput] = 7.0;
+  a.recall.values[kOutput] = -INFINITY;
+  a.behaviour.recallMode = 9;   // unknown mode: Auto
+  std::vector<uint8_t> bytes;
+  serializeState(in, a, bytes);
+  double out[kNumParams] = {};
+  Decor b;
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  ASSERT_TRUE(b.behaviour.recallMode == 0 && b.recall.valid);
+  ASSERT_TRUE(b.recall.values[kTone] == out[kTone] && b.recall.values[kOutput] == out[kOutput]);   // the loaded value
+  ASSERT_TRUE(b.recall.values[kInput] == 1.0);
+  // the validity flag is 0 or 1, anything else is a corrupt state
+  serializeState(in, recallDecor(), bytes);
+  std::vector<uint8_t> bad(bytes);
+  bad[bytes.size() - kRecallBytes + 4] = 2;
+  Decor c;
+  c.seed = 3;
+  ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out, c) && c.seed == 3);
+}
+
+// A project load (processor setState, controller setComponentState): Auto marks the values just loaded, Manual keeps the
+// saved marks, an older state (Auto) gets marks at its values all the same (The Stripper's rule).
+void test_project_load_sets_the_marks() {
+  double in[kNumParams];
+  for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
+  Decor a = recallDecor();
+  a.behaviour.recallMode = 0;
+  std::vector<uint8_t> bytes;
+  serializeState(in, a, bytes);
+  double out[kNumParams] = {};
+  Decor b;
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  applyRecallOnLoad(out, b);
+  ASSERT_TRUE(b.recall.valid);
+  for (int i = 0; i < (int)kNumParams; ++i) ASSERT_TRUE(b.recall.values[(size_t)i] == out[i]);
+  a.behaviour.recallMode = 1;
+  serializeState(in, a, bytes);
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  applyRecallOnLoad(out, b);
+  ASSERT_TRUE(b.recall.valid && b.recall.values[kTone] == (kTone + 2) / 29.0);
+  const std::vector<uint8_t> old = v3Bytes(in, a);
+  Decor c;
+  ASSERT_TRUE(deserializeState(old.data(), old.size(), out, c));
+  applyRecallOnLoad(out, c);
+  ASSERT_TRUE(c.recall.valid && c.recall.values[kTone] == out[kTone]);
+}
+
+void test_decor_message_carries_recall_marks() {
+  const Decor a = recallDecor();
+  FakeMsg m;
+  encodeDecorMessage(&m, a);
+  Decor b;
+  ASSERT_TRUE(decodeDecorMessage(&m, b));
+  ASSERT_TRUE(b.behaviour.recallMode == 1 && b.recall.valid && b.recall.values == a.recall.values);
+  ASSERT_TRUE(m.attrs.blob.size() + kStateSizeV1 <= kMaxStateBytes);
 }
 
 float toDb(float lin) { return 20.0f * std::log10(lin); }
@@ -3404,7 +3531,7 @@ int main() {
   RUN_TEST(test_defaults);
   RUN_TEST(test_state_roundtrip);
   RUN_TEST(test_state_v2_roundtrip);
-  RUN_TEST(test_state_v3_exact_size);
+  RUN_TEST(test_state_v4_exact_size);
   RUN_TEST(test_state_v3_latency_roundtrip);
   RUN_TEST(test_state_v1_v2_load_as_mix);
   RUN_TEST(test_state_v1_loads_with_default_decor);
@@ -3412,6 +3539,11 @@ int main() {
   RUN_TEST(test_state_clamps_and_ignores_trailing);
   RUN_TEST(test_decor_sanitised);
   RUN_TEST(test_decor_message_roundtrip);
+  RUN_TEST(test_state_v4_roundtrips_recall_marks);
+  RUN_TEST(test_older_states_load_without_marks);
+  RUN_TEST(test_recall_marks_are_sanitised);
+  RUN_TEST(test_project_load_sets_the_marks);
+  RUN_TEST(test_decor_message_carries_recall_marks);
   RUN_TEST(test_rider_raises_quiet_to_target);
   RUN_TEST(test_rider_lowers_loud);
   RUN_TEST(test_rider_slew_limited);
