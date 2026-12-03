@@ -227,7 +227,8 @@ void Controller::sendDecor(const Decor& d) {
 }
 
 Steinberg::tresult PLUGIN_API Controller::setParamNormalized(Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue value) {
-  if ((tag >= kMeterBase && tag < kNumDisplayIDs) || tag == kClearClips) display_beat_.fetch_add(1, std::memory_order_relaxed);
+  // Only the processor's display values: kClearClips is also written by the editor itself (a clip click).
+  if (tag >= kMeterBase && tag < kNumDisplayIDs) display_beat_.fetch_add(1, std::memory_order_relaxed);
   return EditController::setParamNormalized(tag, value);
 }
 

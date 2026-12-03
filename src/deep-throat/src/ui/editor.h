@@ -250,8 +250,10 @@ private:
   std::array<FairyTapes::Ui::MeterBar*, kMeterRowCount> bars_{};   // kMeterRows order
   std::array<FairyTapes::Ui::ClipLed*, kClipCount> clips_{};       // kClips order
   DimState dim_{};
-  uint32_t displayBeat_ = 0;   // Controller::displayBeat at the last timer run
-  int displayIdleRuns_ = 0;    // timer runs since it last changed (stops at kDisplayStaleRuns)
+  uint32_t displayBeat_ = 0;   // Controller::displayBeat at the last timer run (taken when the views are built)
+  // Timer runs since it last changed (stops at kDisplayStaleRuns). The views start stale: an editor opened on a stopped
+  // plug-in shows neutral values, not the last ones, until the first new display value arrives.
+  int displayIdleRuns_ = kDisplayStaleRuns;
 
   // Appearance from the user preferences (defaults until open() reads them). prefs_ always holds what is applied;
   // prefsFile_ is where a SETTINGS choice is saved (empty: nowhere, e.g. in the tests and the render tool).

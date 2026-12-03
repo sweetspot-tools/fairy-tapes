@@ -5,7 +5,7 @@
  * The decor also carries the BEHAVIOUR settings of the back (state v3): LATENCY (spec 9b). Whenever the LATENCY this
  * controller knows changes (an editor edit, a state, the processor's decor), it asks the host once for
  * restartComponent(kLatencyChanged): the processor applies the setting when the host prepares it again.
- * Display values (kDisp*, written by the processor every ~16 ms and passed on by the host through setParamNormalized) are
+ * Display values (kDisp*, not the kClearClips trigger; written by the processor every ~16 ms and passed on by the host through setParamNormalized) are
  * counted (displayBeat), the same value again included: the editor sees from it that processing has stopped.
  */
 
@@ -43,7 +43,7 @@ public:
   // An editor edit (screw angle, tape text, re-roll): sanitized, kept, sent to the processor, project marked dirty.
   // Seed 0 keeps the current seed.
   void editDecor(Decor d);
-  // How many display values (kDisp*, kClearClips) the host has written so far; unchanged while processing is stopped.
+  // How many display values (kDisp*, not kClearClips) the host has written so far; unchanged while processing is stopped.
   uint32_t displayBeat() const { return display_beat_.load(std::memory_order_relaxed); }
 
 private:

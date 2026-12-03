@@ -467,6 +467,9 @@ void Editor::createViews(CViewContainer* parent) {
   backLink_->onClick = [this] { startFlip(true); };
   parent->addView(backLink_);
 
+  // Displays start stale: only a display value written from now on (processing running) shows; no flash of old ones.
+  if (owner_) displayBeat_ = owner_->displayBeat();
+  displayIdleRuns_ = owner_ ? kDisplayStaleRuns : 0;   // no beat to watch without Deep Throat's controller
   watchParameters();   // every control, value, text and dimming from the controller
 }
 

@@ -125,6 +125,9 @@ struct EditorPreview {
     ed.loadAppearance(prefsFile);   // what open() does
     auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
     ed.createSides(root);   // front shown, back hidden: root->draw() shows the front only
+    // The display values set before (meters=) count as written now, as by a running processor: the editor starts with
+    // stale (neutral) displays and shows only values written after it was built.
+    for (Steinberg::Vst::ParamID id = kMeterBase; id < kNumDisplayIDs; ++id) ctl.setParamNormalized(id, ctl.getParamNormalized(id));
     if (opt.wear >= 0) ed.setWearLevel(static_cast<WearLevel>(opt.wear));
     if (opt.font >= 0) ed.setTapeFont(static_cast<TapeFont>(opt.font));
     if (opt.values >= 0) ed.setValuesFont(opt.values == 1);

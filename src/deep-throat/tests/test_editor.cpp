@@ -1404,6 +1404,40 @@ void test_displays_go_neutral_when_processing_stops() {
   EditorTest::destroy(ed, root);
 }
 
+// No flash of old values: an editor opened on a stopped plug-in (display values written long ago) shows neutral values
+// from its first timer run, and the first real write still shows at once. The clear trigger the editor itself writes on a
+// clip click (kClearClips) is not a display value from the processor: it never makes stopped displays look live.
+void test_stopped_displays_neutral_from_open_and_clear_click() {
+  for (int r = 0; r < kMeterRowCount; ++r) g_ctl->setParamNormalized(kMeterRows[r].id, 1.0);
+  g_ctl->setParamNormalized(kDispClipIn, 1.0);
+  g_ctl->setParamNormalized(kDispBreath, 0.9);
+  g_ctl->setParamNormalized(kDispVoice, 0.8);
+  const uint32_t beat = g_ctl->displayBeat();
+  g_ctl->setParamNormalized(kClearClips, 1.0);
+  g_ctl->setParamNormalized(kClearClips, 0.0);
+  ASSERT_TRUE(g_ctl->displayBeat() == beat);   // the editor's own trigger is not counted
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  ScopeView* scope = EditorTest::scope(ed);
+  ReadoutView* lamp = EditorTest::lamp(ed);
+  ASSERT_TRUE(scope && lamp);
+  EditorTest::tick(ed);
+  const ScopePoint& p = scope->history().at(scope->history().size() - 1);
+  ASSERT_TRUE(p.voice == 0.f && p.breath == 0.f && !EditorTest::clip(ed, 0)->isLit() && !lamp->lampLit());
+  ASSERT_TRUE(litLeds(EditorTest::bar(ed, 0)) == 0);
+  // a click on a clip LED while stopped: still neutral
+  VSTGUI::CPoint where(kClips[0].cx, kClipRowY);
+  ASSERT_TRUE(EditorTest::clip(ed, 0)->onMouseDown(where, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!EditorTest::clip(ed, 0)->isLit() && litLeds(EditorTest::bar(ed, 0)) == 0);
+  // processing again: the first write shows at once
+  g_ctl->setParamNormalized(kDispInL, 1.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(litLeds(EditorTest::bar(ed, 0)) == 15 && near(scope->history().at(scope->history().size() - 1).voice, 0.8));
+  resetDisplay(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
 // Open / close 50 times (the editor from createView) with timer runs in between: after close() no timer is left and a
 // timer run touches none of the old views (meters, clips, scope keep their state while the display values move on).
 void test_editor_timer_stops_on_close() {
@@ -2343,6 +2377,7 @@ int main() {
   RUN_TEST(test_breath_and_gr_gated_by_in_and_bypass);
   RUN_TEST(test_rider_line_at_zero_under_bypass_or_rider_off);
   RUN_TEST(test_displays_go_neutral_when_processing_stops);
+  RUN_TEST(test_stopped_displays_neutral_from_open_and_clear_click);
   RUN_TEST(test_wear_off_has_no_marks_and_no_tapes);
   RUN_TEST(test_controls_wear_follows_level_and_seed);
   RUN_TEST(test_wear_level_change_redraws_without_rebuild);
