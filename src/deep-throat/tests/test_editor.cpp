@@ -43,6 +43,7 @@
 #include "vstgui/lib/events.h"
 #include "vstgui/lib/cbitmap.h"
 #include "vstgui/lib/cfont.h"
+#include "vstgui/lib/cframe.h"
 #include "vstgui/lib/coffscreencontext.h"
 #include "vstgui/lib/cviewcontainer.h"
 #include "vstgui/lib/platform/platformfactory.h"
@@ -151,6 +152,16 @@ struct EditorTest {
   static VSTGUI::CTextEdit* tapeEdit(const Editor& ed) { return ed.tapeEdit_; }
   static void closeTapeEdit(Editor& ed, bool confirm) { ed.closeTapeEdit(confirm); }
   static void loadAppearance(Editor& ed, const std::filesystem::path& file) { ed.loadAppearance(file); }
+  // What open() does with the preferences (Wear and the fonts again, never SIZE).
+  static void reloadAppearanceOnOpen(Editor& ed) { ed.reloadAppearanceOnOpen(); }
+  // The size the window has now (the preference may be ahead of it when the host refused).
+  static EditorSize appliedSize(const Editor& ed) { return ed.size_; }
+  // A frame that was never opened (no window): the editor zooms it as it zooms the real one.
+  static void setFrame(Editor& ed, VSTGUI::CFrame* frame) { ed.frame = frame; }
+  // Gives the editor the host's IPlugFrame (nullptr takes it away), as the host does through IPlugView::setFrame.
+  static Steinberg::tresult setPlugFrame(Editor& ed, Steinberg::IPlugFrame* frame) {
+    return static_cast<Steinberg::IPlugView&>(ed).setFrame(frame);
+  }
   static FairyTapes::Ui::TapeFontId valuesFont(const Editor& ed) { return ed.valuesFont_; }
 };
 
@@ -162,6 +173,7 @@ using namespace FairyTapes::DeepThroat::Ui;
 namespace {
 int g_failed = 0, g_passed = 0;
 Controller* g_ctl = nullptr;
+std::filesystem::path g_prefsHome;   // the scratch $XDG_CONFIG_HOME: an editor made here never reads the user's file
 
 #define ASSERT_TRUE(expr) do { \
   if (!(expr)) { \
@@ -1992,6 +2004,182 @@ void test_modes_tab_follows_mode() {
   back->setVisible(false);
   EditorTest::destroy(ed, root);
 }
+
+// ---- SIZE (Task 14): the window is 1000 x 614 x the host factor x the SIZE of the preferences ---------------------------
+
+// The plug-in's preferences file in the scratch folder.
+std::filesystem::path userPrefsFile() { return g_prefsHome / "FairyTapes" / "DeepThroat.prefs"; }
+void writePrefs(const std::filesystem::path& file, const std::string& text) {
+  std::filesystem::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+std::string fileText(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+// The window size the editor reports to the host.
+Steinberg::ViewRect windowOf(Editor& ed) {
+  Steinberg::ViewRect r{};
+  ed.getSize(&r);
+  return r;
+}
+
+// The host's side of the view: records every resize request and accepts or refuses it.
+class FakePlugFrame : public Steinberg::IPlugFrame {
+public:
+  bool accept = true;
+  std::vector<Steinberg::ViewRect> requests;
+  int refs = 0;
+  Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView*, Steinberg::ViewRect* r) override {
+    if (r) requests.push_back(*r);
+    return accept ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+  }
+  Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override {
+    QUERY_INTERFACE(iid, obj, Steinberg::FUnknown::iid, Steinberg::IPlugFrame)
+    QUERY_INTERFACE(iid, obj, Steinberg::IPlugFrame::iid, Steinberg::IPlugFrame)
+    *obj = nullptr;
+    return Steinberg::kNoInterface;
+  }
+  Steinberg::uint32 PLUGIN_API addRef() override { return static_cast<Steinberg::uint32>(++refs); }
+  Steinberg::uint32 PLUGIN_API release() override { return static_cast<Steinberg::uint32>(--refs); }
+};
+
+// SIZE 90 gives 900 x 553 (614 x 0.9 = 552.6), times a host factor of 2 gives 1800 x 1105; the size constraint answers
+// only that size. A missing file gives SIZE 100.
+void test_window_size_from_prefs_and_host_factor() {
+  const auto file = g_prefsHome / "size90" / "DeepThroat.prefs";
+  writePrefs(file, "size=90\n");
+  Editor ed(g_ctl);
+  EditorTest::loadAppearance(ed, file);
+  ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S90);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 900 && windowOf(ed).getHeight() == 553);
+  ASSERT_TRUE(ed.setContentScaleFactor(2.0f) == Steinberg::kResultTrue);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 1800 && windowOf(ed).getHeight() == 1105);
+  Steinberg::ViewRect asked(0, 0, 1000, 614);
+  ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue);
+  ASSERT_TRUE(asked.getWidth() == 1800 && asked.getHeight() == 1105);
+  EditorTest::loadAppearance(ed, g_prefsHome / "missing" / "DeepThroat.prefs");
+  ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S100);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 2000 && windowOf(ed).getHeight() == 1228);
+}
+
+// The editor made through the controller reads the SIZE of the user's preferences file (here the scratch one), so the
+// host's first getSize is the window it will open.
+void test_created_view_reads_size() {
+  writePrefs(userPrefsFile(), "size=125\n");
+  Steinberg::IPlugView* view = g_ctl->createView(Steinberg::Vst::ViewType::kEditor);
+  std::filesystem::remove(userPrefsFile());
+  ASSERT_TRUE(view != nullptr);
+  Steinberg::ViewRect r{};
+  const bool ok = view->getSize(&r) == Steinberg::kResultOk;
+  const int refs = static_cast<int>(view->release());
+  ASSERT_TRUE(ok && r.getWidth() == 1250 && r.getHeight() == 768);   // 614 x 1.25 = 767.5, rounded
+  ASSERT_TRUE(refs == 0);
+}
+
+// SIZE on the back reaches the window at once: the host is asked (IPlugFrame::resizeView) for the new size, the frame's
+// zoom follows, size= is written to the plug-in's own file; the host factor multiplies; the same choice asks nothing.
+void test_size_change_resizes_window() {
+  namespace fs = std::filesystem;
+  const fs::path dir = g_prefsHome / "dt_size_ok";
+  const fs::path file = dir / "FairyTapes" / "DeepThroat.prefs";
+  fs::remove_all(dir);
+  FakePlugFrame host;
+  {
+    Editor ed(g_ctl);
+    EditorTest::loadAppearance(ed, file);   // no file: 100 %
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, &host) == Steinberg::kResultTrue);
+    auto root = EditorTest::buildSides(ed);
+    auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, 1000, 614), &ed);
+    EditorTest::setFrame(ed, frame);
+    FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+    ASSERT_TRUE(back != nullptr && back->selected(kSetSize) == 2 && windowOf(ed).getWidth() == 1000);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 1));   // 90 %
+    ASSERT_TRUE(host.requests.size() == 1 && host.requests[0].getWidth() == 900 && host.requests[0].getHeight() == 553);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 900 && windowOf(ed).getHeight() == 553);
+    Steinberg::ViewRect asked{};
+    ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue && asked.getWidth() == 900 && asked.getHeight() == 553);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 0.9) < 1e-9 && std::fabs(frame->getWidth() - 900) < 1e-6);
+    ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S90 && back->selected(kSetSize) == 1);
+    ASSERT_TRUE(loadPrefs(file).size == EditorSize::S90 && fileText(file).find("size=90") != std::string::npos);
+    ASSERT_TRUE(ed.setContentScaleFactor(1.5f) == Steinberg::kResultTrue);   // the host factor and SIZE multiply
+    ASSERT_TRUE(host.requests.size() == 2 && host.requests[1].getWidth() == 1350 && host.requests[1].getHeight() == 829);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3));   // 125 %
+    ASSERT_TRUE(host.requests.size() == 3 && host.requests[2].getWidth() == 1875 && host.requests[2].getHeight() == 1151);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 1.875) < 1e-9 && fileText(file).find("size=125") != std::string::npos);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3) && host.requests.size() == 3);   // the same choice again asks nothing
+    EditorTest::destroy(ed, root);
+    EditorTest::setFrame(ed, nullptr);
+    frame->forget();
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, nullptr) == Steinberg::kResultTrue);
+  }
+  ASSERT_TRUE(host.refs == 0);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+// The host refuses the new size: the window keeps its size and its frame zoom, the choice is still saved (the next editor
+// opens with it), another setting does not ask again, and a later request the host accepts goes through.
+void test_size_change_refused_by_host() {
+  namespace fs = std::filesystem;
+  const fs::path dir = g_prefsHome / "dt_size_refused";
+  const fs::path file = dir / "FairyTapes" / "DeepThroat.prefs";
+  fs::remove_all(dir);
+  FakePlugFrame host;
+  host.accept = false;
+  {
+    Editor ed(g_ctl);
+    EditorTest::loadAppearance(ed, file);
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, &host) == Steinberg::kResultTrue);
+    auto root = EditorTest::buildSides(ed);
+    auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, 1000, 614), &ed);
+    EditorTest::setFrame(ed, frame);
+    FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+    ASSERT_TRUE(back != nullptr);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3));   // 125 %: the host says no
+    ASSERT_TRUE(host.requests.size() == 1 && host.requests[0].getWidth() == 1250 && host.requests[0].getHeight() == 768);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && windowOf(ed).getHeight() == 614);
+    Steinberg::ViewRect asked{};
+    ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue && asked.getWidth() == 1000 && asked.getHeight() == 614);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 1.0) < 1e-9 && std::fabs(frame->getWidth() - 1000) < 1e-6);
+    ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S100);
+    ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S125 && back->selected(kSetSize) == 3);   // the choice stands
+    ASSERT_TRUE(loadPrefs(file).size == EditorSize::S125);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(chooseOption(back, kSetWear, back->selected(kSetWear) == 0 ? 1 : 0));   // another setting: not asked again
+    ASSERT_TRUE(host.requests.size() == 1 && loadPrefs(file).size == EditorSize::S125);
+    ASSERT_TRUE(ed.setContentScaleFactor(2.0f) == Steinberg::kResultTrue);   // a refused host factor: the window stays
+    ASSERT_TRUE(host.requests.size() == 2 && windowOf(ed).getWidth() == 1000 && std::fabs(frame->getTransform().m11 - 1.0) < 1e-9);
+    Editor next(g_ctl);   // the next editor opens with the saved size
+    EditorTest::loadAppearance(next, file);
+    ASSERT_TRUE(windowOf(next).getWidth() == 1250 && EditorTest::appliedSize(next) == EditorSize::S125);
+    host.accept = true;
+    ASSERT_TRUE(chooseOption(back, kSetSize, 1));   // 90 %, accepted
+    ASSERT_TRUE(host.requests.size() == 3 && host.requests[2].getWidth() == 900);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 900 && std::fabs(frame->getTransform().m11 - 0.9) < 1e-9 && loadPrefs(file).size == EditorSize::S90);
+    ed.setWearLevel(WearLevel::Light);
+    EditorTest::destroy(ed, root);
+    EditorTest::setFrame(ed, nullptr);
+    frame->forget();
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, nullptr) == Steinberg::kResultTrue);
+  }
+  ASSERT_TRUE(host.refs == 0);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+// open() reads Wear and the fonts again but never SIZE: the window was fixed when the editor was made (the host knows it).
+void test_open_does_not_reread_size() {
+  std::filesystem::remove(userPrefsFile());
+  Editor ed(g_ctl);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && EditorTest::appliedSize(ed) == EditorSize::S100);
+  writePrefs(userPrefsFile(), "size=125\nwear=Heavy\n");
+  EditorTest::reloadAppearanceOnOpen(ed);
+  std::filesystem::remove(userPrefsFile());
+  ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && windowOf(ed).getHeight() == 614);
+  ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S100 && EditorTest::prefs(ed).size == EditorSize::S100);
+  ASSERT_TRUE(ed.wearLevel() == WearLevel::Heavy);   // the rest is read again
+}
 } // namespace
 
 // LATENCY on the back (spec 9b): the BEHAVIOUR row shows the instance's setting; a choice goes to the controller's decor
@@ -2049,6 +2237,14 @@ void test_latency_setting_on_back_and_front() {
 }
 
 int main() {
+  // The editor reads its SIZE (and the rest of the preferences) when it is made: a scratch folder, never the user's.
+  char scratch[] = "/tmp/deep_throat_editor_XXXXXX";
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  g_prefsHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   VSTGUI::init(nullptr);
   setResourcePath(false);
   Controller ctl;
@@ -2106,9 +2302,16 @@ int main() {
   RUN_TEST(test_tab_links_order);
   RUN_TEST(test_modes_tab_follows_mode);
   RUN_TEST(test_latency_setting_on_back_and_front);
+  RUN_TEST(test_window_size_from_prefs_and_host_factor);
+  RUN_TEST(test_created_view_reads_size);
+  RUN_TEST(test_size_change_resizes_window);
+  RUN_TEST(test_size_change_refused_by_host);
+  RUN_TEST(test_open_does_not_reread_size);
   ctl.terminate();
   g_ctl = nullptr;
   VSTGUI::exit();
+  std::error_code ec;
+  std::filesystem::remove_all(g_prefsHome, ec);
   std::printf("deep_throat_editor_tests: %d passed, %d failed\n", g_passed, g_failed);
   return g_failed ? 1 : 0;
 }

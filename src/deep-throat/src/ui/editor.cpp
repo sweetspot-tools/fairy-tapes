@@ -203,6 +203,15 @@ void drawModesTab(CDrawContext* ctx, const CRect& area, int activeColumn) {
               kDimWhite);
 }
 
+// The user's preferences file; empty when the folder is unknown or the environment cannot be read.
+std::filesystem::path userPrefsFile() {
+  try {
+    return prefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
 bool dynamicTextInput(ParamID id) {
   return id == kMode || id == kEqAmount || id == kTone || id == kCompRatio || id == kCompDist || id == kCompHpf;
 }
@@ -211,10 +220,11 @@ bool dynamicTextInput(ParamID id) {
 
 Editor::Editor(Steinberg::Vst::EditController* controller)
 : VSTGUIEditor(controller), owner_(dynamic_cast<Controller*>(controller)) {
-  const PixelSize px = scaledEditorSize(scale_);
+  const PixelSize px = windowSize();
   setRect(Steinberg::ViewRect(0, 0, px.width, px.height));
   // Parameter dependents need the global update handler (VST3Editor creates it the same way).
   Steinberg::UpdateHandler::instance();
+  loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
 }
 
 Editor::~Editor() {
@@ -232,7 +242,7 @@ Steinberg::tresult PLUGIN_API Editor::isPlatformTypeSupported(Steinberg::FIDStri
 
 Steinberg::tresult PLUGIN_API Editor::checkSizeConstraint(Steinberg::ViewRect* rect) {
   if (!rect) return Steinberg::kInvalidArgument;
-  const PixelSize px = scaledEditorSize(scale_);
+  const PixelSize px = windowSize();
   rect->right = rect->left + px.width;
   rect->bottom = rect->top + px.height;
   return Steinberg::kResultTrue;
@@ -245,16 +255,37 @@ Steinberg::tresult PLUGIN_API Editor::setContentScaleFactor(ScaleFactor factor) 
 #else
   const double s = sanitizeContentScale(factor);
   if (s == scale_) return Steinberg::kResultTrue;
-  scale_ = s;
-  const PixelSize px = scaledEditorSize(s);
-  Steinberg::ViewRect r(rect.left, rect.top, rect.left + px.width, rect.top + px.height);
-  setRect(r);   // getSize reports the scaled size even before the view is attached
-  if (frame) {
-    frame->setZoom(s);   // views keep their logical coordinates
-    if (plugFrame) plugFrame->resizeView(this, &r);   // the host answers with onSize
-  }
+  applyWindowSize(s, size_);   // a host that refuses leaves the window as it is
   return Steinberg::kResultTrue;
 #endif
+}
+
+bool Editor::applyWindowSize(double scale, EditorSize size) {
+  const double previousScale = scale_, previousZoom = FairyTapes::Ui::frameZoom(scale_, size_);
+  const EditorSize previousSize = size_;
+  const Steinberg::ViewRect previous = rect;
+  scale_ = scale;   // the host may ask for the size (checkSizeConstraint, getSize) while it answers: these are the new ones
+  size_ = size;
+  const PixelSize px = windowSize();
+  Steinberg::ViewRect r(rect.left, rect.top, rect.left + px.width, rect.top + px.height);
+  setRect(r);   // getSize reports the scaled size even before the view is attached
+  if (frame) frame->setZoom(FairyTapes::Ui::frameZoom(scale_, size_));   // views keep their logical coordinates
+  const bool changed = r.right != previous.right || r.bottom != previous.bottom;
+  if (changed && root_ && plugFrame && plugFrame->resizeView(this, &r) != Steinberg::kResultOk) {
+    // The host keeps its window: so do we (size, zoom and what getSize reports), and the caller keeps its preference.
+    scale_ = previousScale;
+    size_ = previousSize;
+    setRect(previous);
+    if (frame) frame->setZoom(previousZoom);
+    return false;
+  }
+  return true;   // shown: the host answers with onSize
+}
+
+void Editor::setSize(EditorSize size) {
+  prefs_.size = size;
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+  if (size != size_) applyWindowSize(scale_, size);   // refused: the window stays; the preference applies at the next open
 }
 
 bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
@@ -272,18 +303,15 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   config = &x11Config;
 #endif
 
-  // Appearance from the user preferences (missing or bad file: defaults); the seed comes from the instance decor.
-  std::filesystem::path prefsFile;
-  try {
-    prefsFile = prefsPath();
-  } catch (...) {
-  }
-  loadAppearance(prefsFile);
+  // Appearance from the user preferences again (missing or bad file: defaults; SIZE stays as made); the seed comes from
+  // the instance decor.
+  reloadAppearanceOnOpen();
 
   frame = new CFrame(CRect(0, 0, kWidth, kHeight), this);
   frame->setBackgroundColor(kFrameBackground);
   createSides(frame);
-  if (scale_ != 1.0) frame->setZoom(scale_);   // VSTGUIEditor::attached then reports the scaled size
+  const double zoom = FairyTapes::Ui::frameZoom(scale_, size_);
+  if (zoom != 1.0) frame->setZoom(zoom);   // VSTGUIEditor::attached then reports the scaled size
   if (!frame->open(parent, platformType, config)) {
     close();
     return false;
@@ -343,7 +371,7 @@ void Editor::createSides(CViewContainer* host) {
   createViews(front_);
   host->addView(front_);
   buildBack(host);
-  flip_ = FairyTapes::Ui::PanelFlip(host, front_, back_, scale_);
+  flip_ = FairyTapes::Ui::PanelFlip(host, front_, back_, FairyTapes::Ui::frameZoom(scale_, size_));   // snapshots at the window's zoom
 }
 
 void Editor::createViews(CViewContainer* parent) {
@@ -658,19 +686,25 @@ void Editor::commitTypedValue(ParamID id, const std::string& typed) {
 }
 
 // ---- Appearance and instance decor: wear, paper tapes, screws ------------------------------------------------------
-void Editor::loadAppearance(const std::filesystem::path& file) {
+void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
   Prefs p;
   try {
     if (!file.empty()) p = loadPrefs(file);
   } catch (...) {
     p = Prefs{};
   }
+  const EditorSize sizeChoice = prefs_.size;
   prefsFile_ = file;
   prefs_ = p;   // the fields the editor does not show (notes) are kept for the next save
+  if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
   setWearLevel(p.wear);
   setTapeFont(p.tapeFont);
   setValuesFont(p.handwrittenValues);
+  if (withSize) applyWindowSize(scale_, p.size);
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
 }
+
+void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
 
 const std::vector<WearMark>& Editor::wearMarks(uint32_t seed, WearLevel level) {
   if (!marksValid_ || seed != marksSeed_ || level != marksLevel_) {
@@ -969,6 +1003,7 @@ void Editor::changeSetting(int key, int index) {
   setWearLevel(p.wear);
   setTapeFont(p.tapeFont);
   setValuesFont(p.handwrittenValues);
+  if (key == kSetSize) setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
 }
 
 } // namespace FairyTapes::DeepThroat::Ui

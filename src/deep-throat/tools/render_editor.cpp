@@ -2,8 +2,9 @@
 //   deep_throat_render <out-dir> [bypass] [mode=speak|sing|puke] [no-grain] [module-off=rider|breath|eq|deess|comp|tone] [meters] [scope]
 //                     [wear=off|light|heavy] [seed=<n>] [text=<s>] [text1..text6=<s>] [font=zeyada|rocksalt|homemade]
 //                     [values=standard|tape] [screw1..screw4=<deg>] [back=settings|modes|routing|credits|all] [cycles=<n>]
-//                     [latency=mix|live]
-// Writes <out-dir>/front.png (1000 x 614); back= also writes the back of the panel on that tab (or on every tab with
+//                     [latency=mix|live] [size=75|90|100|125]
+// Writes <out-dir>/front.png (1000 x 614, or that times SIZE: size= picks it, else the user preferences file decides as
+// when the editor is made; drawn through the editor's frame zoom factor, as the window shows it); back= also writes the back of the panel on that tab (or on every tab with
 // all) as <out-dir>/back_<tab>.png, with the editor's own BackView (mode= picks the yellow column of MODES).
 // bypass sets the global Bypass, module-off= turns a module's IN off (both through the
 // controller, picked up by the editor's timer work); no-grain draws the panel without the grain tile. meters sets proof
@@ -63,6 +64,7 @@ struct EditorPreview {
     int font = -1;     // -1: from the preferences, else TapeFont
     int values = -1;   // -1: from the preferences, 0 standard, 1 tape font
     int back = -1;     // -1: front only, 0..3 one tab of the back, 4 every tab
+    int size = -1;     // -1: from the preferences, else EditorSize
   };
   static constexpr const char* kTabNames[] = {"settings", "modes", "routing", "credits"};
 
@@ -126,6 +128,9 @@ struct EditorPreview {
     if (opt.wear >= 0) ed.setWearLevel(static_cast<WearLevel>(opt.wear));
     if (opt.font >= 0) ed.setTapeFont(static_cast<TapeFont>(opt.font));
     if (opt.values >= 0) ed.setValuesFont(opt.values == 1);
+    if (opt.size >= 0) ed.setSize(static_cast<EditorSize>(opt.size));   // no host: the window is just reported
+    const PixelSize window = ed.windowSize();
+    const double zoom = FairyTapes::Ui::frameZoom(ed.scale_, ed.size_);
     for (const TapeView* t : ed.tapes_) {
       const VSTGUI::CRect r = t->tapeRect(), v = t->getViewSize();
       std::printf("tape slot %d at (%.0f, %.0f) %.0f x %.0f, box (%.0f, %.0f)-(%.0f, %.0f): \"%s\"\n", t->slot(),
@@ -145,7 +150,7 @@ struct EditorPreview {
       ctl.setParamNormalized(kDispBreath, breath);
     }
     ed.onTimer();   // dimming and display values from the controller's parameters
-    auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(Editor::kWidth, Editor::kHeight), 1.0);
+    auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(Editor::kWidth, Editor::kHeight), zoom);
     bool ok = false;
     if (ctx) {
       ctx->beginDraw();
@@ -157,8 +162,8 @@ struct EditorPreview {
       int dimmed = 0;
       if (ed.panel_)
         for (const auto& t : ed.panel_->drawnTexts()) dimmed += t.alpha < 1.f ? 1 : 0;
-      std::printf("%s: %d x %d, %zu printed texts (%d dimmed), %d scope points\n", path.c_str(), Editor::kWidth,
-                  Editor::kHeight, ed.panel_ ? ed.panel_->drawnTexts().size() : 0u, dimmed,
+      std::printf("%s: %d x %d (window %d x %d, zoom %.2f), %zu printed texts (%d dimmed), %d scope points\n", path.c_str(),
+                  Editor::kWidth, Editor::kHeight, window.width, window.height, zoom, ed.panel_ ? ed.panel_->drawnTexts().size() : 0u, dimmed,
                   ed.scope_ ? ed.scope_->history().size() : 0);
     }
     if (opt.back >= 0 && ed.back_) {
@@ -198,7 +203,7 @@ int main(int argc, char** argv) {
                  "usage: %s <out-dir> [bypass] [mode=speak|sing|puke] [no-grain] [module-off=rider|breath|eq|deess|comp|tone] [meters] [scope]\n"
                  "       [wear=off|light|heavy] [seed=<n>] [text=<s>] [text1..text6=<s>] [font=zeyada|rocksalt|homemade]\n"
                  "       [values=standard|tape] [screw1..screw4=<deg>] [back=settings|modes|routing|credits|all] [cycles=<n>]\n"
-                 "       [latency=mix|live]\n",
+                 "       [latency=mix|live] [size=75|90|100|125]\n",
                  argv[0]);
     return 2;
   }
@@ -277,6 +282,9 @@ int main(int argc, char** argv) {
     } else if (!std::strncmp(argv[i], "latency=", 8)) {
       decor.behaviour.latency = !std::strcmp(argv[i] + 8, "live") ? LatencyMode::Live : LatencyMode::Mix;
       customDecor = true;
+    } else if (!std::strncmp(argv[i], "size=", 5)) {
+      Ui::EditorSize z = Ui::EditorSize::S100;
+      if (FairyTapes::Ui::parseSizeLabel(argv[i] + 5, z)) opt.size = static_cast<int>(z);
     } else if (!std::strncmp(argv[i], "cycles=", 7)) {
       cycles = std::atoi(argv[i] + 7);
     }

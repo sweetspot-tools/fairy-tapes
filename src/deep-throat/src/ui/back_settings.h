@@ -5,9 +5,9 @@
  * changes.
  *
  * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy), TAPE FONT (Zeyada / Rock Salt /
- * Homemade Apple), VALUES FONT (Standard / Tape font) and LOOK > RE-ROLL (a new seed for the instance). The preview's
- * NOTES LAYER, METER HOLD and METER RELEASE rows are placeholders that change nothing there: they are not offered (spec
- * §8: Wear, Tape font, Values font). BEHAVIOUR (saved with the project, in the instance decor: state.h Behaviour, state
+ * Homemade Apple), VALUES FONT (Standard / Tape font), LOOK > RE-ROLL (a new seed for the instance) and SIZE (75 / 90 /
+ * 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md). The first preview's placeholder rows (NOTES LAYER,
+ * METER HOLD, METER RELEASE) changed nothing and are gone (spec §8). BEHAVIOUR (saved with the project, in the instance decor: state.h Behaviour, state
  * v3) has one row, LATENCY: MIX / LIVE (spec 9b). The notes go in the template's NOTES box (at most four lines).
  * ROUTING (ui/routing_diagram.h) and CREDITS (ui/credits.h) are filled here; MODES is a custom tab the editor draws from
  * ui/back_modes.h.
@@ -32,11 +32,22 @@ enum SettingKey : int {
   kSetTapeFont,    //             Zeyada / Rock Salt / Homemade Apple (stepper) -> Prefs::tapeFont
   kSetValuesFont,  //             STANDARD / TAPE FONT                       -> Prefs::handwrittenValues
   kSetLook,        //             RE-ROLL (button): new seed, screws and tapes cleared (instance decor, not Prefs)
+  kSetSize,        //             75 % / 90 % / 100 % / 125 %                -> Prefs::size
   kSetLatency,     // BEHAVIOUR:  MIX / LIVE                                  -> Behaviour::latency (instance decor)
 };
 
 // Indices of the tabs in backContent().tabs.
 enum BackTabIndex : int { kTabSettings = 0, kTabModes, kTabRouting, kTabCredits };
+
+namespace detail {
+constexpr EditorSize kSizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+constexpr int kNumSizes = static_cast<int>(sizeof(kSizes) / sizeof(kSizes[0]));
+inline int sizeIndex(EditorSize s) {
+  for (int i = 0; i < kNumSizes; ++i)
+    if (kSizes[i] == s) return i;
+  return 2;
+}
+} // namespace detail
 
 // The option shown as selected for `key` (0 for a button or an unknown key).
 inline int selectedFor(int key, const Prefs& p, const Behaviour& b = {}) {
@@ -44,6 +55,7 @@ inline int selectedFor(int key, const Prefs& p, const Behaviour& b = {}) {
   case kSetWear: return static_cast<int>(p.wear);
   case kSetTapeFont: return static_cast<int>(p.tapeFont);
   case kSetValuesFont: return p.handwrittenValues ? 1 : 0;
+  case kSetSize: return detail::sizeIndex(p.size);
   case kSetLatency: return b.latency == LatencyMode::Live ? 1 : 0;
   default: return 0;
   }
@@ -65,6 +77,10 @@ inline bool applySetting(int key, int index, Prefs& p) {
   case kSetValuesFont:
     if (!in(2)) return false;
     p.handwrittenValues = index == 1;
+    return true;
+  case kSetSize:
+    if (!in(detail::kNumSizes)) return false;
+    p.size = detail::kSizes[index];
     return true;
   default: return false;
   }
@@ -89,6 +105,9 @@ inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const Prefs& p, const
                               selectedFor(kSetTapeFont, p), true));
   items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the knobs", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
   items.push_back(buttonItem(kSetLook, A, "LOOK", "RE-ROLL", "new wear, dirt and screws"));
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(FairyTapes::Ui::sizeLabel(s));
+  items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, p), 63));
   items.push_back(choiceItem(kSetLatency, B, "LATENCY", "LIVE: no delay", {"MIX", "LIVE"},
                              selectedFor(kSetLatency, p, b)));
   return items;

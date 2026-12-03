@@ -4,6 +4,12 @@
 // read-only values) / wear (FairyTapes::Ui::WearView) / paper tapes (TapeView) / screws (FairyTapes::Ui::ScrewView) /
 // SCOPE / controls / LEVEL rows and clip LEDs / BREATH lamp (an LED: a second ReadoutView, lamp only), all inside the
 // front side (a container); "BACK ->" at the right of the header is on top.
+// Window: 1000 x 614 logical px times the host's content scale factor (IPlugViewContentScaleSupport) times the SIZE of
+// this plug-in's preferences (ui/prefs.h, DeepThroat.prefs, key size=75|90|100|125), read when the view is made; the frame
+// is zoomed by the same factor, so the views keep their logical coordinates. checkSizeConstraint accepts only that size.
+// A new host factor, or a new SIZE chosen on the back, while the views are shown asks the host for the new window
+// (IPlugFrame::resizeView); if the host refuses, the window keeps its size and zoom (SIZE: the choice is still saved and
+// applies the next time the editor is made). Model: Happy Ending's editor.
 // Back of the panel (shared FairyTapes::Ui::BackView, contents from ui/back_settings.h: SETTINGS, MODES, ROUTING,
 // CREDITS): "BACK ->" turns the panel (FairyTapes::Ui::PanelFlip, about 0.8 s, run by the UI timer), "<- BACK" turns it
 // again; a text field open on a tape or a value is confirmed first. The editor remembers the tab while it lives. The
@@ -90,7 +96,7 @@ class Editor : public Steinberg::Vst::VSTGUIEditor,
                public Steinberg::IPlugViewContentScaleSupport,
                public VSTGUI::IControlListener {
 public:
-  // Logical size; the window is this times the host's content scale factor.
+  // Logical size; the window is this times the host's content scale factor times the SIZE of the preferences.
   static constexpr int kWidth = kEditorWidth;
   static constexpr int kHeight = kEditorHeight;
   // Wear seed when the controller is not Deep Throat's (cannot happen in the plug-in).
@@ -107,7 +113,7 @@ public:
   void beginEdit(int32_t) override {}
   void endEdit(int32_t) override {}
 
-  // IPlugView: fixed logical size, scaled by the content scale factor.
+  // IPlugView: fixed logical size, scaled by the content scale factor and SIZE; only that size is accepted.
   Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString type) override;
   Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect* rect) override;
 
@@ -176,8 +182,20 @@ private:
   // Removes the text field; without `confirm` what was typed is dropped (Escape).
   void closeValueEdit(bool confirm);
 
-  // Reads the preferences in `file` (any problem: the defaults) and applies them (open() passes prefsPath()).
-  void loadAppearance(const std::filesystem::path& file);
+  // Reads the preferences in `file` (any problem: the defaults) and applies them; with `withSize` also SIZE (the window).
+  // The constructor passes prefsPath() with SIZE; open() reads the rest again (reloadAppearanceOnOpen).
+  void loadAppearance(const std::filesystem::path& file, bool withSize = true);
+  // The preferences again when the view opens: Wear and the fonts may have changed in another instance since this editor
+  // was made; SIZE is not read again (the host was told the window size, it changes only from the back).
+  void reloadAppearanceOnOpen();
+  // The window for a host factor and a SIZE: the reported size (setRect), the frame's zoom and, while the views are
+  // shown, a request to the host (IPlugFrame::resizeView). The host may refuse: then everything stays as it was and false
+  // is returned (scale_ and size_ are only changed when it returns true).
+  bool applyWindowSize(double scale, EditorSize size);
+  // SIZE chosen on the back: shown as selected, the window asked for when it differs from the one the editor has (a
+  // refused one stays in the preferences and applies the next time the editor is made).
+  void setSize(EditorSize size);
+  PixelSize windowSize() const { return scaledEditorSize(scale_, size_); }
   // The controller's decor when its revision changed: seed (wear, tapes, screws), tape texts, screw rotations.
   void refreshDecor();
   // Marks for a seed and level, regenerated only when one of them changes.
@@ -213,6 +231,7 @@ private:
   void screwTurned(int index, double shownDeg);
 
   double scale_ = 1.0;   // sanitized content scale factor
+  EditorSize size_ = EditorSize::S100;   // the SIZE the window has (prefs_.size may be ahead of it when the host refused)
   FairyTapes::Ui::Skin skin_;
   VSTGUI::CViewContainer* root_ = nullptr;   // the container the views were created in
   PanelView* panel_ = nullptr;               // the views are owned by the frame (or that container)

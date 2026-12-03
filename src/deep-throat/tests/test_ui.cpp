@@ -509,7 +509,8 @@ fs::path scratchDir() {
 void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; }
 bool isDefaultPrefs(const Prefs& p) {
   const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues;
+  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
+         p.size == d.size;
 }
 
 void test_controls_are_in_enum_order() {
@@ -1095,7 +1096,7 @@ void test_settings_items_reflect_prefs() {
           p.handwrittenValues = v == 1;
           p.notes = n == 1;
           const auto items = settingsItems(p);
-          ASSERT_TRUE(items.size() == 5);
+          ASSERT_TRUE(items.size() == 6);
           const int keys[] = {kSetWear, kSetTapeFont, kSetValuesFont, kSetLook};
           const char* labels[] = {"WEAR", "TAPE FONT", "VALUES FONT", "LOOK"};
           const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice, BackItemKind::Button};
@@ -1161,6 +1162,55 @@ void test_settings_item_to_prefs() {
         }
 }
 
+// SIZE (DESIGN_SYSTEM, every plug-in its own): the fifth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
+// plug-in (Prefs::size, key size= in DeepThroat.prefs, default 100); a click changes only that field.
+void test_settings_size_row() {
+  using FairyTapes::Ui::BackColumn;
+  using FairyTapes::Ui::BackItemKind;
+  using FairyTapes::Ui::EditorSize;
+  const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+  ASSERT_TRUE(Prefs{}.size == EditorSize::S100);
+  for (int i = 0; i < 4; ++i) {
+    Prefs p;
+    p.size = sizes[i];
+    const auto items = settingsItems(p);
+    ASSERT_TRUE(items.size() == 6);
+    const auto& it = items[4];
+    ASSERT_TRUE(it.key == kSetSize && it.label == "SIZE" && it.kind == BackItemKind::Choice && it.column == BackColumn::Appearance);
+    ASSERT_TRUE((it.options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}) && !it.hint.empty());
+    ASSERT_TRUE(it.selected == i && selectedFor(kSetSize, p) == i);
+    const auto problems = FairyTapes::Ui::backContentProblems(backContent(p), FairyTapes::Ui::backLayoutFor(kEditorHeight));
+    for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+    ASSERT_TRUE(problems.empty());
+    Prefs q;
+    q.wear = WearLevel::Heavy;
+    q.notes = false;
+    ASSERT_TRUE(applySetting(kSetSize, i, q) && q.size == sizes[i] && q.wear == WearLevel::Heavy && !q.notes);
+  }
+  Prefs p;
+  for (int bad : {-1, 4}) ASSERT_TRUE(!applySetting(kSetSize, bad, p) && p.size == EditorSize::S100);
+  // the window: logical size x host factor x SIZE
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S90).width == 900 && scaledEditorSize(1.0, EditorSize::S90).height == 553);
+  ASSERT_TRUE(scaledEditorSize(2.0, EditorSize::S125).width == 2500 && scaledEditorSize(2.0, EditorSize::S125).height == 1535);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S75).width == 750 && scaledEditorSize(1.0, EditorSize::S75).height == 461);
+}
+
+// size= in the preferences file: 75 / 90 / 100 / 125 (or the label), anything else is the default; written back.
+void test_prefs_size_key() {
+  using FairyTapes::Ui::EditorSize;
+  ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90 && parsePrefs("size=125 %\n").size == EditorSize::S125);
+  ASSERT_TRUE(parsePrefs("size=80\n").size == EditorSize::S100 && parsePrefs("size=\n").size == EditorSize::S100);
+  for (EditorSize z : {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125}) {
+    Prefs p;
+    p.size = z;
+    p.wear = WearLevel::Off;
+    const std::string text = serializePrefs(p);
+    ASSERT_TRUE(text.find(std::string("size=") + FairyTapes::Ui::sizeKey(z) + "\n") != std::string::npos);
+    const Prefs q = parsePrefs(text);
+    ASSERT_TRUE(q.size == z && q.wear == WearLevel::Off);
+  }
+}
+
 // LATENCY (spec 9b, plan Task 12): one row in BEHAVIOUR, MIX / LIVE, showing the instance's setting (Behaviour of the
 // decor, saved with the project); a choice there changes the behaviour, never the preferences, and the template accepts
 // the back with it.
@@ -1171,8 +1221,8 @@ void test_settings_latency_row() {
     Behaviour b;
     b.latency = m;
     const auto items = settingsItems(Prefs{}, b);
-    ASSERT_TRUE(items.size() == 5);
-    const auto& it = items[4];
+    ASSERT_TRUE(items.size() == 6);
+    const auto& it = items[5];
     ASSERT_TRUE(it.key == kSetLatency && it.label == "LATENCY" && it.kind == BackItemKind::Choice);
     ASSERT_TRUE(it.column == BackColumn::Behaviour && !it.hint.empty());
     ASSERT_TRUE((it.options == std::vector<std::string>{"MIX", "LIVE"}));
@@ -1184,13 +1234,13 @@ void test_settings_latency_row() {
     for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
     ASSERT_TRUE(problems.empty());
   }
-  ASSERT_TRUE(backContent(Prefs{}).items[4].selected == 0);   // no behaviour given: MIX, the default
+  ASSERT_TRUE(backContent(Prefs{}).items[5].selected == 0);   // no behaviour given: MIX, the default
   Behaviour b;
   Prefs p;
   ASSERT_TRUE(applyBehaviourSetting(kSetLatency, 1, b) && b.latency == LatencyMode::Live);
   ASSERT_TRUE(applyBehaviourSetting(kSetLatency, 0, b) && b.latency == LatencyMode::Mix);
   for (int bad : {-1, 2}) ASSERT_TRUE(!applyBehaviourSetting(kSetLatency, bad, b) && b.latency == LatencyMode::Mix);
-  for (int key : {(int)kSetWear, (int)kSetTapeFont, (int)kSetValuesFont, (int)kSetLook, 0}) ASSERT_TRUE(!applyBehaviourSetting(key, 1, b));
+  for (int key : {(int)kSetWear, (int)kSetTapeFont, (int)kSetValuesFont, (int)kSetLook, (int)kSetSize, 0}) ASSERT_TRUE(!applyBehaviourSetting(key, 1, b));
   ASSERT_TRUE(!applySetting(kSetLatency, 1, p));   // not a preference
   // The notes say what the setting does (one line of the box each).
   std::string notes;
@@ -1567,6 +1617,8 @@ int main() {
   RUN_TEST(test_controls_are_in_enum_order);
   RUN_TEST(test_value_text_formats);
   RUN_TEST(test_value_text_parse_roundtrip);
+  RUN_TEST(test_settings_size_row);
+  RUN_TEST(test_prefs_size_key);
   RUN_TEST(test_value_texts_ignore_comma_c_locale);
   RUN_TEST(test_value_texts_locale_free_helpers);
   RUN_TEST(test_listen_belongs_to_its_module);
