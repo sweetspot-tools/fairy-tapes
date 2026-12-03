@@ -56,6 +56,11 @@ add_executable(fairy_ui_screw_tests tests/test_screws.cpp)
 target_link_libraries(fairy_ui_screw_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_screw_tests COMMAND fairy_ui_screw_tests)
 
+# Recall marks (pen marks on the knob scales, mandatory for every plug-in): visibility, stroke, load / Mark now rules.
+add_executable(fairy_ui_recall_marks_tests tests/test_recall_marks.cpp)
+target_link_libraries(fairy_ui_recall_marks_tests PRIVATE fairy_ui)
+add_test(NAME fairy_ui_recall_marks_tests COMMAND fairy_ui_recall_marks_tests)
+
 # The back of the panel (SETTINGS, CREDITS, ...): the fixed template, the plug-in's items and credits, hit tests, wrapping.
 add_executable(fairy_ui_routing_tests tests/test_routing.cpp)
 target_link_libraries(fairy_ui_routing_tests PRIVATE fairy_ui)
@@ -73,7 +78,7 @@ add_test(NAME fairy_ui_flip_tests COMMAND fairy_ui_flip_tests)
 # Code-drawn VSTGUI controls and optional bitmap skin.
 add_library(fairy_ui_widgets STATIC src/controls.cpp src/skin.cpp src/meters.cpp src/rack_controls.cpp
   src/draw_util.cpp src/wear_view.cpp src/silkscreen_view.cpp src/tape_draw.cpp src/screw_view.cpp
-  src/back_widgets.cpp src/back_view.cpp src/flip_view.cpp)
+  src/back_widgets.cpp src/back_view.cpp src/flip_view.cpp src/recall_marks_view.cpp)
 target_include_directories(fairy_ui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fairy_ui_widgets PUBLIC fairy_ui vstgui_support)
 # Linked into plugin modules (shared objects).
@@ -105,3 +110,8 @@ add_test(NAME fairy_ui_screw_view_tests COMMAND fairy_ui_screw_view_tests)
 add_executable(fairy_ui_back_view_tests tests/test_back_view.cpp)
 target_link_libraries(fairy_ui_back_view_tests PRIVATE fairy_ui_widgets)
 add_test(NAME fairy_ui_back_view_tests COMMAND fairy_ui_back_view_tests)
+
+# Recall marks view without a window: which knobs show a mark, hidden knobs, click-through.
+add_executable(fairy_ui_recall_marks_view_tests tests/test_recall_marks_view.cpp)
+target_link_libraries(fairy_ui_recall_marks_view_tests PRIVATE fairy_ui_widgets)
+add_test(NAME fairy_ui_recall_marks_view_tests COMMAND fairy_ui_recall_marks_view_tests)
