@@ -463,6 +463,7 @@ function row(label,y,hint,x0){x0=x0||50;txt(label,x0,y+16,13,W,'start',800);if(h
 var SC=514;
 box(24,102,462,234,'APPEARANCE','top');txt('saved for you, in every project',255,130,10,DIMW,'middle',700);
 row('WEAR',140);seg(200,140,['OFF','LIGHT','HEAVY'],['off','light','heavy'].indexOf(WEAR),function(i){var w=document.getElementById('wear');w.value=['off','light','heavy'][i];w.dispatchEvent(new Event('change'));},84);
+row('VALUES FONT',220,'values on the panel');seg(200,220,['STANDARD','TAPE FONT'],HW?1:0,function(i){HW=(i===1);lsSet('st_hw',HW?'1':'0');applyHW();},118);
 /* tape font: stepper, each name drawn in its own font */
 row('TAPE FONT',180,'handwriting on the tape');(function(){var names=Object.keys(TAPEFONTS),x=200,y=180,w=176;
   function arrow(ax,lab,d){var g=el('g',{style:'cursor:pointer'});el('rect',{x:ax,y:y,width:24,height:24,rx:2,fill:'#8e8e91',stroke:'#b8b8bb'},g);txt(lab,ax+12,y+17,14,'#1a1a1c','middle',800,g);g.addEventListener('click',function(){var i=(names.indexOf(TAPEFONT)+d+names.length)%names.length;TAPEFONT=names[i];lsSet('st_tapefont',TAPEFONT);upd();redrawWear();applyHW();fitName();});}

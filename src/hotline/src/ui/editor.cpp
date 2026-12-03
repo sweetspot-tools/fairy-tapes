@@ -20,6 +20,7 @@
 #include "fairy_ui/sanitize.h"
 #include "fairy_ui/screw_view.h"
 #include "fairy_ui/silkscreen_view.h"
+#include "fairy_ui/tape_draw.h"
 #include "fairy_ui/wear_view.h"
 
 #include "base/source/updatehandler.h"
@@ -176,6 +177,7 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   }
   wearLevel_ = prefs_.wear;
   tapeFont_ = tapeFontIdOf(prefs_.tapeFont);
+  handwrittenValues_ = prefs_.handwrittenValues;
   refreshDecor();
 
   frame = new CFrame(CRect(0, 0, kWidth, kHeight), this);
@@ -275,6 +277,7 @@ void Editor::applyWear() {
   applyBackWear();
   applyControlWear();
   rebuildTapes();
+  if (silk_ && handwrittenValues_) silk_->invalid();   // the handwriting varies with the seed
 }
 
 void Editor::applyBackWear() {
@@ -298,6 +301,13 @@ void Editor::applyControlWear() {
 void Editor::setTapeFont(FairyTapes::Ui::TapeFontId font) {
   tapeFont_ = font;
   for (TapeView* t : tapes_) t->setFont(font);
+  if (silk_ && handwrittenValues_) silk_->invalid();
+}
+
+void Editor::setHandwrittenValues(bool on) {
+  if (on == handwrittenValues_) return;
+  handwrittenValues_ = on;
+  if (silk_) silk_->invalid();
 }
 
 void Editor::rebuildTapes() {
@@ -428,6 +438,19 @@ void Editor::createViews(CViewContainer* parent) {
   root_ = parent;
   parent->addView(new PanelView(all, &skin_));
   silk_ = new SilkscreenView(all, silkscreenItems());
+  // The yellow values in the tape font (VALUES FONT); false leaves the plain text of the silkscreen.
+  silk_->setValueDrawer([this](CDrawContext* ctx, const FairyTapes::Ui::PrintText& t, const CPoint& origin, std::size_t item) {
+    if (!handwrittenValues_ || !silk_) return false;
+    using FairyTapes::Ui::TapeAlign;
+    const int id = silk_->model().item(item).id;
+    const TapeAlign align = t.align == FairyTapes::Ui::TextAlign::Left    ? TapeAlign::Left
+                            : t.align == FairyTapes::Ui::TextAlign::Right ? TapeAlign::Right
+                                                                          : TapeAlign::Center;
+    FairyTapes::Ui::drawTapeText(ctx, tapeFont_, t.text, CPoint(origin.x + t.x, origin.y + t.y),
+                                 FairyTapes::Ui::normalizedFontSize(tapeFont_, FairyTapes::Ui::kSilkValueSize),
+                                 FairyTapes::Ui::kAmber, seed_ + static_cast<uint32_t>(id) * 131u, 0.5, align);
+    return true;
+  });
   parent->addView(silk_);
   wear_ = new WearView(all, wearMarks(seed_, wearLevel_));
   parent->addView(wear_);
@@ -506,7 +529,7 @@ void Editor::startFlip(bool toBack) {
   flip_.start(toBack);
 }
 
-// WEAR and TAPE FONT: stored in the user preferences (a failed write is ignored: the choice still applies to this editor).
+// WEAR, TAPE FONT and VALUES FONT: stored in the user preferences (a failed write is ignored: the choice still applies to this editor).
 void Editor::changeSetting(int key, int index) {
   Prefs p = prefs_;
   if (!applySetting(key, index, p)) return;
@@ -517,6 +540,7 @@ void Editor::changeSetting(int key, int index) {
   }
   setWearLevel(p.wear);
   setTapeFont(tapeFontIdOf(p.tapeFont));
+  setHandwrittenValues(p.handwrittenValues);
 }
 
 // One click clears the three clip LEDs: the hidden writable parameter goes to the processor, which clears the flags and

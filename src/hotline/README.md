@@ -113,8 +113,9 @@ LED dims. Dimmed controls still respond (on purpose).
 
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
-- **SETTINGS:** Appearance, saved in your preferences for every project: WEAR Off / Light / Heavy and TAPE FONT
-  Zeyada / Rock Salt / Homemade Apple. The Behaviour box is empty: Hotline has no per-project setting yet.
+- **SETTINGS:** Appearance, saved in your preferences for every project: WEAR Off / Light / Heavy, TAPE FONT
+  Zeyada / Rock Salt / Homemade Apple and VALUES FONT Standard / Tape font (the values under the knobs, handwritten or
+  plain). The Behaviour box is empty: Hotline has no per-project setting yet.
 - **DEVICES:** the block values of the six devices (the table above).
 - **ROUTING:** the signal flow diagram.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
@@ -122,8 +123,8 @@ LED dims. Dimmed controls still respond (on purpose).
 ### Where preferences live
 
 The Appearance settings are kept in `FairyTapes/Hotline.prefs` (lines `key=value`), a file of its own, separate from the
-other plug-ins. Hotline uses the keys `wear` and `tapeFont`; `notes` and `valuesFont` are kept in the file but Hotline
-has nothing that uses them.
+other plug-ins. Hotline uses the keys `wear`, `tapeFont` and `valuesFont`; `notes` is kept in the file but Hotline has
+nothing that uses it.
 
 | System | Path |
 |---|---|

@@ -3,9 +3,9 @@
  * of the spec (SETTINGS, DEVICES, ROUTING, CREDITS), the SETTINGS items, the notes, the routing (ui/routing_diagram.h) and the
  * credits (ui/credits.h). The DEVICES tab is a custom tab drawn from the device table (ui/devices_tab.h).
  *
- * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy, live) and TAPE FONT (live). NOTES LAYER and
- * VALUES FONT of the other plug-ins are not offered: Hotline has no notes layer and no handwritten values, and a control that
- * changes nothing would be a lie. There is no RE-ROLL either (not requested for this plug-in). BEHAVIOUR is saved with the
+ * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy, live) and TAPE FONT and VALUES FONT (live).
+ * NOTES LAYER of the other plug-ins is not offered: Hotline has no notes layer, and a control that changes nothing would be
+ * a lie. There is no RE-ROLL either (not requested for this plug-in). BEHAVIOUR is saved with the
  * project and Hotline has no behaviour setting yet, so the box stays empty and a note says so (it fills in when one is added).
  * Pure, unit tested (tests/test_back.cpp); the editor adds the callbacks and applies the changes.
  */
@@ -23,6 +23,7 @@ namespace FairyTapes::Hotline::Ui {
 enum SettingKey : int {
   kSetWear = 1,   // APPEARANCE: OFF / LIGHT / HEAVY              -> Prefs::wear
   kSetTapeFont,   //             Zeyada / Rock Salt / Homemade Apple (stepper) -> Prefs::tapeFont
+  kSetValuesFont,      //             STANDARD / TAPE FONT            -> Prefs::handwrittenValues
 };
 
 // Index of the DEVICES tab in backContent().tabs (the custom drawer is registered for it).
@@ -33,6 +34,7 @@ inline int selectedFor(int key, const Prefs& p) {
   switch (key) {
   case kSetWear: return static_cast<int>(p.wear);
   case kSetTapeFont: return static_cast<int>(p.tapeFont);
+  case kSetValuesFont: return p.handwrittenValues ? 1 : 0;
   default: return 0;
   }
 }
@@ -47,6 +49,10 @@ inline bool applySetting(int key, int index, Prefs& p) {
   case kSetTapeFont:
     if (index < 0 || index > 2) return false;
     p.tapeFont = static_cast<TapeFont>(index);
+    return true;
+  case kSetValuesFont:
+    if (index < 0 || index > 1) return false;
+    p.handwrittenValues = index == 1;
     return true;
   default: return false;
   }
@@ -66,6 +72,7 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p) {
   c.items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, p), 84));
   c.items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
                                 selectedFor(kSetTapeFont, p), true));
+  c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
   c.notes = {
       "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.",
       "Hotline has no behaviour settings yet; the ones added later are saved in the project, together with the parameters.",

@@ -191,7 +191,14 @@ void test_back_tabs_in_spec_order() {
 
 void test_settings_are_appearance_only_and_map_to_prefs() {
   const auto c = backContent(Prefs{});
-  ASSERT_TRUE(c.items.size() == 2);   // WEAR and TAPE FONT; Hotline has no behaviour settings yet
+  ASSERT_TRUE(c.items.size() == 3);   // WEAR, TAPE FONT and VALUES FONT; Hotline has no behaviour settings yet
+  const auto* values = item(c, kSetValuesFont);
+  ASSERT_TRUE(values && values->label == "VALUES FONT" && values->selected == 1);   // handwritten by default
+  ASSERT_TRUE((values->options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
+  Prefs v;
+  ASSERT_TRUE(applySetting(kSetValuesFont, 0, v) && !v.handwrittenValues && selectedFor(kSetValuesFont, v) == 0);
+  ASSERT_TRUE(applySetting(kSetValuesFont, 1, v) && v.handwrittenValues);
+  ASSERT_TRUE(!applySetting(kSetValuesFont, 2, v) && v.handwrittenValues);
   for (const auto& it : c.items) ASSERT_TRUE(it.column == BackColumn::Appearance);
   const auto* wear = item(c, kSetWear);
   const auto* font = item(c, kSetTapeFont);

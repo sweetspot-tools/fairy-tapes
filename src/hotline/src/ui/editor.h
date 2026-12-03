@@ -119,6 +119,9 @@ public:
   // Tape font (SETTINGS on the back): the writing on the tapes changes in place.
   void setTapeFont(FairyTapes::Ui::TapeFontId font);
   FairyTapes::Ui::TapeFontId tapeFont() const { return tapeFont_; }
+  // Values font (SETTINGS on the back): the yellow values under the knobs, handwritten or plain.
+  void setHandwrittenValues(bool on);
+  bool handwrittenValues() const { return handwrittenValues_; }
 
 private:
   friend struct EditorPreview;
@@ -179,6 +182,7 @@ private:
 
   Prefs prefs_;   // the user preferences, as loaded at open
   FairyTapes::Ui::TapeFontId tapeFont_ = FairyTapes::Ui::TapeFontId::Zeyada;
+  bool handwrittenValues_ = true;
   std::vector<FairyTapes::Ui::WearMark> marks_;
   uint32_t marksSeed_ = 0;
   FairyTapes::Ui::WearLevel marksLevel_ = FairyTapes::Ui::WearLevel::Off;
