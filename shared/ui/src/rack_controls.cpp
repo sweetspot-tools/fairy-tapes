@@ -1,6 +1,10 @@
 // Fairy Tapes shared UI: the rack look of the controls. Colours and geometry from the approved preview.
 #include "fairy_ui/rack_controls.h"
 
+#include "fairy_ui/control_grain.h"
+#include "vstgui/lib/cbitmap.h"
+#include "vstgui/lib/platform/platformfactory.h"
+
 #include "fairy_ui/knob_math.h"
 #include "fairy_ui/sanitize.h"
 
@@ -36,6 +40,30 @@ constexpr double kTexture = 0.25;   // every texture layer of the cap is 25 % ov
 
 CRect circleRect(double cx, double cy, double r) { return CRect(cx - r, cy - r, cx + r, cy + r); }
 
+SharedPointer<CBitmap> grainBitmap(const unsigned char* data, uint32_t size) {
+  if (auto platform = getPlatformFactory().createBitmapFromMemory(data, size)) return makeOwned<CBitmap>(platform);
+  return nullptr;
+}
+
+// The grain over the cap, row by row inside the circle (there is no round clip), at 25 % like every cap texture.
+void drawCapGrain(CDrawContext* ctx, double cx, double cy, double r) {
+  static const SharedPointer<CBitmap> grain = grainBitmap(kCapGrainPng, sizeof(kCapGrainPng));
+  if (!grain) return;
+  const CPoint origin(std::floor(cx - r), std::floor(cy - r));
+  for (double y = origin.y; y < cy + r; y += 1.0) {
+    const double dy = y + 0.5 - cy;
+    if (std::abs(dy) >= r) continue;
+    const double half = std::sqrt(r * r - dy * dy);
+    const CRect row(cx - half, y, cx + half, y + 1.0);
+    grain->draw(ctx, row, CPoint(row.left - origin.x, y - origin.y), static_cast<float>(kTexture));
+  }
+}
+
+void drawFaceGrain(CDrawContext* ctx, const CRect& face) {
+  static const SharedPointer<CBitmap> grain = grainBitmap(kFaceGrainPng, sizeof(kFaceGrainPng));
+  if (grain) grain->draw(ctx, face, CPoint(0, 0), static_cast<float>(kTexture));
+}
+
 // A path, not drawEllipse: the Cairo backend of drawEllipse scales the unit circle wrongly.
 void fillCircle(CDrawContext* ctx, double cx, double cy, double r, const CColor& color) {
   if (auto path = owned(ctx->createGraphicsPath())) {
@@ -70,7 +98,7 @@ CColor ledOn(RackLed led) { return led == RackLed::Yellow ? CColor(0xf2, 0xc2, 0
 CColor ledOff(RackLed led) { return led == RackLed::Yellow ? CColor(0x3a, 0x33, 0x14) : CColor(0x3a, 0x10, 0x10); }
 
 // One button: shadow, face (grey, or `fill`; sinks while lit), edge lights, LED under it.
-void drawFace(CDrawContext* ctx, const CRect& face, bool on, RackLed led, bool withLed, const CColor& fill = kFace) {
+void drawFace(CDrawContext* ctx, const CRect& face, bool on, RackLed led, bool withLed, const CColor& fill = kFace, bool grain = false) {
   const double sink = on ? Rack::kPressDepth : 0.0;
   // soft shadow under a raised part; shorter and tighter when pressed
   CRect shadow(face);
@@ -84,6 +112,7 @@ void drawFace(CDrawContext* ctx, const CRect& face, bool on, RackLed led, bool w
   if (auto path = owned(ctx->createRoundRectGraphicsPath(f, 2))) {
     ctx->setFillColor(fill);
     ctx->drawGraphicsPath(path, CDrawContext::kPathFilled);
+    if (grain) drawFaceGrain(ctx, f);
     ctx->setFrameColor(kFaceEdge);
     ctx->setLineWidth(1);
     ctx->drawGraphicsPath(path, CDrawContext::kPathStroked);
@@ -222,11 +251,13 @@ void RackKnob::draw(CDrawContext* ctx) {
   strokeCircle(ctx, cx - 0.6, cy - 0.7, R * 1.1, 1.1, withAlpha(kCapHighlight, 0.55));
   fillCircle(ctx, cx, cy, R, kCapBase);
 
+  if (!wear_.empty()) drawCapGrain(ctx, cx, cy, R);
+
   // turning marks (very fine concentric lines) and the chamfer, at 25 %
   const int rings = static_cast<int>(std::lround(36 * std::max(0.5, R / 56.0)));
   for (int q = 1; q <= rings; ++q)
     strokeCircle(ctx, cx, cy, R * q / rings * 0.97, std::max(0.35, 0.5 * Zf),
-                 q % 2 ? withAlpha(CColor(255, 255, 255), 0.06 * 1.5) : withAlpha(CColor(0, 0, 0), 0.12 * 1.5));
+                 q % 2 ? withAlpha(CColor(255, 255, 255), 0.06 * kTexture) : withAlpha(CColor(0, 0, 0), 0.12 * kTexture));
   strokeCircle(ctx, cx - 0.5, cy - 0.6, R * 0.93, 2.2 * Zf, withAlpha(kChamfer, 0.45 * kTexture * 2));
 
   // light from the top left: a radial sheen over the cap
@@ -310,7 +341,7 @@ void RackToggle::draw(CDrawContext* ctx) {
   } else {
     const CRect face = faceIn(r);
     drawWearMarks(ctx, wear_, face.getTopLeft(), true);                        // dirt in the gap, below the face
-    drawFace(ctx, face, on, led_, true);
+    drawFace(ctx, face, on, led_, true, kFace, !wear_.empty());
     drawWearMarks(ctx, wear_, CPoint(face.left, face.top + (on ? Rack::kPressDepth : 0.0)), false);   // follows the sunk face
   }
   ctx->restoreGlobalState();
@@ -346,7 +377,7 @@ void RackChoice::draw(CDrawContext* ctx) {
     const bool on = i == selected;
     const bool hasWear = static_cast<size_t>(i) < wear_.size();
     if (hasWear) drawWearMarks(ctx, wear_[static_cast<size_t>(i)], face.getTopLeft(), true);
-    drawFace(ctx, face, on, led_, true);
+    drawFace(ctx, face, on, led_, true, kFace, hasWear);
     if (hasWear) drawWearMarks(ctx, wear_[static_cast<size_t>(i)], CPoint(face.left, face.top + (on ? Rack::kPressDepth : 0.0)), false);
   }
   ctx->restoreGlobalState();
@@ -399,7 +430,7 @@ void RackLitChoice::draw(CDrawContext* ctx) {
     const bool hasWear = static_cast<size_t>(i) < wear_.size();
     const CPoint sunk(f.left, f.top + (on ? Rack::kPressDepth : 0.0));
     if (hasWear) drawWearMarks(ctx, wear_[static_cast<size_t>(i)], f.getTopLeft(), true);
-    drawFace(ctx, f, on, RackLed::Yellow, false, on ? kLitOn : kFace);
+    drawFace(ctx, f, on, RackLed::Yellow, false, on ? kLitOn : kFace, hasWear);
     const std::string& name = names_[static_cast<size_t>(i)];
     const CCoord tw = ctx->getStringWidth(name.c_str());
     ctx->setFontColor(on ? kBellInkOn : kBellInk);
@@ -438,7 +469,7 @@ void RackCycle::draw(CDrawContext* ctx) {
   const CRect face = faceIn(getViewSize());
   const bool lit = ledLit();
   drawWearMarks(ctx, wear_, face.getTopLeft(), true);
-  drawFace(ctx, face, false, RackLed::Yellow, false);   // the face never stays down: a selector, not a switch
+  drawFace(ctx, face, false, RackLed::Yellow, false, kFace, !wear_.empty());   // the face never stays down: a selector, not a switch
   drawWearMarks(ctx, wear_, face.getTopLeft(), false);
   const double ly = face.getCenter().y + Rack::kLedOffsetY;
   fillCircle(ctx, face.getCenter().x, ly, Rack::kLedRadius, lit ? ledOn(RackLed::Yellow) : ledOff(RackLed::Yellow));
