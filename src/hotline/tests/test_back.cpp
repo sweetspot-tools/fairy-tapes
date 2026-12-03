@@ -191,7 +191,7 @@ void test_back_tabs_in_spec_order() {
 
 void test_settings_are_appearance_only_and_map_to_prefs() {
   const auto c = backContent(Prefs{});
-  ASSERT_TRUE(c.items.size() == 3);   // WEAR, TAPE FONT and VALUES FONT; Hotline has no behaviour settings yet
+  ASSERT_TRUE(c.items.size() == 4);   // WEAR, TAPE FONT, VALUES FONT and SIZE; Hotline has no behaviour settings yet
   const auto* values = item(c, kSetValuesFont);
   ASSERT_TRUE(values && values->label == "VALUES FONT" && values->selected == 1);   // handwritten by default
   ASSERT_TRUE((values->options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
@@ -228,6 +228,46 @@ void test_settings_are_appearance_only_and_map_to_prefs() {
   ASSERT_TRUE(q.wear == before.wear && q.tapeFont == before.tapeFont);
   // the other stored preferences are untouched
   ASSERT_TRUE(q.notes == before.notes && q.handwrittenValues == before.handwrittenValues);
+}
+
+// SIZE (DESIGN_SYSTEM, every plug-in its own): the fourth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
+// plug-in (Prefs::size, key size= in Hotline.prefs, default 100); a click changes only that field. The short back
+// (Back::kShort, five rows) takes it.
+void test_settings_size_row() {
+  using FairyTapes::Ui::EditorSize;
+  const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+  ASSERT_TRUE(Prefs{}.size == EditorSize::S100);
+  ASSERT_TRUE(item(backContent(Prefs{}), kSetSize)->selected == 2);
+  for (int i = 0; i < 4; ++i) {
+    Prefs p;
+    p.size = sizes[i];
+    const auto c = backContent(p);
+    ASSERT_TRUE(c.items.size() == 4 && c.items[3].key == kSetSize);   // the last APPEARANCE row
+    const auto* it = item(c, kSetSize);
+    ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::Appearance);
+    ASSERT_TRUE((it->options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
+    ASSERT_TRUE(it->hint == "editor size of this plugin" && it->cellWidth == 63);
+    ASSERT_TRUE(it->selected == i && selectedFor(kSetSize, p) == i);
+    const auto problems = FairyTapes::Ui::backContentProblems(c, FairyTapes::Ui::Back::kShort);
+    for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+    ASSERT_TRUE(problems.empty());
+    // the row and its hint (32 px under the row top) inside the APPEARANCE box
+    const auto& L = FairyTapes::Ui::Back::kShort;
+    ASSERT_TRUE(FairyTapes::Ui::itemRowY(3, L) + 32 + 4 <= L.appearance.y + L.appearance.h);
+    Prefs q;
+    q.wear = WearLevel::Heavy;
+    q.tapeFont = TapeFont::RockSalt;
+    ASSERT_TRUE(applySetting(kSetSize, i, q) && q.size == sizes[i] && q.wear == WearLevel::Heavy && q.tapeFont == TapeFont::RockSalt);
+  }
+  Prefs p;
+  for (int bad : {-1, 4, 99}) ASSERT_TRUE(!applySetting(kSetSize, bad, p) && p.size == EditorSize::S100);
+  // the window: logical 1000 x 470 x host factor x SIZE (470 x 0.75 = 352.5 and 470 x 1.25 = 587.5 round up)
+  ASSERT_TRUE(scaledEditorSize(1.0).width == 1000 && scaledEditorSize(1.0).height == 470);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S90).width == 900 && scaledEditorSize(1.0, EditorSize::S90).height == 423);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S75).width == 750 && scaledEditorSize(1.0, EditorSize::S75).height == 353);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S125).width == 1250 && scaledEditorSize(1.0, EditorSize::S125).height == 588);
+  ASSERT_TRUE(scaledEditorSize(2.0, EditorSize::S90).width == 1800 && scaledEditorSize(2.0, EditorSize::S90).height == 846);
+  ASSERT_TRUE(scaledEditorSize(-3.0, EditorSize::S125).width == 1250);   // a bad host factor counts as 1
 }
 
 void test_settings_notes_in_english() {
@@ -354,6 +394,7 @@ int main() {
   RUN_TEST(test_back_layout_matches_the_editor_height);
   RUN_TEST(test_back_tabs_in_spec_order);
   RUN_TEST(test_settings_are_appearance_only_and_map_to_prefs);
+  RUN_TEST(test_settings_size_row);
   RUN_TEST(test_settings_notes_in_english);
   RUN_TEST(test_devices_cards_come_from_the_device_table);
   RUN_TEST(test_devices_layout_fits_every_line_of_every_device);

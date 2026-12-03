@@ -82,8 +82,11 @@ values are in brackets.
 
 ## Editor
 
-The editor is a rack panel of 1000 x 470 logical pixels, drawn entirely by code. On Windows and Linux it follows the
-scale factor the host gives (2000 x 940 at 200 %); on macOS the system handles Retina. You cannot resize it.
+The editor is a rack panel of 1000 x 470 logical pixels, drawn entirely by code. The window is that size times **SIZE**
+(75, 90, 100 or 125 %, default 100 %, chosen on the back) and, on Windows and Linux, times the scale factor the host gives
+(2000 x 940 at 200 %, 1800 x 846 at 200 % with SIZE 90 %); on macOS the system handles Retina. You cannot drag it to
+another size. Changing SIZE on the back asks the host for the new window at once; if the host refuses, the window stays
+as it is and the choice, which is saved, applies the next time the editor is opened.
 
 The front panel has five boxes:
 
@@ -114,8 +117,9 @@ LED dims. Dimmed controls still respond (on purpose).
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
 - **SETTINGS:** Appearance, saved in your preferences for every project: WEAR Off / Light / Heavy, TAPE FONT
-  Zeyada / Rock Salt / Homemade Apple and VALUES FONT Standard / Tape font (the values under the knobs, handwritten or
-  plain). The Behaviour box is empty: Hotline has no per-project setting yet.
+  Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values under the knobs, handwritten or
+  plain) and SIZE 75 / 90 / 100 / 125 % (the editor window, for Hotline only: the other plug-ins keep their own size).
+  The Behaviour box is empty: Hotline has no per-project setting yet.
 - **DEVICES:** the block values of the six devices (the table above).
 - **ROUTING:** the signal flow diagram.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
@@ -123,8 +127,8 @@ LED dims. Dimmed controls still respond (on purpose).
 ### Where preferences live
 
 The Appearance settings are kept in `FairyTapes/Hotline.prefs` (lines `key=value`), a file of its own, separate from the
-other plug-ins. Hotline uses the keys `wear`, `tapeFont` and `valuesFont`; `notes` is kept in the file but Hotline has
-nothing that uses it.
+other plug-ins. Hotline uses the keys `wear`, `tapeFont`, `valuesFont` and `size=75|90|100|125`; `notes` is kept in the
+file but Hotline has nothing that uses it.
 
 | System | Path |
 |---|---|
@@ -146,7 +150,7 @@ configured as a whole. Build in a scratch folder outside the repository, and onl
 ```bash
 cmake -S . -B /tmp/hotline-build -DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON
 cmake --build /tmp/hotline-build -j2 --target hotline hotline_tests hotline_ui_tests hotline_decor_tests \
-  hotline_back_tests hotline_factory_test hotline_state_module_test hotline_processor_test
+  hotline_back_tests hotline_editor_tests hotline_factory_test hotline_state_module_test hotline_processor_test
 ctest --test-dir /tmp/hotline-build -R hotline --output-on-failure
 ```
 
@@ -220,7 +224,8 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `hotline_render` draws the editor offscreen into a PNG, without a host. It is not built by default:
 `cmake --build <build> --target hotline_render`. Options: `bypass`, `characterin=off`, `device=<0..5>`, `mono`,
 `meters`, `clips`, `no-grain`, `wear=off|light|heavy`, `seed=<n>`, `tape<slot>=<text>`, `screw<i>=<degrees>`,
-`tapefont=<0..2>`, `back=settings|devices|routing|credits`, `flip=<0..1>`, `set=<key>:<index>`. `set=` writes the
+`tapefont=<0..2>`, `back=settings|devices|routing|credits`, `flip=<0..1>`, `set=<key>:<index>`, `size=75|90|100|125`
+(the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %, the preferences file is never read). `set=` writes the
 user's preferences file, as a click on the back would: point `XDG_CONFIG_HOME` at a scratch folder when you use it. The
 full list is at the top of `tools/render_editor.cpp`.
 
@@ -236,6 +241,9 @@ SETTINGS, DEVICES, ROUTING and CREDITS, with the editor's texts and diagram.
 - [ ] Meters and the IN, DRV and OUT clip LEDs with a real signal; a click on a clip LED clears them.
 - [ ] Wear Off / Light / Heavy; write on a tape; turn the screws; flip to the back; settings that persist.
 - [ ] HiDPI (Windows or Linux at 150 to 200 %): size = 1000 x 470 times the factor, sharp.
+- [ ] SIZE on the back (75 / 90 / 100 / 125 %): the window resizes at once and stays sharp; SIZE times the host factor
+      (for example 125 % at 150 %); closing and opening the editor keeps the choice. Tried so far only against a simulated
+      host (tests/test_editor.cpp), including one that refuses the resize.
 - [ ] Linux: X11 embedding only; with native Wayland the editor is refused.
 
 ## Third-party code and licences

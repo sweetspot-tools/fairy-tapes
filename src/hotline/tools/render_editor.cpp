@@ -1,9 +1,11 @@
 // Developer tool: draws the Hotline editor offscreen into a PNG, no host or window needed.
 //   hotline_render out.png [bypass] [characterin=off] [device=<0..5>] [mono] [meters] [clips] [no-grain]
 //                  [wear=off|light|heavy] [seed=<N>] [tape<slot>=<text>] [screw<i>=<degrees>] [tapefont=<0..2>]
-//                  [back=settings|devices|routing|credits] [flip=<0..1>] [set=<key>:<index>]
-// set= applies a SETTINGS choice (1 = WEAR 0..2, 2 = TAPE FONT 0..2) as a click on the back would, which also WRITES the
-// user's preferences file: point XDG_CONFIG_HOME at a scratch folder when using it.
+//                  [back=settings|devices|routing|credits] [flip=<0..1>] [set=<key>:<index>] [size=75|90|100|125]
+// set= applies a SETTINGS choice (1 = WEAR 0..2, 2 = TAPE FONT 0..2, 3 = VALUES FONT 0..1, 4 = SIZE 0..3) as a click on
+// the back would, which also WRITES the user's preferences file: point XDG_CONFIG_HOME at a scratch folder when using it.
+// size= picks the SIZE of the window (default 100 %): the PNG is drawn through the editor's frame zoom (1000 x 470 times
+// SIZE), as the window shows it.
 // back= draws the back of the panel on that tab instead of the front; flip=<p> draws the turn from the front to the back
 // (on the tab given by back=, SETTINGS by default) at progress p.
 // The wear level and tape font come from the options (default Light, Zeyada), never from the user's preferences file; the
@@ -24,6 +26,8 @@
 
 #include "pluginterfaces/base/ipluginbase.h"
 #include "vstgui/lib/cbitmap.h"
+#include "vstgui/lib/cdrawcontext.h"
+#include "vstgui/lib/cgraphicstransform.h"
 #include "vstgui/lib/coffscreencontext.h"
 #include "vstgui/lib/cviewcontainer.h"
 #include "vstgui/lib/platform/platformfactory.h"
@@ -48,6 +52,7 @@ struct EditorPreview {
     int back = -1;       // tab of the back to draw (index into the tabs), -1: the front
     double flip = -1;    // >= 0: the turn from the front to the back at this progress
     int setKey = 0, setIndex = 0;   // set=<key>:<index>: a choice made on the SETTINGS tab (writes the preferences file!)
+    int size = -1;                  // -1: 100 %, else EditorSize
   };
 
   static VSTGUI::SharedPointer<VSTGUI::CBitmap> snap(VSTGUI::CView* v) {
@@ -62,6 +67,11 @@ struct EditorPreview {
   static bool render(Steinberg::Vst::EditController& ctl, const char* path, FairyTapes::Ui::WearLevel wear,
                      FairyTapes::Ui::TapeFontId font, const Options& opt) {
     Editor ed(&ctl);
+    ed.loadAppearance({});          // the defaults, never the user's file (the constructor read it for SIZE)
+    try {
+      ed.prefsFile_ = prefsPath();  // where set= writes, as a click on the back
+    } catch (...) {
+    }
     ed.wearLevel_ = wear;
     ed.tapeFont_ = font;
     ed.prefs_.wear = wear;   // what the SETTINGS tab shows
@@ -82,18 +92,27 @@ struct EditorPreview {
                   static_cast<int>(ed.wearLevel()), static_cast<int>(ed.tapeFont()), prefsPath().string().c_str());
     }
     if (ed.back_) ed.back_->setTab(opt.back < 0 ? 0 : opt.back);
-    auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(Editor::kWidth, Editor::kHeight), 1.0);
+    if (opt.size >= 0) ed.setSize(static_cast<EditorSize>(opt.size));   // no host: the window is just reported
+    const PixelSize window = ed.windowSize();
+    const double zoom = FairyTapes::Ui::frameZoom(ed.scale_, ed.size_);
+    std::printf("%s: window %d x %d, zoom %.2f, SIZE row shows %d\n", path, window.width, window.height, zoom,
+                ed.back_ ? ed.back_->selected(kSetSize) : -1);
+    // The window's pixels: the logical panel scaled by the zoom, as the frame draws it.
+    auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(window.width, window.height), 1.0);
     if (!ctx) return false;
     ctx->beginDraw();
-    if (opt.flip >= 0 && ed.back_) {
-      auto turn = VSTGUI::makeOwned<FairyTapes::Ui::FlipView>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), snap(front),
-                                                             snap(ed.back_));
-      turn->setProgress(opt.flip);
-      turn->draw(ctx);
-    } else if (opt.back >= 0 && ed.back_) {
-      ed.back_->draw(ctx);
-    } else {
-      root->draw(ctx);   // the back is hidden: only the front draws
+    {
+      VSTGUI::CDrawContext::Transform zoomed(*ctx, VSTGUI::CGraphicsTransform().scale(zoom, zoom));
+      if (opt.flip >= 0 && ed.back_) {
+        auto turn = VSTGUI::makeOwned<FairyTapes::Ui::FlipView>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), snap(front),
+                                                               snap(ed.back_));
+        turn->setProgress(opt.flip);
+        turn->draw(ctx);
+      } else if (opt.back >= 0 && ed.back_) {
+        ed.back_->draw(ctx);
+      } else {
+        root->draw(ctx);   // the back is hidden: only the front draws
+      }
     }
     ctx->endDraw();
     auto png = VSTGUI::getPlatformFactory().createBitmapMemoryPNGRepresentation(ctx->getBitmap()->getPlatformBitmap());
@@ -113,7 +132,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "usage: %s out.png [bypass] [characterin=off] [device=<0..5>] [mono] [meters] [clips] [no-grain]\n"
                  "       [wear=off|light|heavy] [seed=<N>] [tape<slot>=<text>] [screw<i>=<degrees>] [tapefont=<0..2>]\n"
-                 "       [back=settings|devices|routing|credits] [flip=<0..1>] [set=<key>:<index>]\n",
+                 "       [back=settings|devices|routing|credits] [flip=<0..1>] [set=<key>:<index>] [size=75|90|100|125]\n",
                  argv[0]);
     return 2;
   }
@@ -169,6 +188,10 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(a, "back=credits")) opt.back = 3;
     else if (!std::strncmp(a, "flip=", 5)) opt.flip = std::atof(a + 5);
     else if (!std::strncmp(a, "set=", 4)) std::sscanf(a + 4, "%d:%d", &opt.setKey, &opt.setIndex);
+    else if (!std::strncmp(a, "size=", 5)) {
+      Ui::EditorSize z = Ui::EditorSize::S100;
+      if (FairyTapes::Ui::parseSizeLabel(a + 5, z)) opt.size = static_cast<int>(z);
+    }
   }
   ctl.editDecor(decor);
   const bool ok = Ui::EditorPreview::render(ctl, argv[1], wear, font, opt);

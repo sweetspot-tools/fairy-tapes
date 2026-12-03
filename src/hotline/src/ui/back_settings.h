@@ -3,7 +3,8 @@
  * of the spec (SETTINGS, DEVICES, ROUTING, CREDITS), the SETTINGS items, the notes, the routing (ui/routing_diagram.h) and the
  * credits (ui/credits.h). The DEVICES tab is a custom tab drawn from the device table (ui/devices_tab.h).
  *
- * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy, live) and TAPE FONT and VALUES FONT (live).
+ * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy, live), TAPE FONT and VALUES FONT (live)
+ * and SIZE (75 / 90 / 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md; four rows, the short template).
  * NOTES LAYER of the other plug-ins is not offered: Hotline has no notes layer, and a control that changes nothing would be
  * a lie. There is no RE-ROLL either (not requested for this plug-in). BEHAVIOUR is saved with the
  * project and Hotline has no behaviour setting yet, so the box stays empty and a note says so (it fills in when one is added).
@@ -17,6 +18,9 @@
 
 #include "fairy_ui/back_panel.h"
 
+#include <string>
+#include <vector>
+
 namespace FairyTapes::Hotline::Ui {
 
 // Keys of the SETTINGS items (BackItem::key).
@@ -24,10 +28,21 @@ enum SettingKey : int {
   kSetWear = 1,   // APPEARANCE: OFF / LIGHT / HEAVY              -> Prefs::wear
   kSetTapeFont,   //             Zeyada / Rock Salt / Homemade Apple (stepper) -> Prefs::tapeFont
   kSetValuesFont,      //             STANDARD / TAPE FONT            -> Prefs::handwrittenValues
+  kSetSize,            //             75 % / 90 % / 100 % / 125 %     -> Prefs::size
 };
 
 // Index of the DEVICES tab in backContent().tabs (the custom drawer is registered for it).
 constexpr int kDevicesTab = 1;
+
+namespace detail {
+constexpr EditorSize kSizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+constexpr int kNumSizes = static_cast<int>(sizeof(kSizes) / sizeof(kSizes[0]));
+inline int sizeIndex(EditorSize s) {
+  for (int i = 0; i < kNumSizes; ++i)
+    if (kSizes[i] == s) return i;
+  return 2;
+}
+} // namespace detail
 
 // The option shown as selected for `key`.
 inline int selectedFor(int key, const Prefs& p) {
@@ -35,6 +50,7 @@ inline int selectedFor(int key, const Prefs& p) {
   case kSetWear: return static_cast<int>(p.wear);
   case kSetTapeFont: return static_cast<int>(p.tapeFont);
   case kSetValuesFont: return p.handwrittenValues ? 1 : 0;
+  case kSetSize: return detail::sizeIndex(p.size);
   default: return 0;
   }
 }
@@ -53,6 +69,10 @@ inline bool applySetting(int key, int index, Prefs& p) {
   case kSetValuesFont:
     if (index < 0 || index > 1) return false;
     p.handwrittenValues = index == 1;
+    return true;
+  case kSetSize:
+    if (index < 0 || index >= detail::kNumSizes) return false;
+    p.size = detail::kSizes[index];
     return true;
   default: return false;
   }
@@ -73,6 +93,9 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p) {
   c.items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
                                 selectedFor(kSetTapeFont, p), true));
   c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  c.items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, p), 63));
   c.notes = {
       "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.",
       "Hotline has no behaviour settings yet; the ones added later are saved in the project, together with the parameters.",

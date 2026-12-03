@@ -136,6 +136,29 @@ target_include_directories(hotline_ui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(hotline_ui_tests PRIVATE sdk fairy_ui_widgets)
 add_test(NAME hotline_ui_tests COMMAND hotline_ui_tests)
 
+# Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
+# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
+# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+if(UNIX AND NOT APPLE)
+  add_executable(hotline_editor_tests
+    tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    src/controller.cpp
+    src/devices.cpp
+    src/engine.cpp
+    src/ui/decor.cpp
+    src/ui/devices_tab.cpp
+    src/ui/editor.cpp
+    src/ui/panel_view.cpp
+    src/ui/prefs.cpp
+    src/ui/tape_view.cpp
+  )
+  target_include_directories(hotline_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+  target_link_libraries(hotline_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+  add_test(NAME hotline_editor_tests COMMAND hotline_editor_tests)
+endif()
+
 # Developer tool: draws the editor offscreen into a PNG (no host needed). Not built by default.
 add_executable(hotline_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
