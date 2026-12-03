@@ -633,6 +633,7 @@ void Editor::refreshModules() {
     if (in && !std::isnan(seen_[in->id])) state.in[static_cast<int>(m)] = uiValue(in->inverted, seen_[in->id]) >= 0.5;
   }
   channelMode_ = isChannelMode(seen_[kStripMode]);
+  if (marks_) marks_->setChannelMode(channelMode_);
   namOn_ = seen_[kDriveNamOn] >= 0.5 || std::isnan(seen_[kDriveNamOn]);
   tapeOn_ = seen_[kDriveTapeOn] >= 0.5 || std::isnan(seen_[kDriveTapeOn]);
   if (strip_) {

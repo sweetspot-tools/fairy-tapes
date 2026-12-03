@@ -177,9 +177,8 @@ void test_eqTypeFromStripMode() {
 // ---------------------------------------------------------------------------
 
 void test_kNumParams_count() {
-  // 33 up to kDriveAmount (state v7), plus kLimiterPound and kGateThreshold (v8), kDriveNamOn (v9) and the TAPE
-  // switch and amount (v12) appended after it
-  ASSERT_TRUE(kNumParams == 38);
+  ASSERT_TRUE(kNumParams == 39);
+  ASSERT_TRUE(kNumParamsV12 == 38);
   ASSERT_TRUE(kNumParamsV11 == 36);
   ASSERT_TRUE(kNumParamsV8 == 35);
   ASSERT_TRUE(kNumParamsV7 == 33);
@@ -199,8 +198,9 @@ void test_param_enum_ordering() {
   ASSERT_TRUE(kCompressorMode == 14);
   ASSERT_TRUE(kEqHPFFreq == 15);
   ASSERT_TRUE(kEqSaturation == 31);
-  ASSERT_TRUE(kDriveAmount == kNumParams - 6);   // kLimiterPound, kGateThreshold, kDriveNamOn and the two TAPE params come after it
+  ASSERT_TRUE(kDriveAmount == 32);
   ASSERT_TRUE(kDriveTapeOn == 36 && kDriveTapeAmount == 37);
+  ASSERT_TRUE(kCompressTransient == 38);
 }
 
 // ---------------------------------------------------------------------------

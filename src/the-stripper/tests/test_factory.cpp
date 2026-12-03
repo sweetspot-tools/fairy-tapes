@@ -6,6 +6,9 @@
  */
 
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
@@ -27,6 +30,24 @@ using EntryFn = bool (*)(void*);
 using ExitFn = bool (*)();
 using FactoryFn = Steinberg::IPluginFactory* (*)();
 
+void checkTransientParameter(Steinberg::IPluginFactory& factory, const Steinberg::TUID cid) {
+  using namespace Steinberg;
+  using namespace Steinberg::Vst;
+  IEditController* controller = nullptr;
+  CHECK(factory.createInstance(cid, INLINE_UID_OF(IEditController), reinterpret_cast<void**>(&controller)) == kResultOk);
+  if (!controller) return;
+  constexpr ParamID transient = 38;
+  ParameterInfo info{};
+  std::fill_n(info.title, 128, u'?');
+  CHECK(controller->getParameterInfo(transient, info) == kResultOk);
+  CHECK(info.id == transient && info.stepCount == 0 && info.defaultNormalizedValue == 0.0);
+  CHECK((info.flags & ParameterInfo::kCanAutomate) != 0);
+  CHECK(info.title[9] == 0);   // "Transient" ends before the host's previous contents.
+  CHECK(controller->normalizedParamToPlain(transient, 0.5) == 50.0);
+  CHECK(controller->plainParamToNormalized(transient, 50.0) == 0.5);
+  controller->release();
+}
+
 void exerciseFactory(FactoryFn getFactory) {
   Steinberg::IPluginFactory* f = getFactory();
   CHECK(f != nullptr);
@@ -45,7 +66,8 @@ void exerciseFactory(FactoryFn getFactory) {
       CHECK(f->createInstance(ci.cid, Steinberg::FUnknown::iid, (void**)&obj) == Steinberg::kResultOk);
       CHECK(obj != nullptr);
       if (obj) obj->release();
-    }
+    } else if (std::strcmp(ci.category, kVstComponentControllerClass) == 0)
+      checkTransientParameter(*f, ci.cid);
   }
   f->release();  // the host owns the returned reference
 }

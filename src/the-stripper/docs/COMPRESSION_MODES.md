@@ -24,7 +24,7 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 ## Mix bus mode: Bus only
 
 - **No** mode selector. The compression stage uses **only** the **SSL G-Series Bus** algorithm from Multi-Comp.
-- Same Amount and Mix parameters as in Channel; character is fixed to “bus glue”.
+- Amount and Mix work as in Channel. **Transient** blends in some dry signal at the start of hits to preserve their attack. At 0% the recovery is off. New instances and older presets start at 0%.
 
 ---
 
@@ -33,7 +33,7 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 | Strip mode | Compressor engine | UI (mode selector) |
 |------------|--------------------|----------------------|
 | **Channel** | Multi-Comp (one of: Opto, FET, VCA dbx 160) | 3 buttons: **Voice**, **Drums**, **Classic** |
-| **Mix bus** | Multi-Comp **Bus** only | No mode selector (fixed Bus) |
+| **Mix bus** | Multi-Comp **Bus** only | **Transient** knob |
 
 ---
 

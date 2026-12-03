@@ -38,14 +38,15 @@ GOLDEN_PARAMS(X)
 #undef X
 
 void test_new_params_appended_at_end() {
-  CHECK(kLimiterPound == kNumParams - 5);
-  CHECK(kGateThreshold == kNumParams - 4);
-  CHECK(kDriveNamOn == kNumParams - 3);
-  CHECK(kDriveTapeOn == kNumParams - 2);
-  CHECK(kDriveTapeAmount == kNumParams - 1);
+  CHECK(kLimiterPound == 33);
+  CHECK(kGateThreshold == 34);
+  CHECK(kDriveNamOn == 35);
+  CHECK(kDriveTapeOn == 36);
+  CHECK(kDriveTapeAmount == 37);
+  CHECK(kNumParams == 39);
   CHECK(kNumParamsV11 == kDriveNamOn + 1);
   CHECK(kNumParamsV8 == kGateThreshold + 1);
-  CHECK(kDriveAmount == kNumParams - 6);
+  CHECK(kDriveAmount == 32);
   CHECK(kNumParamsV7 == kDriveAmount + 1);
 }
 
@@ -200,13 +201,20 @@ void test_state_v11_rejects_corruption_and_clamps() {
 
 // ---- state v12: the TAPE engine of the Drive (switch + amount) ------------------------------------
 void test_state_v12_keeps_the_tape_params() {
-  PluginState in; fillDefaultParams(in.params);
-  in.params[kDriveTapeOn] = 0.0;
-  in.params[kDriveTapeAmount] = 0.65;
-  MemStream s; CHECK(writeState(s, in));
+  MemStream s;
+  s.writeInt32(12);
+  for (int i = 0; i < 38; ++i) s.writeDouble(i == kDriveTapeAmount ? 0.65 : 0.25);
+  s.writeInt32(3); s.writeRaw("amp", 3);
+  s.writeInt32(5); s.writeInt32(0); s.writeInt32(0);
+  s.writeInt32(1);
+  for (int i = 0; i < 38; ++i) s.writeDouble(0.5);
+  s.writeInt32(1);
   PluginState out; CHECK(readState(s, out));
-  CHECK(out.params[kDriveTapeOn] == 0.0);
+  CHECK(out.params[kDriveTapeOn] == 0.25);
   CHECK(out.params[kDriveTapeAmount] == 0.65);
+  CHECK(out.modelPath == "amp" && out.recallValid && out.recallMode == 1);
+  CHECK(out.recall[kDriveTapeAmount] == 0.5);
+  CHECK(out.params[kCompressTransient] == 0.0 && out.recall[kCompressTransient] == 0.0);
   CHECK(s.pos == s.buf.size());
 }
 

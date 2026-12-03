@@ -52,6 +52,7 @@ enum ParamID : Steinberg::Vst::ParamID {
   // Added in state v12: the TAPE engine of the Drive (after the NAM in the same block)
   kDriveTapeOn,      // 1 = TAPE on, 0 = skipped
   kDriveTapeAmount,  // 0..1: one knob over slam and head bump (Tracking voicing in Channel, Mixdown in Mix bus)
+  kCompressTransient,  // 0..1: transient recovery in Mix bus mode (state v13)
   kNumParams
 };
 
@@ -81,6 +82,9 @@ constexpr int kNumMeters = static_cast<int>(kNumMeterIDs - kMeterBase);
 // Parameter count of states v9..v11 (everything up to and including kDriveNamOn).
 constexpr int kNumParamsV11 = static_cast<int>(kDriveNamOn) + 1;
 
+// Parameter count of state v12 (everything up to and including kDriveTapeAmount).
+constexpr int kNumParamsV12 = static_cast<int>(kDriveTapeAmount) + 1;
+
 // Parameter count of state v8 (everything up to and including kGateThreshold).
 constexpr int kNumParamsV8 = static_cast<int>(kGateThreshold) + 1;
 
@@ -100,6 +104,7 @@ constexpr Steinberg::Vst::ParamValue kDefaultBypassStage = 0.0;  // 0 = stage on
 constexpr Steinberg::Vst::ParamValue kDefaultGainStagingTrim = 0.5;
 constexpr Steinberg::Vst::ParamValue kDefaultCompressAmount = 0.0;
 constexpr Steinberg::Vst::ParamValue kDefaultCompressMix = 1.0;
+constexpr Steinberg::Vst::ParamValue kDefaultCompressTransient = 0.0;
 // Compressor Mode: 0 = Voice (Opto), 0.5 = Drums (FET), 1 = Classic (VCA dbx 160). Step count 2 → 3 values.
 constexpr Steinberg::Vst::ParamValue kDefaultCompressorMode = 0.0;
 

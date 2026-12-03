@@ -99,7 +99,8 @@ Stereo in (L, R), in chunks of at most 8192 samples (fixed buffers, no allocatio
 
 ## 5. State version
 
-- **v12** (current): adds `kDriveTapeOn` (36) and `kDriveTapeAmount` (37), `kNumParams` = 38. `kDriveNamOn` now means "NAM on or off" inside the Drive block. States v9…v11 hold 36 parameters (and v11 36 recall marks); they load with TAPE **off**, so a project keeps its sound (apart from the Channel-mode move of the Drive to the start of the chain).
+- **v13** (current) adds `kCompressTransient` (38), which defaults to 0% in older states.
+- **v12** adds `kDriveTapeOn` (36) and `kDriveTapeAmount` (37). `kDriveNamOn` now means "NAM on or off" inside the Drive block. States v9…v11 hold 36 parameters (and v11 holds 36 recall marks). They load with TAPE off.
 - **v11**: screw angles, recall marks and recall mode (controller state).
 - **v10**: adds the wear seed and the writing on the tape pieces after the model path (editor data, in the controller state); v9 loads without them.
 - **v9**: adds `kDriveNamOn` (`kNumParams` = 36); v8 loads with the NAM on. Until 2026-10-24 the switch chose the Drive engine: the NAM (`kDriveAmount`) or the 4K saturation (`kEqSaturation`); the NAM without a model passes the signal through.

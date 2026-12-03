@@ -11,6 +11,7 @@
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vsttypes.h"
 #include "base/source/fstreamer.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -21,9 +22,10 @@ namespace FairyTapes::TheStripper {
 namespace {
 
 void asciiToStr128(const char* src, Steinberg::Vst::String128 dst) {
-  for (int i = 0; i < 127 && src[i]; ++i)
+  int i = 0;
+  for (; i < 127 && src[i]; ++i)
     dst[i] = static_cast<Steinberg::Vst::TChar>(static_cast<unsigned char>(src[i]));
-  dst[127] = 0;
+  dst[i] = 0;
 }
 } // namespace
 
@@ -312,6 +314,12 @@ Steinberg::tresult PLUGIN_API Controller::getParameterInfo(Steinberg::int32 inde
     asciiToStr128("Mix", info.shortTitle);
     asciiToStr128("", info.units);
     break;
+  case kCompressTransient:
+    info.defaultNormalizedValue = kDefaultCompressTransient;
+    asciiToStr128("Transient", info.title);
+    asciiToStr128("Transient", info.shortTitle);
+    asciiToStr128("%", info.units);
+    break;
   case kCompressorMode:
     info.stepCount = 2;
     info.defaultNormalizedValue = kDefaultCompressorMode;
@@ -510,6 +518,7 @@ Steinberg::tresult PLUGIN_API Controller::getParamStringByValue(Steinberg::Vst::
     asciiToStr128(buf, string);
     return Steinberg::kResultOk;
   case kCompressMix:
+  case kCompressTransient:
     snprintf(buf, sizeof(buf), "%.0f%%", valueNormalized * 100.0);
     asciiToStr128(buf, string);
     return Steinberg::kResultOk;
@@ -606,6 +615,8 @@ Steinberg::Vst::ParamValue PLUGIN_API Controller::normalizedParamToPlain(
     Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue valueNormalized) {
   if (tag == kInputGain || tag == kOutputGain)
     return static_cast<Steinberg::Vst::ParamValue>(normalizedToDb(valueNormalized));
+  if (tag == kCompressTransient)
+    return valueNormalized * 100.0;
   return valueNormalized;
 }
 
@@ -613,6 +624,8 @@ Steinberg::Vst::ParamValue PLUGIN_API Controller::plainParamToNormalized(
     Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue plainValue) {
   if (tag == kInputGain || tag == kOutputGain)
     return dbToNormalized(static_cast<double>(plainValue));
+  if (tag == kCompressTransient)
+    return std::clamp(plainValue / 100.0, 0.0, 1.0);
   return plainValue;
 }
 

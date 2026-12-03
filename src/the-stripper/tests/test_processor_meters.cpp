@@ -72,7 +72,7 @@ struct Host {
   std::map<PID, std::vector<double>> published;   // every value written per meter id
   std::vector<int> publishBlocks;                      // block index of each kMeterInL write
 
-  bool open() {
+  bool open(int blockSize = 64) {
     h = dlopen(THE_STRIPPER_MODULE, RTLD_NOW | RTLD_LOCAL);
     if (!h) { std::fprintf(stderr, "dlopen failed: %s\n", dlerror()); return false; }
     auto entry = (bool (*)(void*))dlsym(h, "ModuleEntry");
@@ -85,11 +85,12 @@ struct Host {
     comp = static_cast<IComponent*>(obj);
     if (comp->initialize(nullptr) != kResultOk) return false;
     if (comp->queryInterface(IAudioProcessor::iid, (void**)&proc) != kResultOk || !proc) return false;
-    ProcessSetup setup{kRealtime, kSample32, 64, 48000.0};
+    ProcessSetup setup{kRealtime, kSample32, blockSize, 48000.0};
     proc->setupProcessing(setup);
     comp->setActive(true);
     ctx.sampleRate = 48000.0;
-    inL.assign(64, 0.f); inR.assign(64, 0.f); outL.assign(64, 0.f); outR.assign(64, 0.f);
+    inL.assign(blockSize, 0.f); inR.assign(blockSize, 0.f);
+    outL.assign(blockSize, 0.f); outR.assign(blockSize, 0.f);
     f->release();
     return true;
   }
@@ -107,16 +108,17 @@ struct Host {
     }
     run(inChanges);
   }
-  void run(MockChanges* inChanges) {
+  void run(MockChanges* inChanges, bool withContext = true) {
     float* ib[2] = {inL.data(), inR.data()};
     float* ob[2] = {outL.data(), outR.data()};
     AudioBusBuffers in{}, out{};
     in.numChannels = 2; in.channelBuffers32 = ib; out.numChannels = 2; out.channelBuffers32 = ob;
     MockChanges outChanges;
     ProcessData d{};
-    d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = 64;
+    d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = static_cast<int32>(inL.size());
     d.numInputs = 1; d.numOutputs = 1; d.inputs = &in; d.outputs = &out;
-    d.inputParameterChanges = inChanges; d.outputParameterChanges = &outChanges; d.processContext = &ctx;
+    d.inputParameterChanges = inChanges; d.outputParameterChanges = &outChanges;
+    d.processContext = withContext ? &ctx : nullptr;
     proc->process(d);
     for (auto& q : outChanges.qs) {
       ParamValue v = 0; int32 off = 0;
@@ -191,6 +193,84 @@ double maxDiff(const std::vector<float>& a, const std::vector<float>& b) {
   double d = 0;
   for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) d = std::max(d, std::fabs((double)a[i] - b[i]));
   return d;
+}
+
+std::vector<float> renderCompressor(int blockSize, double transient, bool bus, double mix = 1.0,
+                                    bool intermittentContext = false) {
+  Host h;
+  if (!h.open(blockSize)) { CHECK(false); return {}; }
+  MockChanges c;
+  c.set(kStripMode, bus ? kStripModeMixBus : kStripModeChannel);
+  c.set(kCompressAmount, 0.8);
+  c.set(kCompressMix, mix);
+  c.set(kCompressTransient, transient);
+  for (const auto id : {kBypassEQ, kBypassLPHP, kBypassDrive, kBypassLimiter, kBypassGate})
+    c.set(id, 1.0);
+
+  std::vector<float> out;
+  for (int offset = 0; offset < 16384; offset += blockSize) {
+    for (int i = 0; i < blockSize; ++i) {
+      const int sample = (offset + i) % 4096;
+      const auto wave = static_cast<float>(std::sin(sample * (2.0 * 3.14159265358979 / 64.0)));
+      h.inL[i] = 0.8f * wave * std::exp(-sample / 1300.f);
+      h.inR[i] = 0.4f * wave * std::exp(-sample / 1300.f);
+    }
+    h.run(offset == 0 ? &c : nullptr, !intermittentContext || (offset / blockSize) % 2 == 0);
+    out.insert(out.end(), h.outL.begin(), h.outL.end());
+  }
+  h.close();
+  return out;
+}
+
+void test_bus_compressor_keeps_state_across_blocks() {
+  CHECK(renderCompressor(64, 0.0, true) == renderCompressor(1024, 0.0, true));
+  CHECK(renderCompressor(64, 1.0, true) == renderCompressor(1024, 1.0, true));
+  CHECK(renderCompressor(256, 1.0, true) == renderCompressor(256, 1.0, true, 1.0, true));
+}
+
+void test_bus_compressor_restarts_after_a_stop_or_bypass_flush() {
+  Host h;
+  if (!h.open()) { CHECK(false); return; }
+  MockChanges initial;
+  initial.set(kStripMode, kStripModeMixBus);
+  initial.set(kCompressAmount, 0.8);
+  initial.set(kCompressTransient, 1.0);
+  for (const auto id : {kBypassEQ, kBypassLPHP, kBypassDrive, kBypassLimiter, kBypassGate})
+    initial.set(id, 1.0);
+  h.sine(0.7f, 750.0, &initial);
+  const auto first = h.outL;
+  for (int i = 0; i < 80; ++i) h.sine(0.7f, 750.0);
+  CHECK(maxDiff(h.outL, first) > 0.01);
+
+  h.proc->setProcessing(false);
+  h.proc->setProcessing(true);
+  h.sine(0.7f, 750.0);
+  CHECK(maxDiff(h.outL, first) < 1e-6);
+
+  for (int i = 0; i < 80; ++i) h.sine(0.7f, 750.0);
+  MockChanges bypass;
+  bypass.set(kBypassCompression, 1.0);
+  ProcessData flush{};
+  flush.inputParameterChanges = &bypass;
+  h.proc->process(flush);
+  MockChanges engage;
+  engage.set(kBypassCompression, 0.0);
+  h.sine(0.7f, 750.0, &engage);
+  CHECK(maxDiff(h.outL, first) < 1e-6);
+  h.close();
+}
+
+void test_bus_transient_control_restores_attack() {
+  const auto off = renderCompressor(256, 0.0, true);
+  const auto half = renderCompressor(256, 0.5, true);
+  const auto full = renderCompressor(256, 1.0, true);
+  if (off.size() < 4096 || half.size() < 4096 || full.size() < 4096) { CHECK(false); return; }
+  // Sample 144 is a positive crest early in the first burst. The later crest is past the attack.
+  CHECK(full[144] > half[144] && half[144] > off[144]);
+  CHECK(full[144] - off[144] > 0.03f);
+  CHECK(std::fabs(full[1808] - off[1808]) < 0.005f);
+  CHECK(renderCompressor(256, 0.0, false) == renderCompressor(256, 1.0, false));
+  CHECK(renderCompressor(256, 0.0, true, 0.0) == renderCompressor(256, 1.0, true, 0.0));
 }
 
 void test_saturation_belongs_to_the_eq_again() {
@@ -327,6 +407,9 @@ int main() {
   test_meters_are_published_at_most_every_16ms();
   test_global_bypass_is_transparent_and_only_input_output_clip();
   test_compressor_gain_reduction_uses_the_ssl_encoding();
+  test_bus_compressor_keeps_state_across_blocks();
+  test_bus_compressor_restarts_after_a_stop_or_bypass_flush();
+  test_bus_transient_control_restores_attack();
   test_saturation_belongs_to_the_eq_again();
   test_tape_engine_switch_and_drive_in();
   test_drive_block_moves_with_strip_mode();

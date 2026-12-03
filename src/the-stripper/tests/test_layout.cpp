@@ -62,7 +62,10 @@ void test_controls_do_not_overlap() {
   const int n = static_cast<int>(sizeof(kControls) / sizeof(kControls[0]));
   for (int i = 0; i < n; ++i)
     for (int j = i + 1; j < n; ++j) {
-      CHECK(!overlaps(kControls[i].rect, kControls[j].rect));
+      for (bool channel : {false, true}) {
+        if (visibleInMode(kControls[i].id, channel) && visibleInMode(kControls[j].id, channel))
+          CHECK(!overlaps(kControls[i].rect, kControls[j].rect));
+      }
     }
 }
 
@@ -118,6 +121,12 @@ void test_mode_visibility() {
   CHECK(!visibleInMode(kCompressorMode, false));
   CHECK(visibleInMode(kCompressAmount, false));
   CHECK(visibleInMode(kEqLFGain, false));
+  CHECK(!visibleInMode(kCompressTransient, true));
+  CHECK(visibleInMode(kCompressTransient, false));
+  bool hasTransientKnob = false;
+  for (const auto& spec : kControls)
+    if (spec.id == kCompressTransient) hasTransientKnob = spec.kind == Kind::Knob && spec.module == Module::Comp;
+  CHECK(hasTransientKnob);
 }
 void test_meter_band_fits_level_box() {
   const BoxSpec* level = boxOf(Module::Level);

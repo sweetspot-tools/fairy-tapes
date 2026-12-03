@@ -2,7 +2,7 @@
 
 Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (1000 × 628) con un controllo per ognuno, tranne i due del gain staging (inerti) e `kEqHPFOn`/`kEqLPFOn` (funzionano, ma solo dall'host; restano a On); l’host li mostra anche nella sua lista. Ordine **per ID** (come appare nel host).
 
-**Totale: 38 parametri** (ID 0…37, `kNumParams`; la tabella è bloccata in `tests/param_table_golden.h`). **Compressor Mode** (ID 14, solo Channel: Voice / Drums / Classic) è esposto; DSP Multi-Comp integrato (port C++ da Dusk Audio), vedi [COMPRESSION_MODES.md](COMPRESSION_MODES.md).
+**Totale: 39 parametri** (ID 0…38, `kNumParams`; la tabella è bloccata in `tests/param_table_golden.h`). Il compressore espone **Compressor Mode** in Channel e **Transient** in Mix bus. [Modalità del compressore](COMPRESSION_MODES.md)
 
 ---
 
@@ -48,6 +48,7 @@ Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (
 | 35 | `kDriveNamOn` | Drive NAM | On / Off | Motore NAM del Drive acceso (1) o saltato (0), pulsante NAM. Default 1. Fino al 2026-10-24: 1 = NAM, 0 = saturazione 4K. |
 | 36 | `kDriveTapeOn` | Drive Tape | On / Off | Motore TAPE del Drive acceso (1) o saltato (0), pulsante TAPE. Default 1; spento negli stati salvati prima della v12. |
 | 37 | `kDriveTapeAmount` | Tape | 0…10 | Una manopola sopra slam e head bump (Airwindows Tape); voicing Tracking in Channel, Mixdown in Mix bus; uscita compensata. Default 0. |
+| 38 | `kCompressTransient` | Transient | 0…100 % | Solo Mix bus. Recupero dell'attacco dei colpi. Default 0 %, anche nei preset precedenti. |
 
 ---
 
@@ -57,12 +58,12 @@ Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (
 - **Gain staging (solo Channel, inerte):** `kBypassGainStaging`, `kGainStagingTrim`.
 - **LP/HP:** `kEqHPFFreq`, `kEqLPFFreq`; nell'editor **un solo pulsante IN** per entrambi i filtri (`kBypassLPHP`, polarità invertita). `kEqHPFOn`/`kEqLPFOn` restano a 1 (default, neutro: 20 Hz / 20 kHz) senza controllo.
 - **EQ (4K-EQ in entrambe le modalità):** `kBypassEQ`, i parametri delle quattro bande e `kEqSaturation` (SATURATE, l'ultima manopola).
-- **Compressione:** `kBypassCompression`, `kCompressAmount`, `kCompressMix`, `kCompressorMode` (solo Channel: Voice / Drums / Classic). Vedi [COMPRESSION_MODES.md](COMPRESSION_MODES.md).
+- **Compressione:** `kBypassCompression`, `kCompressAmount`, `kCompressMix`, `kCompressorMode` (solo Channel), `kCompressTransient` (solo Mix bus). [Modalità del compressore](COMPRESSION_MODES.md)
 - **Drive (NAM → TAPE in serie):** `kBypassDrive` (IN del modulo), `kDriveNamOn` e `kDriveAmount` (NAM, manopola DRIVE), `kDriveTapeOn` e `kDriveTapeAmount` (TAPE). Il blocco sta subito dopo l'Input in Channel e tra Compression e Limiter in Mix bus. Il modello si sceglie dal popup sulla striscia di nastro (non è un parametro: il percorso sta nello stato). Vedi [DRIVE_STAGE_PARAMS.md](DRIVE_STAGE_PARAMS.md).
 - **Limiter / Gate:** `kBypassLimiter`/`kLimiterPound`, `kBypassGate`/`kGateThreshold`.
 
 Nell'editor i pulsanti **IN** mostrano l'inverso dei `kBypass*` (acceso = modulo inserito); gli ID e i valori dei parametri non cambiano.
 
-## Parametri di meter (da `kMeterBase = 1000`, non fanno parte dei 38)
+## Parametri di meter (da `kMeterBase = 1000`)
 
 Scritti dal processor (al massimo ogni 16 ms), in sola lettura, mai salvati nello stato. Quasi tutti nascosti all'host; i tre di **gain reduction** (`Compressor Gain Reduction`, `Limiter Gain Reduction`, `Gate Gain Reduction`; quello del gate è una stima dai picchi con rilascio veloce) sono in sola lettura ma **visibili**, nella codifica richiesta da SSL 360 Link: 0 = nessuna riduzione, dB = 20·log10(1 − valore) (vedi [FEATURES.md](FEATURES.md) §4). Gli altri: picchi In/Out L/R (−60…+6 dBFS), sei LED di clip per stadio (0/1) e `kClearClips` (scrivibile: un clic su un LED li azzera tutti).

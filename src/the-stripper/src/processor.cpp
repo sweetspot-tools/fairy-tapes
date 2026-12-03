@@ -55,6 +55,7 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
   if (state) {
     scratch_[0].resize(kMaxBlockSize);
     scratch_[1].resize(kMaxBlockSize);
+    compressionStub_.markBusIdle();
     // A new rate resets the NAM model (it allocates): do it here, not on the audio thread (process() repeats the call,
     // which is free while the rate is unchanged).
     if (processSetup.sampleRate > 0.0)
@@ -64,6 +65,12 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
     scratch_[1].clear();
   }
   return AudioEffect::setActive(state);
+}
+
+Steinberg::tresult PLUGIN_API Processor::setProcessing(Steinberg::TBool state) {
+  if (state)
+    compressionStub_.markBusIdle();
+  return Steinberg::kResultOk;
 }
 
 Steinberg::tresult PLUGIN_API Processor::setBusArrangements(
@@ -215,16 +222,19 @@ void Processor::processChain(float* const* out, const float* const* in,
 
   // Compression: Multi-Comp (Opto/FET/VCA/Bus). Channel = Voice/Drums/Classic; Mix bus = Bus only.
   if (!bypass_compression) {
-    compressionStub_.setSampleRate(sampleRate);
-    compressionStub_.prepare(numSamples);
-    const bool channel_mode = isChannelMode(param_value_[kStripMode]);
+    // The setup rate keeps Bus timing stable even when the host omits the optional process context.
+    const double compressorRate = !channel_mode && processSetup.sampleRate > 0.0 ? processSetup.sampleRate : sampleRate;
+    compressionStub_.setSampleRate(compressorRate);
+    if (channel_mode)
+      compressionStub_.prepareChannel();
     const int effective_mode = channel_mode
         ? static_cast<int>(param_value_[kCompressorMode] * 2.0 + 0.5)  // 0, 0.5, 1 -> 0, 1, 2 (Voice, Drums, Classic)
         : 3;  // Mix bus: Bus
     compressionStub_.setMode(effective_mode);
     const float amount = static_cast<float>(param_value_[kCompressAmount]);
     const float mix = static_cast<float>(param_value_[kCompressMix]);
-    compressionStub_.setParams(amount, mix);
+    const float transient = static_cast<float>(param_value_[kCompressTransient]);
+    compressionStub_.setParams(amount, mix, transient);
     compressionStub_.process(L, R, numSamples, sidechainL, sidechainR);
     grComp_.updateDb(compressionStub_.currentGainReductionDb(), numSamples);
     clip_[2].process(L, R, numSamples);
@@ -296,6 +306,9 @@ void Processor::processDriveBlock(float* L, float* R, Steinberg::int32 numSample
 
 Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& data) {
   updateParamsFromChanges(data.inputParameterChanges);
+  if (param_value_[kBypass] >= 0.5 || isBypassStage(param_value_[kBypassCompression]) ||
+      isChannelMode(param_value_[kStripMode]))
+    compressionStub_.markBusIdle();
 
   if (data.numInputs == 0 || data.numOutputs == 0)
     return Steinberg::kResultOk;
