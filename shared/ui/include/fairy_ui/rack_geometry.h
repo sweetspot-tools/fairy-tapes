@@ -26,6 +26,14 @@ inline Pt scaleDot(double cx, double cy, double r, int i) {
 }
 constexpr double scaleDotRadius(int i) { return i % 5 == 0 ? 1.9 : 1.2; }   // ends and middle are larger
 
+// A stepped knob prints one dot per step instead (the previews' knob()): step i of `steps` (>= 2) on the same arc, the
+// first and last where the classic scale's ends are; the ends and the default step are the bigger dots.
+inline Pt stepDot(double cx, double cy, double r, int i, int steps) {
+  const double a = (kScaleStartDeg - kScaleSweepDeg * i / (steps - 1)) * kPi / 180.0;
+  return {cx + (r + kScaleGap) * std::cos(a), cy - (r + kScaleGap) * std::sin(a)};
+}
+constexpr double kStepDotRadius = 1.1, kStepDotBigRadius = 1.8;
+
 // Pointer angle (degrees, counter-clockwise, y up) for a normalized value: the same sweep as the dots.
 constexpr double pointerDegrees(double norm) { return kScaleStartDeg - kScaleSweepDeg * norm; }
 

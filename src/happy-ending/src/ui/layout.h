@@ -658,6 +658,8 @@ inline std::vector<FairyTapes::Ui::PrintedItem> silkscreenItems() {
       it.capRadius = c.capRadius;
       it.lo = c.lo;
       it.hi = c.hi;
+      it.steps = kParams[c.id].steps;              // one dot per step, as the preview's knob()
+      it.defaultStep = kParams[c.id].defaultIndex;
     } else {
       const Point p = faceCentre(c);
       it.kind = c.kind == Kind::Cycle ? PrintKind::Cycle : PrintKind::Button;

@@ -401,6 +401,8 @@ void test_silkscreen_items_cover_controls() {
       if (c.kind == Kind::Knob) {
         ASSERT_TRUE(it.kind == PrintKind::Knob && it.capRadius == c.capRadius);
         ASSERT_TRUE(it.lo == c.lo && it.hi == c.hi && !it.lo.empty() && !it.hi.empty());
+        // One dot per step, as the preview's knob(): the bigger dot on the default step.
+        ASSERT_TRUE(it.steps == kParams[c.id].steps && it.defaultStep == kParams[c.id].defaultIndex);
       } else if (c.kind == Kind::Cycle) {
         ASSERT_TRUE(it.kind == PrintKind::Cycle);
       } else {

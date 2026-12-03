@@ -69,6 +69,28 @@ void test_knob_without_ends_value_or_name() {
   CHECK(printedParts(k, "5").dots.size() == static_cast<std::size_t>(Rack::kScaleDots));   // the scale is always printed
 }
 
+// A stepped knob prints one dot per step (as the previews' knob()): ends and the default step larger.
+void test_stepped_knob_one_dot_per_step() {
+  PrintedItem k = knob();
+  k.steps = 17;
+  k.defaultStep = 8;
+  const PrintedParts p = printedParts(k, "0.0 dB");
+  CHECK(p.dots.size() == 17);
+  for (int d = 0; d < 17; ++d) {
+    const Rack::Pt q = Rack::stepDot(100, 200, 23, d, 17);
+    CHECK(near(p.dots[d].x, q.x) && near(p.dots[d].y, q.y));
+    CHECK(p.dots[d].r == ((d == 0 || d == 16 || d == 8) ? Rack::kStepDotBigRadius : Rack::kStepDotRadius));
+  }
+  // The first and last dots sit where the classic scale's ends are.
+  const Rack::Pt a = Rack::scaleDot(100, 200, 23, 0), b = Rack::scaleDot(100, 200, 23, Rack::kScaleDots - 1);
+  CHECK(near(p.dots[0].x, a.x) && near(p.dots[0].y, a.y) && near(p.dots[16].x, b.x) && near(p.dots[16].y, b.y));
+  k.steps = 2;   // a two-position knob: the two ends
+  k.defaultStep = 0;
+  CHECK(printedParts(k, "").dots.size() == 2);
+  k.steps = 1;   // fewer than two steps: the classic scale
+  CHECK(printedParts(k, "").dots.size() == static_cast<std::size_t>(Rack::kScaleDots));
+}
+
 void test_button_label_above_the_face() {
   PrintedItem b;
   b.kind = PrintKind::Button;
@@ -165,6 +187,7 @@ void test_model_state_by_id_and_changes() {
 int main() {
   test_knob_prints_scale_ends_name_and_value();
   test_knob_without_ends_value_or_name();
+  test_stepped_knob_one_dot_per_step();
   test_button_label_above_the_face();
   test_choice_labels_over_equal_cells();
   test_label_alone_on_its_baseline();
