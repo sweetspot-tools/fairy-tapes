@@ -110,13 +110,14 @@ The plug-in reports the latency to the host. Changing LATENCY asks the host to r
 
 ## Editor
 
-The editor opens from the host like any VST3 editor. It is 1000 × 614, fixed size, scaled by the host's scale factor.
+The editor opens from the host like any VST3 editor. It is 1000 × 614, scaled by the host's scale factor and by **SIZE** (75, 90, 100 or 125 %, on the back). If the host refuses a new window size, the window stays as it is and the choice applies the next time the editor is opened.
 
-- **Front:** one control for each of the 25 parameters. On a knob, double-click sets the default value; click the printed value to type one (Enter confirms, Esc cancels). The stepped controls (Mode, Ratio, Dist, SC HPF) always show the step the DSP uses, even when the host sends a value between steps. A module with IN off dims its controls and labels (its Listen too). Bypass dims everything except its own button, the IN and OUT rows of LEVEL, the clip LEDs and the labels of the header, LEVEL and MODE. Read-only labels show what the mode does: detector, mode description, `MAX ±`, HPF and MUD CUT, the three Tone dB values, and Ratio and Dist in AUTO. With LATENCY LIVE, MODE shows **LEVEL DETECTOR · LIVE** in amber under the mode buttons (never dimmed) and the detector label reads LEVEL in every mode.
+- **Front:** one control for each of the 25 parameters. On a knob, double-click sets the default value; click the printed value to type one (Enter confirms, Esc cancels; `6.5` and `6,5` both work, whatever the system language). The stepped controls (Mode, Ratio, Dist, SC HPF) always show the step the DSP uses, even when the host sends a value between steps. A module with IN off dims its controls and labels (its Listen too). Bypass dims everything except its own button, the IN and OUT rows of LEVEL, the clip LEDs and the labels of the header, LEVEL and MODE. Read-only labels show what the mode does: detector, mode description, `MAX ±`, HPF and MUD CUT, the three Tone dB values, and Ratio and Dist in AUTO. With LATENCY LIVE, MODE shows **LEVEL DETECTOR · LIVE** in amber under the mode buttons (never dimmed) and the detector label reads LEVEL in every mode.
 - **LEVEL:** input and output peaks, compressor gain reduction (GR), and clip LEDs held for 2 s (a click clears them).
-- **SCOPE:** about 8.8 s of voice envelope, Rider gain and the band of detected breaths. The BREATH lamp and the breath band go dark with Breath IN off or with Bypass. The GR row empties under Bypass.
-- **Wear, tapes and screws:** generated from a seed saved with the plug-in instance. Click a tape to write on it (at most 14 characters). Drag a screw to turn it. Texts and angles are saved with the project.
-- **Back:** the **BACK →** link at the top right flips the panel. Tabs: **SETTINGS** (APPEARANCE: Wear Off/Light/Heavy, tape font, values font, RE-ROLL for a new instance seed; BEHAVIOUR: LATENCY MIX/LIVE, saved with the project; NOTES), **MODES** (the values each mode sets, active column in yellow), **ROUTING** (the signal flow shown above), **CREDITS** (version, licence, third-party components). **← BACK** returns to the front.
+- **SCOPE:** about 8.8 s of voice envelope, Rider gain and the band of detected breaths. The BREATH lamp and the breath band go dark with Breath IN off or with Bypass. The Rider gain line rests on 0 dB with RIDER IN off or with Bypass. The GR row empties under Bypass.
+- **When the host stops processing** (plug-in deactivated or not processed), the meters fall to empty, the clip LEDs and the BREATH lamp go off and the SCOPE draws silence after about half a second, instead of freezing on the last values.
+- **Wear, tapes and screws:** generated from a seed saved with the plug-in instance; knobs and buttons get their own wear and grain. Click a tape to write on it (at most 14 characters). Drag a screw to turn it. Texts and angles are saved with the project.
+- **Back:** the **BACK →** link at the top right flips the panel. Tabs: **SETTINGS** (APPEARANCE: Wear Off/Light/Heavy, tape font, values font, RE-ROLL for a new instance seed, SIZE of the editor window; BEHAVIOUR: LATENCY MIX/LIVE, saved with the project; NOTES), **MODES** (the values each mode sets, active column in yellow), **ROUTING** (the signal flow shown above), **CREDITS** (version, licence, third-party components). **← BACK** returns to the front.
 - **Preferences:** the APPEARANCE choices apply per user, in every project (see Technical notes for the file). BEHAVIOUR belongs to the instance and is saved with the project.
 
 ## Known limits
@@ -138,7 +139,8 @@ The editor opens from the host like any VST3 editor. It is 1000 × 614, fixed si
   - no automatic comparison with the HTML preview: the render tool's PNGs are compared with `deep_throat_rack.html` by eye;
   - colours, on-screen dimming and the 3D flip of the back are not tested inside a host (the editor tests run without a window);
   - the SCOPE follows the input timeline: the Rider gain line is computed for the delayed audio and appears offset by about the latency (about 100 ms) from the drawn voice (cosmetic only);
-  - under Bypass the Rider line in the SCOPE keeps moving, because the Rider keeps running;
+  - the window resize from SIZE has been tested only against a simulated host: a host that refuses it keeps the old size until the editor is opened again;
+  - "processing stopped" is recognised from the display values the host passes on: a host that skipped repeated identical values would show neutral meters during digital silence (cosmetic only);
   - the editor timer (30 ms) reads only the last of the values written every 16 ms: a short peak may not show;
   - the editor tests and the render tool run on Linux only. The editor build on Windows and macOS is not verified here (CI does it on merge to `master`).
 
@@ -190,7 +192,7 @@ Version 3: version, the 25 normalized parameters, the decor (seed, four screw an
 
 ### Preferences file
 
-`FairyTapes/DeepThroat.prefs` in the preferences folder: `$XDG_CONFIG_HOME` (or `~/.config`) on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows. Keys: `wear=Off|Light|Heavy`, `notes=Show|Hide`, `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`. Written atomically. A missing or damaged file gives the defaults.
+`FairyTapes/DeepThroat.prefs` in the preferences folder: `$XDG_CONFIG_HOME` (or `~/.config`) on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows. Keys: `wear=Off|Light|Heavy`, `notes=Show|Hide`, `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `size=75|90|100|125` (this plug-in only). Written atomically. A missing or damaged file gives the defaults.
 
 ### Offscreen render
 
@@ -201,7 +203,7 @@ cmake --build /tmp/dt-build --target deep_throat_render -j2
 /tmp/dt-build/src/deep-throat/deep_throat_render /tmp/dt-render back=all meters scope
 ```
 
-It writes `front.png` and, with `back=all`, `back_settings.png`, `back_modes.png`, `back_routing.png` and `back_credits.png`. Other options (full list at the top of `tools/render_editor.cpp`): `bypass`, `mode=speak|sing|puke`, `module-off=<module>`, `wear=off|light|heavy`, `seed=<n>`, `text=<s>`, `font=…`, `values=standard|tape`, `screw1..4=<degrees>`, `latency=mix|live`, `no-grain`, `cycles=<n>`. Without `wear=`, `font=` and `values=` the preferences file decides.
+It writes `front.png` and, with `back=all`, `back_settings.png`, `back_modes.png`, `back_routing.png` and `back_credits.png`. Other options (full list at the top of `tools/render_editor.cpp`): `bypass`, `mode=speak|sing|puke`, `module-off=<module>`, `wear=off|light|heavy`, `seed=<n>`, `text=<s>`, `font=…`, `values=standard|tape`, `screw1..4=<degrees>`, `latency=mix|live`, `size=75|90|100|125` (the front drawn at that zoom), `no-grain`, `cycles=<n>`. Without `wear=`, `font=`, `values=` and `size=` the preferences file decides.
 
 ### Tests
 

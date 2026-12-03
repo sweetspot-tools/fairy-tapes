@@ -264,6 +264,23 @@
 
 ---
 
+### Task 14: Correzioni (2026-12-03)
+
+**Files:**
+- Modify: `src/deep-throat/src/ui/editor.{h,cpp}`, `ui/layout.h`, `ui/back_settings.h`, `ui/prefs.{h,cpp}`, `ui/editor_size.h`, `ui/dynamic_text.h`, `src/value_format.h`, `src/controller.{h,cpp}`, `tools/render_editor.cpp`, `tests/test_{ui,editor,factory}.cpp`, `docs/mockups/deep_throat_rack.html`, `docs/images/panel.png`, `README.md`, la spec del GUI (§4, §5, §6, §8, §9, §11, §12)
+
+- [x] **Step 1: Usura e grana dei controlli:** `applyControlWear` (`setWear` su `RackKnob`, `RackToggle`, `RackCycle`, `RackLitChoice`) alla creazione, al cambio del livello e con un seme nuovo; test `test_controls_wear_follows_level_and_seed` (pixel dei controlli). Commit `fix(deep-throat): wear and grain on every knob and button`.
+- [x] **Step 2: IN a 29 px** in ogni modulo, LISTEN di BREATH e DE-ESS nella colonna dell'IN; layout, test e preview insieme. Commit `fix(deep-throat): IN buttons 29 px from the right edge of every module box`.
+- [x] **Step 3: Linea del Rider su 0 dB** con Bypass o RIDER IN spento, nell'editor; test `test_rider_line_at_zero_under_bypass_or_rider_off`. Commit `fix(deep-throat): Rider gain line on 0 dB under Bypass or with RIDER IN off`.
+- [x] **Step 4: Locale:** `printNumber` / `readNumber` in `value_format.h`, usati anche da `dynamic_text.h`; test con `it_IT` (saltato se manca) e senza locale installati. Commit `fix(deep-throat): value texts and parsing independent of the C locale`.
+- [x] **Step 5: SIZE** (75 / 90 / 100 / 125 %, `size=` in `DeepThroat.prefs`): riga del retro, finestra e zoom, host che rifiuta `resizeView`, preview e tool di render (`size=`); test in `test_ui.cpp` e `test_editor.cpp` (cartella delle preferenze di prova). Commit `feat(deep-throat): SIZE row on the back (75 / 90 / 100 / 125 %)`.
+- [x] **Step 6: Visualizzazioni non ferme** quando l'elaborazione si ferma: `Controller::displayBeat`, valori neutri dopo `Editor::kDisplayStaleRuns` giri; test `test_displays_go_neutral_when_processing_stops`. Commit `fix(deep-throat): meters, clips, BREATH lamp and SCOPE no longer freeze when processing stops`.
+- [x] **Step 7: Documenti:** spec (§4, §5, §6, §8, §9, §11, §12), questo piano, README, `docs/images/panel.png` rigenerata dalla preview. Commit `docs(deep-throat): corrections of 2026-12-03 in spec, plan, readme and panel image`.
+
+**Esito (2026-12-03):** `ctest -R deep_throat` 6 su 6 verdi. Non verificati: SIZE e flip in un host reale, compilazione su Windows e macOS (CI).
+
+---
+
 ## Self-review
 
 - **Copertura della spec del GUI:** §2-3 struttura e decisioni → Task 1-12; §4 pannello e controlli → Task 4, 5, 8; §5 dati di visualizzazione → Task 2, 9; §6 stato v2 e preferenze → Task 3, 6, 10, 11; §7 tabella unica → Task 1, 5, 12; §8 retro → Task 11, 12; §9 test e render → in ogni task e Task 7, 13; §10 rischi (VSTGUI pesante, parametri nascosti) → vincoli globali e Task 2, 7; §11 decisioni aperte (finestra scope fissa, confronto manuale) → Task 9 e 13.
