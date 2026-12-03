@@ -1,7 +1,7 @@
 /**
  * Fairy Tapes · Pillow Talk — the contents of the back panel (ui/back_settings.h): SETTINGS exactly as the preview
  * (pillow_rack.html: APPEARANCE wear, notes layer, tape font, values font, look, size; BEHAVIOUR display window, display
- * peaks, tempo fallback), the current values from the preferences and the instance behaviour, what a choice changes, and
+ * peaks, tempo fallback, recall marks, mark now), the current values from the preferences and the instance behaviour, what a choice changes, and
  * that the content fits the plug-in's back geometry (ui/back_layout.h). Build target: pillow_talk_back_settings_tests.
  */
 #include "ui/back_layout.h"
@@ -52,6 +52,8 @@ void test_settings_are_the_preview_ones() {
       {kSetDisplayWindow, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY WINDOW", {"3 S", "6 S", "12 S"}},
       {kSetDisplayPeaks, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY PEAKS", {"OFF", "1.5 S", "3 S"}},
       {kSetTempoFallback, BackColumn::Behaviour, BackItemKind::Choice, "TEMPO FALLBACK", {"120 BPM"}},
+      {kSetRecallMode, BackColumn::Behaviour, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},   // The Stripper's
+      {kSetMarkNow, BackColumn::Behaviour, BackItemKind::Button, "MARK NOW", {"MARK NOW"}},
   };
   ASSERT_TRUE(c.items.size() == rows.size());
   for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -62,8 +64,13 @@ void test_settings_are_the_preview_ones() {
   ASSERT_TRUE(item(c, kSetTapeFont)->tapeFontOptions);
   ASSERT_TRUE(item(c, kSetValuesFont)->cellWidth == 118 && item(c, kSetTempoFallback)->cellWidth == 120);
   ASSERT_TRUE(item(c, kSetLook)->note == "new wear, dirt and screws");
-  ASSERT_TRUE(item(c, kSetDisplayWindow)->hint == "time shown by the ducking display");
+  ASSERT_TRUE(item(c, kSetRecallMode)->hint == "auto: set at every load");
+  // hints short enough for the label column (measured in tests/test_editor.cpp)
+  ASSERT_TRUE(item(c, kSetNotes)->hint == "pen marks on the knobs" && item(c, kSetDisplayWindow)->hint == "time on the ducking display");
+  ASSERT_TRUE(item(c, kSetTempoFallback)->hint == "if the host sends no tempo" && item(c, kSetMarkNow)->hint == "marks at the current values");
+  ASSERT_TRUE(item(c, kSetRecallMode)->cellWidth == 84 && item(c, kSetMarkNow)->cellWidth == 120);
   ASSERT_TRUE(c.notes.size() == 4);
+  ASSERT_TRUE(c.notes[3].find("Alt + double-click returns it to the recalled value") != std::string::npos);
   ASSERT_TRUE(c.credits.title == "PILLOW TALK");
 }
 
@@ -80,7 +87,12 @@ void test_current_values_are_selected() {
   ASSERT_TRUE(item(c, kSetWear)->selected == 2 && item(c, kSetNotes)->selected == 0);
   ASSERT_TRUE(item(c, kSetTapeFont)->selected == 2 && item(c, kSetValuesFont)->selected == 0);
   ASSERT_TRUE(item(c, kSetDisplayWindow)->selected == 2 && item(c, kSetDisplayPeaks)->selected == 0);
-  ASSERT_TRUE(item(c, kSetTempoFallback)->selected == 0);
+  ASSERT_TRUE(item(c, kSetTempoFallback)->selected == 0 && item(c, kSetRecallMode)->selected == 0);   // Auto by default
+  b.recallMode = 1;
+  ASSERT_TRUE(item(backContent(p, b), kSetRecallMode)->selected == 1 && selectedFor(kSetRecallMode, p, b) == 1);
+  b.recallMode = 7;   // unknown: shown as Auto
+  ASSERT_TRUE(selectedFor(kSetRecallMode, p, b) == 0);
+  b.recallMode = 0;
   const auto d = backContent(Prefs{}, Behaviour{});   // defaults: Light, show, Zeyada, tape font, 6 s, 1.5 s
   ASSERT_TRUE(item(d, kSetWear)->selected == 1 && item(d, kSetNotes)->selected == 1 && item(d, kSetValuesFont)->selected == 1);
   ASSERT_TRUE(item(d, kSetDisplayWindow)->selected == 1 && item(d, kSetDisplayPeaks)->selected == 1);
@@ -98,6 +110,9 @@ void test_applying_a_choice() {
   ASSERT_TRUE(applySetting(kSetDisplayWindow, 0, p, b) == SettingTarget::Behaviour && b.displayWindow == 0);
   ASSERT_TRUE(applySetting(kSetDisplayPeaks, 2, p, b) == SettingTarget::Behaviour && b.displayPeaks == 2);
   ASSERT_TRUE(applySetting(kSetTempoFallback, 0, p, b) == SettingTarget::Behaviour && b.tempoFallbackBpm == 120.f);
+  ASSERT_TRUE(applySetting(kSetRecallMode, 1, p, b) == SettingTarget::Behaviour && b.recallMode == 1);
+  ASSERT_TRUE(applySetting(kSetRecallMode, 2, p, b) == SettingTarget::None && b.recallMode == 1);
+  ASSERT_TRUE(applySetting(kSetMarkNow, 0, p, b) == SettingTarget::None);   // a button: the editor marks
   // out of range or unknown: nothing changes
   const Prefs before = p;
   const Behaviour beforeB = b;
@@ -152,12 +167,14 @@ void test_back_layout_fits_six_rows() {
   const BackLayout& L = kBackLayout;
   const BackLayout& S = Back::kShort;
   ASSERT_TRUE(L.height == kEditorHeight && L.width == kEditorWidth && L.maxRows >= 6);
-  ASSERT_TRUE(L.rowStep >= Back::kRowHeight + 8);   // rows never touch
+  ASSERT_TRUE(L.rowStep >= Back::kRowHeight + 12);  // rows never touch, a hint (baseline 32 px under its row top, 10 px
+  ASSERT_TRUE(L.rowStep - 32 >= 4);                  // text) clears the next row's control and label
+  ASSERT_TRUE(L.firstRowY >= L.subtitleBaseline + 8);
   // every APPEARANCE row, its control and its hint (baseline 32 px under the row top) inside the box, with a margin
   for (int row = 0; row < 6; ++row) {
     const double y = itemRowY(row, L);
     ASSERT_TRUE(y >= L.subtitleBaseline + 8);
-    ASSERT_TRUE(y + 32 + 4 <= L.appearance.y + L.appearance.h);
+    ASSERT_TRUE(y + 32 + 6 <= L.appearance.y + L.appearance.h);   // the hint's descenders stay off the bottom border
   }
   // the boxes do not overlap and stay inside the panel
   ASSERT_TRUE(L.appearance.y + L.appearance.h + 8 <= L.notes.y && L.behaviour.h == L.appearance.h);

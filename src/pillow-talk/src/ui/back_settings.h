@@ -3,7 +3,9 @@
  * the SETTINGS items exactly as in the preview (pillow_rack.html), the notes and the credits (ui/credits.h). Appearance
  * settings live in the user preferences (ui/prefs.h), behaviour settings in the instance state (state.h: Behaviour,
  * state v3). APPEARANCE ends with SIZE (75 / 90 / 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md): six
- * rows, so the back has its own geometry (ui/back_layout.h). Pure, unit tested (tests/test_back_settings.cpp); the editor
+ * rows, so the back has its own geometry (ui/back_layout.h). BEHAVIOUR ends with The Stripper's recall marks items
+ * (2026-12-04, mandatory for every plug-in): RECALL MARKS AUTO / MANUAL (Behaviour::recallMode, state v4) and the MARK NOW
+ * button. Labels and hints stay inside the label column (checked by measuring in tests/test_editor.cpp). Pure, unit tested (tests/test_back_settings.cpp); the editor
  * adds the callbacks and applies the changes.
  */
 #pragma once
@@ -30,6 +32,8 @@ enum SettingKey : int {
   kSetDisplayPeaks,    //             OFF / 1.5 S / 3 S               -> Behaviour::displayPeaks
   kSetTempoFallback,   //             120 BPM                         -> Behaviour::tempoFallbackBpm
   kSetSize,            // APPEARANCE: 75 % / 90 % / 100 % / 125 % (after LOOK on the back) -> Prefs::size
+  kSetRecallMode,      // BEHAVIOUR:  AUTO / MANUAL                    -> Behaviour::recallMode
+  kSetMarkNow,         //             MARK NOW (button): the recall marks at the current values (the editor)
 };
 
 // TEMPO FALLBACK offers one value in the preview.
@@ -62,6 +66,7 @@ inline int selectedFor(int key, const Prefs& p, const Behaviour& b) {
       if (std::fabs(kTempoFallbackOptions[i] - b.tempoFallbackBpm) < std::fabs(kTempoFallbackOptions[best] - b.tempoFallbackBpm)) best = i;
     return best;
   }
+  case kSetRecallMode: return FairyTapes::Ui::recallModeIndex(recallModeOf(b));
   default: return 0;
   }
 }
@@ -104,6 +109,10 @@ inline SettingTarget applySetting(int key, int index, Prefs& p, Behaviour& b) {
     if (!in(kTempoFallbackCount)) return SettingTarget::None;
     b.tempoFallbackBpm = kTempoFallbackOptions[index];
     return SettingTarget::Behaviour;
+  case kSetRecallMode:
+    if (!in(2)) return SettingTarget::None;
+    b.recallMode = static_cast<uint32_t>(index);
+    return SettingTarget::Behaviour;
   default: return SettingTarget::None;
   }
 }
@@ -128,7 +137,7 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& 
   c.routing = pillowRouting();
   const auto A = BackColumn::Appearance, B = BackColumn::Behaviour;
   c.items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, p, b)));
-  c.items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "tape and pen marks on the values", "HIDE", "SHOW", p.notes));
+  c.items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", p.notes));
   c.items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
                                 selectedFor(kSetTapeFont, p, b), true));
   c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
@@ -136,17 +145,22 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& 
   std::vector<std::string> sizes;
   for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
   c.items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, p, b), 63));
-  c.items.push_back(choiceItem(kSetDisplayWindow, B, "DISPLAY WINDOW", "time shown by the ducking display", {"3 S", "6 S", "12 S"},
+  c.items.push_back(choiceItem(kSetDisplayWindow, B, "DISPLAY WINDOW", "time on the ducking display", {"3 S", "6 S", "12 S"},
                                selectedFor(kSetDisplayWindow, p, b)));
   c.items.push_back(choiceItem(kSetDisplayPeaks, B, "DISPLAY PEAKS", "hold the highest peak", {"OFF", "1.5 S", "3 S"},
                                selectedFor(kSetDisplayPeaks, p, b)));
-  c.items.push_back(choiceItem(kSetTempoFallback, B, "TEMPO FALLBACK", "when the host sends no tempo", {"120 BPM"},
+  c.items.push_back(choiceItem(kSetTempoFallback, B, "TEMPO FALLBACK", "if the host sends no tempo", {"120 BPM"},
                                selectedFor(kSetTempoFallback, p, b), 120));
+  c.items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "auto: set at every load", {"AUTO", "MANUAL"},
+                               selectedFor(kSetRecallMode, p, b)));
+  BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
+  mark.hint = "marks at the current values";
+  c.items.push_back(mark);
   c.notes = {
       "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.",
       "Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.",
       "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.",
-      "Double-click on a knob returns it to its neutral default.",
+      "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).",
   };
   c.credits = backCredits();
   return c;

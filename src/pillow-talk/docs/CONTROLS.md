@@ -42,7 +42,7 @@ Parametri di sola lettura e nascosti (`kIsReadOnly | kIsHidden`), fuori dalla ta
 - Layout 1000 x 470, cinque riquadri: DUCKING (display e Sidechain), LEVEL (meter IN L/R e OUT L/R, riga DUCK = riduzione della mandata, LED di clip IN e OUT), OUTPUT (Mix, Bypass), DELAY (Time, Feedback, Tone, Saturation, Wow/Flutter e pulsante SYNC), AUTO DUCK (Threshold, Depth, Hold, Release e pulsante SYNC). DELAY e AUTO DUCK stanno sulla stessa riga; con SYNC acceso la manopola Time (o Hold) lascia il posto ai quattro pulsanti nota, quello scelto acceso in ambra.
 - Display del ducking: voce grigia, eco ambra, linea verde della mandata, linea tratteggiata della soglia; finestra di 6 s (3/6/12 s nei Settings).
 - LED di clip: si accendono con un picco a 0 dBFS o oltre, restano accesi 2 s; **un clic li azzera**.
-- Gesti: trascinamento verticale, **Maiusc** = fine, **doppio clic** = default.
+- Gesti: trascinamento verticale, **Maiusc** = fine, **doppio clic** = default, **Alt (o Ctrl/Cmd) + doppio clic** = valore del segno di richiamo, solo mentre il segno è visibile (dal 2026-12-04).
 - Sync On attenua la manopola ms; Sync Off attenua i pulsanti nota; Bypass attenua tutto tranne sé stesso. I controlli attenuati **rispondono comunque**.
 - **Wear** Off / Light / Heavy (usura generata dal seme), **nastro** (clic per scrivere, al più 14 caratteri, 3 font), **viti** (si ruotano trascinando), **retro** con Settings (Appearance, Behaviour) e Credits: descrizione completa e posizione delle preferenze nel [README](../README.md).
 - Se l'host non inoltra i parametri di display al controller, display e meter restano fermi; il plugin funziona normalmente.

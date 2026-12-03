@@ -16,9 +16,15 @@
 // header turns the panel (FairyTapes::Ui::PanelFlip, about 0.8 s), "<- BACK" turns it again; a text field open on a
 // tape is confirmed first. Appearance settings are saved in the user preferences (a failed write is ignored) and applied
 // at once: Wear (setWearLevel), tape font (setTapeFont), values font (handwritten values under the knobs, drawn through
-// SilkscreenView::setValueDrawer); NOTES LAYER is only stored. RE-ROLL gives the instance a new seed with the screws
+// SilkscreenView::setValueDrawer); NOTES LAYER shows or hides the recall marks. RE-ROLL gives the instance a new seed with the screws
 // and tapes cleared. Behaviour settings go to the instance decor (state v3): display window (DuckScope points), display
-// peaks (peak hold of the LEVEL meters), tempo fallback (used by the processor).
+// peaks (peak hold of the LEVEL meters), tempo fallback (used by the processor), RECALL MARKS (state v4).
+// Recall marks (shared FairyTapes::Ui::RecallMarksView, over the wear and below the tapes, screws and controls; mandatory
+// for every plug-in, DESIGN_SYSTEM.md 2026-12-04): a blue pen mark on the scale of every knob that moved by 2 % or more
+// from the value it had at the project load (RECALL MARKS AUTO) or at the last MARK NOW (back, BEHAVIOUR); the marks live in
+// the instance decor (Controller::decor, state v4), MARK NOW stores the current values there (Controller::editDecor). Knobs
+// only; a knob hidden by SYNC shows none. Alt/Ctrl + double click on a knob returns it to its mark while the mark shows
+// (AnalogKnob::altDoubleClickTarget), else the plain double click gives the default. Model: The Stripper's editor.
 // Window: 1000 x 470 logical px times the host's content scale factor (IPlugViewContentScaleSupport) times the SIZE of
 // this plug-in's preferences (ui/prefs.h, PillowTalk.prefs, key size=75|90|100|125), read when the view is made; the frame
 // is zoomed by the same factor, so the views keep their logical coordinates. checkSizeConstraint accepts only that size.
@@ -66,6 +72,7 @@ class WearView;
 class ScrewView;
 class BackView;
 class TextLink;
+class RecallMarksView;
 }
 
 namespace FairyTapes::PillowTalk {
@@ -175,6 +182,11 @@ private:
   void changeSetting(int key, int index);
   void reroll();
   void applyBackWear();
+  // Recall marks: MARK NOW (the current values into the instance decor), the pen marks of every knob, NOTES LAYER.
+  void markRecallNow();
+  void updateRecallMarks();
+  void applyNotesLayer();
+  double currentNorm(Steinberg::Vst::ParamID id) const;
   // Reads the preferences in `file` (any problem: the defaults) and applies them; with `withSize` also SIZE (the window).
   // The constructor passes prefsPath() with SIZE; open() reads the rest again (reloadAppearanceOnOpen). Choices made on
   // the back are written to `file`.
@@ -199,6 +211,8 @@ private:
   DuckScope* scope_ = nullptr;
   FairyTapes::Ui::SilkscreenView* silk_ = nullptr;
   FairyTapes::Ui::WearView* wear_ = nullptr;
+  FairyTapes::Ui::RecallMarksView* recallView_ = nullptr;   // the pen marks, owned by the front
+  RecallMarks recall_;                                       // the decor's recall marks, as last seen
   VSTGUI::CViewContainer* root_ = nullptr;   // the container the views were created in
   std::vector<TapeView*> tapes_;
   std::array<FairyTapes::Ui::ScrewView*, kNumScrewViews> screws_{};

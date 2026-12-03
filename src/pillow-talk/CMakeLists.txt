@@ -180,6 +180,7 @@ add_test(NAME pillow_talk_layout_tests COMMAND pillow_talk_layout_tests)
 if(UNIX AND NOT APPLE)
   add_executable(pillow_talk_editor_tests
     tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
     ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
     ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
     src/controller.cpp

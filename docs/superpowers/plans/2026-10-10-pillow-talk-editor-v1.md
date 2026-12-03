@@ -227,3 +227,14 @@ Regola comune (`docs/DESIGN_SYSTEM.md`), modello Deep Throat (commit 3e47e14) e 
 - [x] **Step 2: Implementare** `Prefs::size`, `kSetSize`, `ui/back_layout.h`, `scaledEditorSize(factor, size)`; editor: SIZE letta alla creazione, `applyWindowSize` / `setSize` / `loadAppearance` / `reloadAppearanceOnOpen` / `createSides`, salvataggio nel file letto, `BackView` con `kBackLayout`.
 - [x] **Step 3:** `pillow_talk_render size=`; preview (righe ogni 34 px, SIZE, NOTES più in basso); README, `UI_ASSETS.md`, spec.
 - [ ] **Step 4:** prova in Reaper e Cubase (ridimensionamento, rifiuto dell'host, fattore di scala, leggibilità delle righe più fitte).
+
+---
+
+### Task 13: Segni di richiamo comuni (2026-12-04)
+
+Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligatori per ogni plugin), modello The Stripper; codice comune in `shared/ui`; spec §10. Adozione negli altri plugin: `docs/superpowers/notes/recall-marks-rollout.md`.
+
+- [x] **Step 1: Test che prima falliscono** (visti fallire: non compilavano; la misura dei suggerimenti fallita su tre testi prima di accorciarli; i test dell'editor e della geometria scritti prima del codice ma girati la prima volta col codice già scritto): `shared/ui/tests/test_recall_marks.cpp` (soglia 2 %, tratto, seme per manopola, modo, valori ripuliti, regola di caricamento, MARK NOW, Alt + doppio clic) e `test_recall_marks_view.cpp`; `test_pillow_talk.cpp` (stato v4, v1-v3 senza segni, valori ripuliti, flag, regola di caricamento, messaggio); `test_back_settings.cpp` (RECALL MARKS, MARK NOW, geometria a sei righe con suggerimenti liberi); `test_editor.cpp` (segni sul fronte, MARK NOW, SYNC, NOTES LAYER, Alt + doppio clic, modo, regola del controller, testi misurati); `test_state_module.cpp` (processor).
+- [x] **Step 2: Implementare** `fairy_ui/recall_marks.h`, `RecallMarksView`; stato v4 (`Decor::recall`, `Behaviour::recallMode`, `applyRecallOnLoad` in processor e controller); editor (vista sopra l'usura, MARK NOW, RECALL MARKS, NOTES LAYER, `altDoubleClickTarget`, manopole nascoste); `ui/back_layout.h` (righe ogni 36 px da 138, colonne 254, NOTES a 364) e suggerimenti accorciati.
+- [x] **Step 3:** `pillow_talk_render recall moved recall-mode= notes=`; preview (segni sulle manopole, MARK NOW, NOTES LAYER, nuova geometria del retro); README, spec.
+- [ ] **Step 4:** prova in Reaper e Cubase (segni dopo il caricamento di un progetto, Alt/Ctrl + doppio clic, MARK NOW che segna il progetto modificato).

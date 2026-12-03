@@ -2,7 +2,8 @@
  * Fairy Tapes · Pillow Talk — VST3 Audio Processor.
  * Buses: main stereo in, optional stereo sidechain (aux, inactive by default), stereo out.
  * The signal chain lives in Engine (engine.h); state helpers in state.h.
- * The instance decor (wear seed, screw angles, tape texts: state v2; behaviour settings of the back: v3) is saved here
+ * The instance decor (wear seed, screw angles, tape texts: state v2; behaviour settings of the back: v3; recall marks: v4,
+ * set at a project load by applyRecallOnLoad or by the editor's "Mark now") is saved here
  * and exchanged with the controller through "Decor" messages (messages.h); process() never touches it, it only reads
  * the tempo fallback (an atomic copy, updated with the decor) for the Sync notes when the host sends no tempo.
  */

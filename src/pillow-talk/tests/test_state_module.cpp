@@ -237,6 +237,53 @@ void test_processor_seed_and_state(Module& m) {
   comp->release();
 }
 
+// Recall marks (state v4): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
+// peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
+void test_processor_recall_marks(Module& m) {
+  auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
+  CHECK(comp && comp->initialize(&g_host) == kResultOk);
+  if (!comp) return;
+  CHECK(!readBack(comp).decor.recall.valid);   // a fresh instance has no marks
+  Peer peer;
+  IConnectionPoint* cp = connectionOf(comp);
+  CHECK(cp && cp->connect(&peer) == kResultOk);
+
+  PluginState s;
+  defaultState(s);
+  s.decor.seed = 99;
+  s.params[kMix] = 0.25;
+  s.decor.recall.valid = true;
+  s.decor.recall.values.fill(0.9);
+  std::vector<uint8_t> bytes;
+  serializeState(s, bytes);   // Auto (default)
+  MemStream autoState = streamOf(bytes);
+  peer.got.clear();
+  CHECK(comp->setState(&autoState) == kResultOk);
+  PluginState a = readBack(comp);
+  CHECK(a.decor.recall.valid && a.decor.recall.values[kMix] == 0.25);
+  CHECK(!peer.got.empty() && peer.got.back().recall.valid && peer.got.back().recall.values[kMix] == 0.25);
+
+  s.decor.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  serializeState(s, bytes);
+  MemStream manualState = streamOf(bytes);
+  CHECK(comp->setState(&manualState) == kResultOk);
+  a = readBack(comp);
+  CHECK(a.decor.behaviour.recallMode == 1 && a.decor.recall.valid && a.decor.recall.values[kMix] == 0.9);
+
+  Decor marked = a.decor;   // "Mark now" in the editor
+  marked.recall.values.fill(0.4);
+  if (IMessage* msg = newMessage()) {
+    encodeDecorMessage(msg, marked);
+    CHECK(cp->notify(msg) == kResultOk);
+    msg->release();
+  }
+  CHECK(readBack(comp).decor.recall.values[kTone] == 0.4);
+  cp->disconnect(&peer);
+  cp->release();
+  comp->terminate();
+  comp->release();
+}
+
 void test_controller_seed(Module& m) {
   auto* ctl = m.create<IEditController>(kControllerUID, IEditController::iid);
   CHECK(ctl && ctl->initialize(&g_host) == kResultOk);
@@ -318,6 +365,7 @@ int main() {
   }
   test_processor_seed_and_state(m);
   test_controller_seed(m);
+  test_processor_recall_marks(m);
   m.close();
   std::printf("pillow_talk_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;

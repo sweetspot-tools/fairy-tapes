@@ -104,7 +104,12 @@ The front panel has five boxes:
 Knobs are black aluminium. On/off buttons (Sync, Sidechain, Bypass) have a red LED. With SYNC on, the Time (or Hold)
 knob gives its place to four note buttons (1/16, 1/8, 1/4, 1/2); the selected one lights amber. Drag a knob up or down
 to turn it, hold **Shift** for fine steps, **double-click** to go back to the default. Every gesture reaches the host as
-an edit, so automation and undo work. **Bypass** dims everything except itself: the display and the DUCK row dim, the
+an edit, so automation and undo work.
+
+**Recall marks:** a blue pen mark on a knob's scale shows where the knob was when the project was loaded (or when you
+pressed MARK NOW on the back). It appears once the knob moves 2 % of its travel or more away from it. **Alt + double-click**
+(or Ctrl / Cmd + double-click) returns the knob to its mark while the mark shows; otherwise it acts as a plain
+double-click. Knobs only, the same marks as in The Stripper; NOTES LAYER Hide on the back hides them. **Bypass** dims everything except itself: the display and the DUCK row dim, the
 IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purpose).
 
 **Wear, tape and screws:**
@@ -121,12 +126,14 @@ IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purp
 **Back panel.** Click **BACK →** at the top right to turn the panel (about 0.8 s); **← BACK** turns it to the front.
 
 - **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy; NOTES LAYER Hide /
-  Show (stored only, nothing is drawn yet); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT Standard / Tape
+  Show (the recall marks); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT Standard / Tape
   font (the yellow values under the knobs); LOOK **Re-roll** (a new seed: new wear, tapes and screws; screw rotations
   back to 0 and blank tapes); SIZE 75 / 90 / 100 / 125 % (the editor window, for Pillow Talk only: the other plug-ins
   keep their own size).
 - **SETTINGS, Behaviour** (saved in the project): DISPLAY WINDOW 3 / 6 / 12 s; DISPLAY PEAKS Off / 1.5 / 3 s (default
-  1.5 s); TEMPO FALLBACK 120 BPM (the only value: the tempo used for note values when the host sends none).
+  1.5 s); TEMPO FALLBACK 120 BPM (the only value: the tempo used for note values when the host sends none); RECALL MARKS
+  Auto / Manual (Auto: the marks are set at every project load; Manual: only with MARK NOW, and kept with the project);
+  **MARK NOW** (the marks at the current values).
 - **ROUTING:** the signal flow diagram shown above.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
 
@@ -187,14 +194,17 @@ Main input (stereo or mono), an optional stereo sidechain input (aux bus, inacti
 output. No latency is reported. The tail is reported as infinite, because with Feedback up to 95 % the repeats would
 otherwise be cut by the host.
 
-### Saved state (v3)
+### Saved state (v4)
 
-The project stores `kStateVersion = 3`: the 16 normalized parameter values; the instance **decor** (the wear seed, the
+The project stores `kStateVersion = 4`: the 16 normalized parameter values; the instance **decor** (the wear seed, the
 angles of the four screws as the user's rotation added to the seeded angle, the tape texts); the **Behaviour** settings
-(display window, peak hold, tempo fallback). States v1 and v2 still load, with defaults for what they lack. A missing or
+(display window, peak hold, tempo fallback); the **recall marks** (mode Auto / Manual, whether marks exist, one value per
+parameter; shared code in `shared/ui/include/fairy_ui/recall_marks.h`). States v1 to v3 still load, with defaults for what
+they lack (no stored marks, mode Auto: the load itself sets the marks at the loaded values). A missing or
 0 seed generates a new one, saved with the next `getState`. Non-finite or out-of-range values are sanitized (a
-non-finite parameter refuses the whole state). Display parameters are not saved. Editing the decor (screws, texts,
-Re-roll, Behaviour) marks the project as changed.
+non-finite parameter refuses the whole state; a non-finite mark takes the parameter's loaded value, a mark flag other than
+0 or 1 refuses the state). Display parameters are not saved. Editing the decor (screws, texts, Re-roll, Behaviour, Mark
+now) marks the project as changed.
 
 ### Hidden display parameters
 
@@ -237,7 +247,8 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `wear=off|light|heavy`, `seed=<n>`, `text=` / `text1..6=`, `font=zeyada|rocksalt|homemade`, `screw1..4=<degrees>`,
 `values=standard|tape`, `window=3|6|12`, `peaks=off|1.5|3`, `back`, `tab=settings|routing|credits`, `flip=<0..1>`,
 `cycles=<n>`, `size=75|90|100|125` (the PNG drawn at that zoom: 900 x 423 at 90 %; without it the preferences file
-decides). The full list is at the top of `tools/render_editor.cpp`.
+decides), `recall` (MARK NOW at the current values) then `moved` (four knobs turned away, so their recall marks show),
+`recall-mode=auto|manual`, `notes=hide|show`. The full list is at the top of `tools/render_editor.cpp`.
 
 ### Manual check list
 
