@@ -99,8 +99,15 @@ The front panel has five boxes:
 - **CHARACTER:** Drive, Tone, Noise, Room and Mix, and the **IN** button (red LED) of the box.
 
 Knobs are black aluminium. Drag a knob up or down to turn it, hold **Shift** for fine steps, **double-click** to go back
-to the default. Every gesture reaches the host as an edit, so automation and undo work. With IN off the five CHARACTER
-controls are dimmed. **Bypass** dims everything except itself; the IN/OUT meters and their clip LEDs stay lit, the DRV
+to the default. Every gesture reaches the host as an edit, so automation and undo work.
+
+**Recall marks:** a blue pen mark on a knob's scale shows where the knob was when the project was loaded (or when you
+pressed MARK NOW on the back). It appears once the knob moves 2 % of its travel or more away from it. **Alt + double-click**
+(or Ctrl / Cmd + double-click) returns the knob to its mark while the mark shows; otherwise it acts as a plain
+double-click. Knobs only (not the buttons or the DEVICE selector), the same marks as in the other Fairy Tapes plug-ins;
+NOTES LAYER Hide on the back hides them.
+
+With IN off the five CHARACTER controls are dimmed. **Bypass** dims everything except itself; the IN/OUT meters and their clip LEDs stay lit, the DRV
 LED dims. Dimmed controls still respond (on purpose).
 
 **Wear, tape and screws:**
@@ -116,10 +123,12 @@ LED dims. Dimmed controls still respond (on purpose).
 
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
-- **SETTINGS:** Appearance, saved in your preferences for every project: WEAR Off / Light / Heavy, TAPE FONT
-  Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values under the knobs, handwritten or
-  plain) and SIZE 75 / 90 / 100 / 125 % (the editor window, for Hotline only: the other plug-ins keep their own size).
-  The Behaviour box is empty: Hotline has no per-project setting yet.
+- **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy, NOTES LAYER Hide /
+  Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values
+  under the knobs, handwritten or plain) and SIZE 75 / 90 / 100 / 125 % (the editor window, for Hotline only: the other
+  plug-ins keep their own size).
+- **SETTINGS, Behaviour** (saved in the project): RECALL MARKS Auto / Manual (Auto: the marks are set at every project
+  load; Manual: only with MARK NOW, and kept with the project); **MARK NOW** (the marks at the current values).
 - **DEVICES:** the block values of the six devices (the table above).
 - **ROUTING:** the signal flow diagram.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
@@ -127,8 +136,7 @@ LED dims. Dimmed controls still respond (on purpose).
 ### Where preferences live
 
 The Appearance settings are kept in `FairyTapes/Hotline.prefs` (lines `key=value`), a file of its own, separate from the
-other plug-ins. Hotline uses the keys `wear`, `tapeFont`, `valuesFont` and `size=75|90|100|125`; `notes` is kept in the
-file but Hotline has nothing that uses it.
+other plug-ins. Hotline uses the keys `wear`, `notes` (NOTES LAYER), `tapeFont`, `valuesFont` and `size=75|90|100|125`.
 
 | System | Path |
 |---|---|
@@ -180,14 +188,18 @@ tail is the time the longer of the two room tails takes to fall below −60 dB. 
 user controls) are recomputed every 32 samples and follow their target with a 10 ms smoothing; frequencies move on a
 log scale, levels in dB. At Morph 0 every block lands exactly on its pass-through path.
 
-### Saved state (v2)
+### Saved state (v3)
 
-The project stores `kStateVersion = 2`: the 11 normalized parameter values, then the instance **decor** (the wear seed,
-the angles of the four screws as the user's rotation added to the seeded angle, the tape texts). The layout is the same
-as Pillow Talk's v2. A v1 state (parameters only) still loads with a default decor; a missing or 0 seed generates a new
-one, saved with the next `getState`. An unknown version, short data or a non-finite parameter refuses the state.
-Parameters are clamped to [0, 1], angles wrap to [0, 360), tape texts keep printable ASCII only (at most 14 characters,
-6 texts). Editing the decor marks the project as changed.
+The project stores `kStateVersion = 3`: the 11 normalized parameter values, then the instance **decor** (the wear seed,
+the angles of the four screws as the user's rotation added to the seeded angle, the tape texts), then the **recall
+marks** (mode Auto / Manual, whether marks exist, one value per parameter; shared code in
+`shared/ui/include/fairy_ui/recall_marks.h`, the same block as Pillow Talk's v4). v1 (parameters only) and v2 (no marks)
+still load, with defaults for what they lack (no stored marks, mode Auto: the load itself sets the marks at the loaded
+values); a missing or 0 seed generates a new one, saved with the next `getState`. An unknown version, short data or a
+non-finite parameter refuses the state. Parameters are clamped to [0, 1], angles wrap to [0, 360), tape texts keep
+printable ASCII only (at most 14 characters, 6 texts); a non-finite mark takes the parameter's loaded value, a mark flag
+other than 0 or 1 refuses the state. Editing the decor (screws, texts, RECALL MARKS, Mark now) marks the project as
+changed.
 
 ### Hidden display parameters
 
@@ -225,7 +237,9 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `cmake --build <build> --target hotline_render`. Options: `bypass`, `characterin=off`, `device=<0..5>`, `mono`,
 `meters`, `clips`, `no-grain`, `wear=off|light|heavy`, `seed=<n>`, `tape<slot>=<text>`, `screw<i>=<degrees>`,
 `tapefont=<0..2>`, `back=settings|devices|routing|credits`, `flip=<0..1>`, `set=<key>:<index>`, `size=75|90|100|125`
-(the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %, the preferences file is never read). `set=` writes the
+(the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %, the preferences file is never read), `recall` (MARK NOW
+at the current values) then `moved` (four knobs turned away, so their recall marks show), `recall-mode=auto|manual`,
+`notes=hide|show`. `set=` writes the
 user's preferences file, as a click on the back would: point `XDG_CONFIG_HOME` at a scratch folder when you use it. The
 full list is at the top of `tools/render_editor.cpp`.
 

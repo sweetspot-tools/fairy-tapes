@@ -2,8 +2,9 @@
  * Fairy Tapes · Hotline — VST3 Audio Processor.
  * Buses: main stereo in, main stereo out. The signal chain lives in Engine (engine.h), the state layout in state.h.
  * Zero latency; the tail is the Room tail. Meters and clip flags go to the editor through hidden output parameters.
- * The instance decor (wear seed, screw angles, tape texts: state v2) is saved here and exchanged with the controller
- * through "Decor" messages (messages.h); process() never touches it (no lock, no allocation on the audio thread).
+ * The instance decor (wear seed, screw angles, tape texts: state v2; recall marks and their mode: v3, set at a project
+ * load by applyRecallOnLoad or by the editor's "Mark now") is saved here and exchanged with the controller through
+ * "Decor" messages (messages.h); process() never touches it (no lock, no allocation on the audio thread).
  */
 
 #pragma once

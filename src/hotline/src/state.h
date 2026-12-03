@@ -6,18 +6,26 @@
  *   v2: v1, then the instance decor: uint32 seed, 4 x float32 screw angles (degrees, the user's rotation added to the
  *       seeded angle), uint32 text count, then per text uint32 length + bytes (the writing on the paper tapes, one per
  *       tape slot of ui/layout.h). The same layout as Pillow Talk's v2 (copied, not shared).
+ *   v3: v2, then the recall marks (shared fairy_ui/recall_marks.h, 2026-12-04; the layout of Pillow Talk's v4 block):
+ *       uint32 mode (0 = Auto: set at every project load, 1 = Manual: only with "Mark now"; Behaviour::recallMode),
+ *       uint32 flag (1 = the marks exist, 0 = none; anything else refuses the state), kNumParams doubles (the marks,
+ *       normalised; written as 0 without marks).
  * v1 still loads: the decor gets its defaults (seed 0 = "none yet": the caller generates one with ensureSeed, never on
- * the audio thread, and saves it with the next getState).
+ * the audio thread, and saves it with the next getState). v1 and v2 have no stored marks and mode Auto. The marks of a
+ * project load are set by applyRecallOnLoad (processor setState and controller setComponentState, as The Stripper's
+ * controller): Auto marks the values just loaded, Manual keeps them.
  * Reading refuses an unknown version, short data (decor included) or a non-finite parameter (the output stays
  * untouched); parameters are clamped to [0,1]; non-finite angles become 0 and the others wrap to [0,360); tape texts
- * keep printable ASCII only, trimmed, at most kMaxTapeChars each and kMaxTapeTexts in all. Bytes after the known layout
- * are ignored.
+ * keep printable ASCII only, trimmed, at most kMaxTapeChars each and kMaxTapeTexts in all; an unknown recall mode is Auto;
+ * a mark is clamped to [0,1] and a non-finite one takes the parameter's loaded value (0 in a message). Bytes after the
+ * known layout are ignored.
  */
 
 #pragma once
 
 #include "engine.h"   // loadDefaults
 #include "params.h"
+#include "fairy_ui/recall_marks.h"
 #include "fairy_ui/tape_label.h"
 #include <algorithm>
 #include <chrono>
@@ -32,7 +40,7 @@
 
 namespace FairyTapes::Hotline {
 
-constexpr int32_t kStateVersion = 2;
+constexpr int32_t kStateVersion = 3;
 constexpr size_t kStateSizeV1 = sizeof(int32_t) + sizeof(double) * kNumParams;
 
 constexpr int kNumScrews = 4;
@@ -41,15 +49,31 @@ constexpr int kMaxTapeChars = 14;
 static_assert(kMaxTapeChars == static_cast<int>(FairyTapes::Ui::kTapeTextMaxChars), "the suite-wide tape text length");
 constexpr uint32_t kMaxStoredTexts = 64;   // more announced texts: corrupt state
 constexpr uint32_t kMaxStoredTextBytes = 256;
-// Upper bound of a valid v2 blob (readers stop there).
-constexpr size_t kMaxStateBytes = kStateSizeV1 + 4 + 4 * kNumScrews + 4 + kMaxStoredTexts * (4 + kMaxStoredTextBytes);
+constexpr size_t kRecallBytes = 4 + 4 + sizeof(double) * kNumParams;   // v3: mode, flag, the marks
+// Upper bound of a valid v3 blob (readers stop there).
+constexpr size_t kMaxStateBytes =
+    kStateSizeV1 + 4 + 4 * kNumScrews + 4 + kMaxStoredTexts * (4 + kMaxStoredTextBytes) + kRecallBytes;
+
+// Behaviour settings of the back panel (SETTINGS > BEHAVIOUR, "saved with the project"). Hotline's only one is the
+// recall marks' mode.
+struct Behaviour {
+  uint32_t recallMode = 0;   // RECALL MARKS: 0 = Auto, 1 = Manual (FairyTapes::Ui::RecallMode)
+};
+inline void sanitizeBehaviour(Behaviour& b) {
+  b.recallMode = static_cast<uint32_t>(FairyTapes::Ui::recallModeIndex(FairyTapes::Ui::recallModeFromIndex(b.recallMode)));
+}
+inline FairyTapes::Ui::RecallMode recallModeOf(const Behaviour& b) { return FairyTapes::Ui::recallModeFromIndex(b.recallMode); }
+
+using RecallMarks = FairyTapes::Ui::RecallMarks<kNumParams>;
 
 // Per-instance data saved with the project that is not a parameter (no automation): the wear seed, the user's screw
-// rotations and tape texts. One blob, one message (messages.h).
+// rotations and tape texts, the behaviour settings of the back and the recall marks. One blob, one message (messages.h).
 struct Decor {
   uint32_t seed = 0;
   float screwAngles[kNumScrews] = {0.f, 0.f, 0.f, 0.f};
   std::vector<std::string> tapeTexts;
+  Behaviour behaviour;
+  RecallMarks recall;   // the parameter values at the last project load (Auto) or "Mark now"; none on a fresh instance
 };
 
 struct PluginState {
@@ -117,10 +141,13 @@ inline float sanitizeScrewAngle(float deg) {
   return a;
 }
 
-inline void sanitizeDecor(Decor& d) {
+// `params` (may be null): the parameter values a non-finite mark falls back to (none: 0).
+inline void sanitizeDecor(Decor& d, const double* params = nullptr) {
   for (float& a : d.screwAngles) a = sanitizeScrewAngle(a);
   if (d.tapeTexts.size() > static_cast<size_t>(kMaxTapeTexts)) d.tapeTexts.resize(kMaxTapeTexts);
   for (auto& t : d.tapeTexts) t = sanitizeTapeText(t);
+  sanitizeBehaviour(d.behaviour);
+  d.recall.sanitize(params);
 }
 
 // A non-zero seed from the OS entropy source mixed with the clock (std::random_device may be deterministic on some
@@ -147,9 +174,9 @@ bool ensureSeed(Decor& d, Gen gen) {
 }
 inline bool ensureSeed(Decor& d) { return ensureSeed(d, newRandomSeed); }
 
-inline void serializeDecor(const Decor& in, std::vector<uint8_t>& out) {
+inline void serializeDecor(const Decor& in, std::vector<uint8_t>& out, const double* params = nullptr) {
   Decor d = in;
-  sanitizeDecor(d);
+  sanitizeDecor(d, params);
   detail::putLE(out, d.seed, 4);
   for (float a : d.screwAngles) {
     uint32_t bits;
@@ -161,10 +188,20 @@ inline void serializeDecor(const Decor& in, std::vector<uint8_t>& out) {
     detail::putLE(out, static_cast<uint32_t>(t.size()), 4);
     out.insert(out.end(), t.begin(), t.end());
   }
+  detail::putLE(out, d.behaviour.recallMode, 4);
+  detail::putLE(out, d.recall.valid ? 1u : 0u, 4);
+  for (double v : d.recall.values) {
+    uint64_t bits;
+    const double w = d.recall.valid ? v : 0.0;
+    std::memcpy(&bits, &w, sizeof bits);
+    detail::putLE(out, bits, 8);
+  }
 }
 
 namespace detail {
-inline bool readDecor(Reader& r, Decor& out) {
+// `withRecall`: the recall block follows (state v3, every message); otherwise no marks and mode Auto. `params`: the
+// parameter values a non-finite mark falls back to (null in a message: 0).
+inline bool readDecor(Reader& r, Decor& out, bool withRecall, const double* params) {
   Decor d;
   if (!r.u32(d.seed)) return false;
   for (float& a : d.screwAngles)
@@ -178,7 +215,15 @@ inline bool readDecor(Reader& r, Decor& out) {
     if (d.tapeTexts.size() < static_cast<size_t>(kMaxTapeTexts))
       d.tapeTexts.emplace_back(reinterpret_cast<const char*>(at), len);
   }
-  sanitizeDecor(d);
+  if (withRecall) {
+    uint32_t flag = 0;
+    if (!r.u32(d.behaviour.recallMode) || !r.u32(flag) || flag > 1) return false;
+    d.recall.valid = flag == 1;
+    for (double& v : d.recall.values)
+      if (!r.f64(v)) return false;
+    if (!d.recall.valid) d.recall.values.fill(0.0);
+  }
+  sanitizeDecor(d, params);
   out = std::move(d);
   return true;
 }
@@ -188,7 +233,7 @@ inline bool readDecor(Reader& r, Decor& out) {
 inline bool deserializeDecor(const uint8_t* data, size_t size, Decor& out) {
   if (!data) return false;
   detail::Reader r{data, size};
-  return detail::readDecor(r, out);
+  return detail::readDecor(r, out, true, nullptr);
 }
 
 inline void serializeState(const PluginState& s, std::vector<uint8_t>& out) {
@@ -200,10 +245,10 @@ inline void serializeState(const PluginState& s, std::vector<uint8_t>& out) {
     std::memcpy(&bits, &s.params[i], sizeof bits);
     detail::putLE(out, bits, 8);
   }
-  serializeDecor(s.decor, out);
+  serializeDecor(s.decor, out, s.params);
 }
 
-// Reads v1 or v2. Returns false (and leaves `out` untouched) on an unknown version, short data or a non-finite
+// Reads v1, v2 or v3. Returns false (and leaves `out` untouched) on an unknown version, short data or a non-finite
 // parameter.
 inline bool deserializeState(const uint8_t* data, size_t size, PluginState& out) {
   if (!data) return false;
@@ -216,9 +261,13 @@ inline bool deserializeState(const uint8_t* data, size_t size, PluginState& out)
     if (!r.f64(tmp.params[i]) || !std::isfinite(tmp.params[i])) return false;
     tmp.params[i] = std::clamp(tmp.params[i], 0.0, 1.0);
   }
-  if (version >= 2 && !detail::readDecor(r, tmp.decor)) return false;
+  if (version >= 2 && !detail::readDecor(r, tmp.decor, version >= 3, tmp.params)) return false;
   out = std::move(tmp);
   return true;
 }
+
+// A project load (processor setState, controller setComponentState): RECALL MARKS Auto marks the parameter values just
+// loaded, Manual keeps the marks saved with the project (none if it never had any). The Stripper's rule.
+inline void applyRecallOnLoad(PluginState& s) { s.decor.recall.projectLoaded(recallModeOf(s.decor.behaviour), s.params); }
 
 } // namespace FairyTapes::Hotline

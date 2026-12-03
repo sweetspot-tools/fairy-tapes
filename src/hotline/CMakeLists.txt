@@ -142,6 +142,7 @@ add_test(NAME hotline_ui_tests COMMAND hotline_ui_tests)
 if(UNIX AND NOT APPLE)
   add_executable(hotline_editor_tests
     tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
     ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
     ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
     src/controller.cpp

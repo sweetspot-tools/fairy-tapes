@@ -82,6 +82,7 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   defaultState(st);
   if (!deserializeState(bytes.data(), bytes.size(), st))
     return Steinberg::kResultFalse;
+  applyRecallOnLoad(st);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
   for (int i = 0; i < static_cast<int>(kNumParams); ++i)
     setParamNormalized(static_cast<Steinberg::Vst::ParamID>(i), st.params[i]);
   bool generated = false;

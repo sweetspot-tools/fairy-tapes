@@ -15,7 +15,8 @@
  * valuesFont=Tape|Standard, size=75|90|100|125 (the SIZE of the editor window, this plug-in only: not shared with the
  * other plug-ins). Writes are atomic (temporary file, then rename); a failed write is reported, never fatal.
  * The editor applies Wear (panel and control wear, tapes) and the tape font when it opens and live through
- * Editor::setWearLevel / setTapeFont; The SETTINGS tab (ui/back_settings.h) offers Wear and the tape font; NOTES LAYER and VALUES FONT are stored in the file but Hotline has no such layers, so they are not offered.
+ * Editor::setWearLevel / setTapeFont; the SETTINGS tab (ui/back_settings.h) offers all five: Wear, NOTES LAYER (the recall
+ * marks, since 2026-12-04), the tape font, VALUES FONT and SIZE.
  */
 
 #pragma once
@@ -38,7 +39,7 @@ constexpr std::uintmax_t kMaxPrefsBytes = 64 * 1024;
 
 struct Prefs {
   WearLevel wear = WearLevel::Light;
-  bool notes = true;               // NOTES LAYER (tape and pen marks on the values): stored, nothing drawn yet
+  bool notes = true;               // NOTES LAYER: shows (true) or hides the recall marks
   TapeFont tapeFont = TapeFont::Zeyada;
   bool handwrittenValues = true;   // yellow values in the tape font (valuesFont=Tape) or plain (Standard)
   EditorSize size = EditorSize::S100;   // SIZE of the editor window (this plug-in only), key size=75|90|100|125
