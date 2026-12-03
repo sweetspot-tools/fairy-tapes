@@ -455,13 +455,15 @@ void Editor::clearClips() {
 // The display values (neutral until the host forwards the processor's output): one SCOPE point, the LEVEL rows with their
 // peak hold, the clip LEDs and the BREATH lamp. Read on every timer run: the processor writes them every 16 ms.
 // As the preview: a breath (lamp, scope band) shows only with Breath IN on and no Bypass (the engine reports the raw
-// detector), and the GR row is empty under Bypass (Comp IN off already reads 0 from the engine).
+// detector), the Rider gain line rests on 0 dB under Bypass or with RIDER IN off (the engine keeps riding under Bypass),
+// and the GR row is empty under Bypass (Comp IN off already reads 0 from the engine).
 void Editor::updateDisplays() {
   auto* ctl = getController();
   const bool breathShown = !dim_.bypass && !moduleOut(Module::Breath, dim_);
+  const bool riderShown = !dim_.bypass && !moduleOut(Module::Rider, dim_);   // else the line rests on 0 dB
   ScopePoint p;
   p.voice = static_cast<float>(displayNorm(ctl, kDispVoice, 0.0));
-  p.rider = static_cast<float>(displayNorm(ctl, kDispRider, 0.5));
+  p.rider = riderShown ? static_cast<float>(displayNorm(ctl, kDispRider, 0.5)) : 0.5f;
   p.breath = breathShown ? static_cast<float>(displayNorm(ctl, kDispBreath, 0.0)) : 0.f;
   if (scope_) scope_->push(p);
   for (int i = 0; i < kMeterRowCount; ++i) {

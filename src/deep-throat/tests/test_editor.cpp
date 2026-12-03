@@ -1308,6 +1308,34 @@ void test_breath_and_gr_gated_by_in_and_bypass() {
   EditorTest::destroy(ed, root);
 }
 
+// As the preview: the Rider gain line of the SCOPE sits on 0 dB (the dashed middle, 0.5) while the global Bypass is on or
+// RIDER IN is off, whatever the engine reports (it keeps riding under Bypass); otherwise it shows kDispRider.
+void test_rider_line_at_zero_under_bypass_or_rider_off() {
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  ScopeView* scope = EditorTest::scope(ed);
+  ASSERT_TRUE(scope != nullptr);
+  auto rider = [&]() {
+    g_ctl->setParamNormalized(kDispRider, 0.9);
+    EditorTest::tick(ed);
+    return scope->history().at(scope->history().size() - 1).rider;
+  };
+  ASSERT_TRUE(near(rider(), 0.9));
+  g_ctl->setParamNormalized(kBypass, 1.0);
+  ASSERT_TRUE(rider() == 0.5f);
+  g_ctl->setParamNormalized(kBypass, 0.0);
+  ASSERT_TRUE(near(rider(), 0.9));
+  g_ctl->setParamNormalized(kRiderIn, 0.0);
+  ASSERT_TRUE(rider() == 0.5f);
+  g_ctl->setParamNormalized(kBreathIn, 0.0);   // another module's IN changes nothing
+  g_ctl->setParamNormalized(kRiderIn, 1.0);
+  ASSERT_TRUE(near(rider(), 0.9));
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kDispRider), 0.9));   // the display value stays as written
+  resetParams(g_ctl);
+  resetDisplay(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
 // Open / close 50 times (the editor from createView) with timer runs in between: after close() no timer is left and a
 // timer run touches none of the old views (meters, clips, scope keep their state while the display values move on).
 void test_editor_timer_stops_on_close() {
@@ -2061,6 +2089,7 @@ int main() {
   RUN_TEST(test_scope_and_level_dim_only_on_bypass);
   RUN_TEST(test_editor_timer_stops_on_close);
   RUN_TEST(test_breath_and_gr_gated_by_in_and_bypass);
+  RUN_TEST(test_rider_line_at_zero_under_bypass_or_rider_off);
   RUN_TEST(test_wear_off_has_no_marks_and_no_tapes);
   RUN_TEST(test_controls_wear_follows_level_and_seed);
   RUN_TEST(test_wear_level_change_redraws_without_rebuild);
