@@ -1688,6 +1688,61 @@ void test_wear_off_has_no_marks_and_no_tapes() {
   EditorTest::destroy(ed, root);
 }
 
+// Pixels of `v` drawn alone that differ from `ref` inside the view's rectangle.
+int changedPixels(VSTGUI::CView* v, const Pixels& ref) {
+  auto bmp = drawOffscreen(v);
+  const Pixels now = pixelsOf(bmp);
+  const VSTGUI::CRect r = v->getViewSize();
+  int n = 0;
+  for (int y = static_cast<int>(r.top); y < static_cast<int>(r.bottom); ++y)
+    for (int x = static_cast<int>(r.left); x < static_cast<int>(r.right); ++x) {
+      const VSTGUI::CColor a = now.at(x, y), b = ref.at(x, y);
+      n += (a.red != b.red || a.green != b.green || a.blue != b.blue) ? 1 : 0;
+    }
+  return n;
+}
+
+// The knobs and buttons get their own wear (caps and faces), as in Pillow Talk: from the instance seed, at the panel's
+// level; none at Off and none while the decor is not ready (seed 0).
+void test_controls_wear_follows_level_and_seed() {
+  noPrefs();
+  OwnController oc;
+  oc.ctl.editDecor(seededDecor(0x5EED1234u));
+  Editor ed(&oc.ctl);
+  auto root = EditorTest::build(ed);
+  std::vector<VSTGUI::CView*> views{EditorTest::control(ed, kInputGain), EditorTest::control(ed, kBypass),
+                                    EditorTest::control(ed, kCeiling), EditorTest::control(ed, kLimitStyle),
+                                    EditorTest::match(ed), EditorTest::views(ed)};
+  for (VSTGUI::CView* v : views) ASSERT_TRUE(v != nullptr);
+  ed.setWearLevel(WearLevel::Off);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> clean;
+  for (VSTGUI::CView* v : views) clean.push_back(drawOffscreen(v));
+  ed.setWearLevel(WearLevel::Heavy);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> heavy;
+  for (std::size_t k = 0; k < views.size(); ++k) {
+    ASSERT_TRUE(changedPixels(views[k], pixelsOf(clean[k])) > 0);
+    heavy.push_back(drawOffscreen(views[k]));
+  }
+  // Another seed, other marks.
+  oc.ctl.editDecor(seededDecor(0x00C0FFEEu));
+  EditorTest::tick(ed);
+  ASSERT_TRUE(ed.wearSeed() == 0x00C0FFEEu);
+  ASSERT_TRUE(changedPixels(views[0], pixelsOf(heavy[0])) > 0);
+  ed.setWearLevel(WearLevel::Off);
+  for (std::size_t k = 0; k < views.size(); ++k) ASSERT_TRUE(changedPixels(views[k], pixelsOf(clean[k])) == 0);
+  EditorTest::destroy(ed, root);
+
+  // Seed 0: no wear on the controls even at Heavy.
+  OwnController fresh;
+  Editor ed0(&fresh.ctl);
+  auto root0 = EditorTest::build(ed0);
+  ed0.setWearLevel(WearLevel::Heavy);
+  ASSERT_TRUE(ed0.wearSeed() == 0);
+  VSTGUI::CView* knob0 = EditorTest::control(ed0, kInputGain);
+  ASSERT_TRUE(changedPixels(knob0, pixelsOf(clean[0])) == 0);
+  EditorTest::destroy(ed0, root0);
+}
+
 // Wear Light -> Heavy -> Light: the same views (panel, wear, controls, screws), new marks and tapes for the level, tapes
 // drawn in the 4 px box of the decor model, every decor layer between the silkscreen and the screen and the controls.
 void test_wear_level_change_redraws_without_rebuild() {
@@ -3316,6 +3371,7 @@ int main() {
     RUN_TEST(test_transfer_dot_follows_stage_input);
     RUN_TEST(test_limit_view_follows_limit_state);
     RUN_TEST(test_wear_off_has_no_marks_and_no_tapes);
+    RUN_TEST(test_controls_wear_follows_level_and_seed);
     RUN_TEST(test_wear_level_change_redraws_without_rebuild);
     RUN_TEST(test_tape_text_edit_goes_to_decor);
     RUN_TEST(test_screw_drag_stores_angle_once);

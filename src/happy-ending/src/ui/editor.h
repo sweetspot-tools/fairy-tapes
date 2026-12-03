@@ -208,6 +208,8 @@ private:
   const std::vector<FairyTapes::Ui::WearMark>& wearMarks(std::uint32_t seed, WearLevel level);
   // Marks, tapes and the handwriting for the current seed and level (nothing seeded while the seed is 0).
   void applyWear();
+  // Wear of the knobs and buttons (caps and faces) from a per-control seed, at the panel's level (none while the seed is 0).
+  void applyControlWear();
   // The silkscreen again after a change of the values font or of the seed (the handwriting varies with it).
   void applyHandwriting();
   // Tape views for the current seed and level (removed and created again), texts from tapeTexts_.

@@ -584,6 +584,7 @@ void Editor::createViews(CViewContainer* parent) {
   views_->setValueNormalized(static_cast<float>(
       FairyTapes::Ui::normFromChoiceIndex(owner_ ? static_cast<int>(owner_->screenView()) : 0, kNumViews)));
   parent->addView(views_);
+  applyControlWear();
 
   // LEVEL: the peak rows, the GR rows with their tags, the nine clip LEDs (a click on one clears all), the LUFS screen
   // (a click on the integrated loudness restarts it) and the ACT LEDs of the DYN buttons. They show the display
@@ -964,7 +965,25 @@ void Editor::setValuesFont(bool handwritten) {
   applyHandwriting();
 }
 
+void Editor::applyControlWear() {
+  const double amount = seed_ == 0 ? 0.0 : FairyTapes::Ui::wearAmount(wearLevel_);
+  auto wearOf = [&](CView* view, std::uint32_t index) {
+    const std::uint32_t seed = seed_ ^ (index * 2654435761u);
+    if (auto* k = dynamic_cast<RackKnob*>(view)) k->setWear(seed, amount);
+    else if (auto* t = dynamic_cast<RackToggle*>(view)) t->setWear(seed, amount);
+    else if (auto* c = dynamic_cast<RackCycle*>(view)) c->setWear(seed, amount);
+    else if (auto* l = dynamic_cast<RackLitChoice*>(view)) l->setWear(seed, amount);
+    else return;
+    view->invalid();
+  };
+  for (std::size_t i = 0; i < controls_.size(); ++i)
+    if (controls_[i]) wearOf(controls_[i], static_cast<std::uint32_t>(i));
+  if (match_) wearOf(match_, static_cast<std::uint32_t>(kNumControls));
+  if (views_) wearOf(views_, static_cast<std::uint32_t>(kNumControls) + 1);
+}
+
 void Editor::applyWear() {
+  applyControlWear();
   if (wear_) wear_->setMarks(wearMarks(seed_, wearLevel_));
   applyBackWear();
   rebuildTapes();
