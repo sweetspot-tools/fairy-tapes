@@ -15,6 +15,7 @@
 #include "ui/screw_angles.h"
 #include "ui/tapes.h"
 #include "ui/value_text.h"
+#include "value_format.h"
 
 #include "fairy_ui/knob_math.h"
 #include "fairy_ui/rack_geometry.h"
@@ -22,6 +23,8 @@
 #include "fairy_ui/tape_paper.h"
 
 #include <cctype>
+#include <clocale>
+#include <locale>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -591,6 +594,66 @@ void test_value_text_parse_roundtrip() {
   ASSERT_TRUE(parseKnobValue(kTone, "50 %", n) && n == 0.75 && parseKnobValue(kTone, "0 %", n) && n == 0.5);
   ASSERT_TRUE(parseKnobValue(kEqAmount, "250", n) && n == 1.0 && !parseKnobValue(kEqAmount, "3 dB", n));
   ASSERT_TRUE(!parseKnobValue(kBypass, "1", n) && !parseKnobValue(kMode, "0.5", n));
+}
+
+// The texts the panel and the host show, with the C library's LC_NUMERIC of the moment (a host may set a comma one).
+bool numberTextsUseDots() {
+  for (Steinberg::Vst::ParamID id = 0; id < kNumParams; ++id)
+    for (double n : {0.0, 0.3, 0.5, 0.77, 1.0})
+      if (formatKnobValue(id, n).find(',') != std::string::npos) return false;
+  if (formatKnobValue(kInput, 0.75) != "+6.0 dB" || formatKnobValue(kBreathAmount, 6.5 / 12.0) != "6.5 dB") return false;
+  if (deEssNote(Mode::Puke) != "MOSTLY OFF IN PUKE (X0.15)" || deEssScaleText(modeRow(Mode::Puke)) != "x0.15") return false;
+  for (const auto& row : modesRows())
+    for (const auto& cell : row.cells)
+      if (cell.find(',') != std::string::npos) return false;
+  double a = -1, b = -1, c = -1;
+  return parseKnobValue(kBreathAmount, "6.5", a) && parseKnobValue(kBreathAmount, "6,5", b) &&
+         parseKnobValue(kBreathAmount, "6.5 dB", c) && std::fabs(a * 12.0 - 6.5) < 1e-12 && a == b && a == c;
+}
+
+// Value texts and their parsing do not follow the C locale: with a comma-decimal LC_NUMERIC the output still uses '.',
+// and "6.5" and "6,5" both read as 6.5. Needs a comma locale installed (it_IT, de_DE, fr_FR...): skipped, and said so,
+// when there is none.
+void test_value_texts_ignore_comma_c_locale() {
+  ASSERT_TRUE(numberTextsUseDots());   // the "C" locale of a test program
+  const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+  const char* found = nullptr;
+  for (const char* name : {"it_IT.UTF-8", "it_IT.utf8", "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "nl_NL.UTF-8",
+                           "es_ES.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8"})
+    if (std::setlocale(LC_NUMERIC, name) && std::string(std::localeconv()->decimal_point) == ",") {
+      found = name;
+      break;
+    }
+  if (!found) {
+    std::setlocale(LC_NUMERIC, before.c_str());
+    std::printf("  test_value_texts_ignore_comma_c_locale: SKIPPED, no comma-decimal locale installed\n");
+    return;
+  }
+  const bool ok = numberTextsUseDots();
+  std::setlocale(LC_NUMERIC, before.c_str());
+  if (!ok) std::fprintf(stderr, "  with LC_NUMERIC=%s\n", found);
+  ASSERT_TRUE(ok);
+}
+
+// The same without any installed locale: the decimal point of printf's output is replaced whatever it is (one byte or
+// several), and the number reader ignores the global C++ locale (a comma numpunct here).
+struct CommaPunct : std::numpunct<char> {
+  char do_decimal_point() const override { return ','; }
+  char do_thousands_sep() const override { return '.'; }
+  std::string do_grouping() const override { return "\3"; }
+};
+void test_value_texts_locale_free_helpers() {
+  namespace d = value_format_detail;
+  ASSERT_TRUE(d::dotDecimal("6,5", ",") == "6.5" && d::dotDecimal("-12,25", ",") == "-12.25");
+  ASSERT_TRUE(d::dotDecimal("6\xD9\xAB" "5", "\xD9\xAB") == "6.5");   // ARABIC DECIMAL SEPARATOR (two bytes)
+  ASSERT_TRUE(d::dotDecimal("6.5", ".") == "6.5" && d::dotDecimal("15", ",") == "15" && d::dotDecimal("6,5", "") == "6,5");
+  const std::locale previous = std::locale::global(std::locale(std::locale::classic(), new CommaPunct));
+  double x = 0;
+  const bool read = d::readNumber("6.5", x) && x == 6.5 && d::readNumber("-1e3", x) && x == -1000.0 && !d::readNumber("6.5x", x) &&
+                    !d::readNumber("", x);
+  const bool parsed = numberTextsUseDots();
+  std::locale::global(previous);
+  ASSERT_TRUE(read && parsed);
 }
 
 // Listen dims with its own module (as in the preview); the IN buttons and the rest stay out of every module.
@@ -1504,6 +1567,8 @@ int main() {
   RUN_TEST(test_controls_are_in_enum_order);
   RUN_TEST(test_value_text_formats);
   RUN_TEST(test_value_text_parse_roundtrip);
+  RUN_TEST(test_value_texts_ignore_comma_c_locale);
+  RUN_TEST(test_value_texts_locale_free_helpers);
   RUN_TEST(test_listen_belongs_to_its_module);
   RUN_TEST(test_mode_view_cells_match_faces);
   RUN_TEST(test_prefs_parse_defaults_and_bad_values);
