@@ -288,7 +288,21 @@ void Editor::setWearLevel(WearLevel level) {
   applyWear();
 }
 
+// Wear of the controls (caps and faces), from a per-control seed; same level as the panel (as The Stripper).
+void Editor::applyControlWear() {
+  const double amount = FairyTapes::Ui::wearAmount(wearLevel_);
+  for (std::size_t id = 0; id < controls_.size(); ++id) {
+    NormalizedControl* control = controls_[id];
+    if (!control) continue;
+    const std::uint32_t seed = seed_ ^ static_cast<std::uint32_t>(id * 2654435761u);
+    if (auto* k = dynamic_cast<RackKnob*>(control)) k->setWear(seed, amount);
+    else if (auto* t = dynamic_cast<RackToggle*>(control)) t->setWear(seed, amount);
+    else if (auto* c = dynamic_cast<RackLitChoice*>(control)) c->setWear(seed, amount);
+  }
+}
+
 void Editor::applyWear() {
+  applyControlWear();
   if (wear_) wear_->setMarks(wearMarks(seed_, wearLevel_));
   applyBackWear();
   rebuildTapes();
@@ -530,6 +544,8 @@ void Editor::createViews(CViewContainer* parent) {
     parent->addView(control);
     controls_[spec.id] = control;
   }
+
+  applyControlWear();
 
   for (int i = 0; i < kMeterRowCount; ++i) {
     const MeterRow& row = kMeterRows[i];

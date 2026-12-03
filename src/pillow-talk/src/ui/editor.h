@@ -144,6 +144,7 @@ private:
   // Seed from the controller's decor; regenerates the wear marks when it changed.
   void refreshDecor();
   void applyWear();
+  void applyControlWear();
   // Tape views for the current seed and Wear level (removed and created again), texts from decor_.
   void rebuildTapes();
   void refreshTapeTexts();

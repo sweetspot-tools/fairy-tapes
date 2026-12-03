@@ -18,7 +18,7 @@ Posizioni e dimensioni (riquadri, controlli, meter, LED, testi, nastri e viti) s
 
 ## Asset
 
-Un solo file: `shared/ui/assets/panel_grain.png`, la tile di grana del pannello (la stessa di The Stripper), copiata da un passo `POST_BUILD` in `PillowTalk.vst3/Contents/Resources/`. Se manca o non si carica, lo sfondo è a tinta unita `#161617` e l'editor si apre comunque. Il bundle viene riscritto a ogni build.
+Un solo file: `shared/ui/assets/panel_grain.png`, la tile di grana del pannello (la stessa di The Stripper), copiata da un passo `POST_BUILD` in `PillowTalk.vst3/Contents/Resources/`. Se manca o non si carica, lo sfondo è a tinta unita `#161617` e l'editor si apre comunque. Il bundle viene riscritto a ogni build. La grana di manopole e pulsanti è incorporata nella libreria comune (`fairy_ui/control_grain.h`) e, come l'usura dei controlli, compare solo con Wear Light o Heavy. Le due texture si generano dai filtri SVG delle preview con `python3 shared/ui/tools/gen_textures.py` (serve Chrome); controllo: `python3 -m pytest shared/ui/tools/test_gen_textures.py`.
 
 I font del nastro non sono file: i tracciati vettoriali dei glifi sono nell'header generato `shared/ui/include/fairy_ui/tape_glyphs.h`. Sorgenti, SHA-256 e licenze: `shared/ui/assets/fonts/README.md`. Rigenerare (serve `fontTools`):
 
