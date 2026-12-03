@@ -413,6 +413,7 @@ void Editor::createViews(CViewContainer* parent) {
     parent->addView(control);
     controls_[spec.id] = control;
   }
+  applyControlWear();   // grain and wear of the caps and faces
 
   // LEVEL: the LED rows and the clip LEDs; a click on a clip LED clears both.
   for (int i = 0; i < kMeterRowCount; ++i) {
@@ -724,7 +725,25 @@ void Editor::setValuesFont(bool handwritten) {
   applyHandwriting();
 }
 
+// Wear of the knobs and buttons (caps and faces, with their grain), from a per-control seed, at the panel's level (as
+// Pillow Talk and Happy Ending): without it the controls show neither grain nor wear (DESIGN_SYSTEM "Materiale e texture").
+void Editor::applyControlWear() {
+  const double amount = seed_ == 0 ? 0.0 : FairyTapes::Ui::wearAmount(wearLevel_);
+  for (std::size_t id = 0; id < controls_.size(); ++id) {
+    NormalizedControl* control = controls_[id];
+    if (!control) continue;
+    const uint32_t seed = seed_ ^ static_cast<uint32_t>(id * 2654435761u);
+    if (auto* k = dynamic_cast<RackKnob*>(control)) k->setWear(seed, amount);
+    else if (auto* t = dynamic_cast<RackToggle*>(control)) t->setWear(seed, amount);
+    else if (auto* c = dynamic_cast<RackCycle*>(control)) c->setWear(seed, amount);
+    else if (auto* l = dynamic_cast<RackLitChoice*>(control)) l->setWear(seed, amount);
+    else continue;
+    control->invalid();
+  }
+}
+
 void Editor::applyWear() {
+  applyControlWear();
   if (wear_) wear_->setMarks(wearMarks(seed_, wearLevel_));
   applyBackWear();
   rebuildTapes();

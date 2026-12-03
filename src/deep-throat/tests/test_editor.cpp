@@ -521,18 +521,23 @@ void test_panel_grain_when_asset_found() {
     auto root = EditorTest::build(ed);
     ed.setWearLevel(FairyTapes::Ui::WearLevel::Off);
     auto bmp = drawOffscreen(root);
-    int lo = 255, hi = 0;
+    // The widest spread of one row of the left margin (clear of boxes, texts and screws), over many rows: the finer grain
+    // of the textures rendered from the preview filters (2026-12-03) varies little on a short row.
+    int widest = 0;
     if (bmp) {
       const Pixels px = pixelsOf(bmp);
-      for (int x = 6; x <= 20; ++x)
-        for (int y = 280; y <= 320; y += 10) {
+      for (int y = 240; y <= 420; ++y) {
+        int lo = 255, hi = 0;
+        for (int x = 6; x <= 20; ++x) {
           const int v = px.at(x, y).red;
           lo = std::min(lo, v);
           hi = std::max(hi, v);
         }
+        widest = std::max(widest, hi - lo);
+      }
     }
     EditorTest::destroy(ed, root);
-    return bmp ? hi - lo : -1;
+    return bmp ? widest : -1;
   };
   const int plain = rowSpread(false), grain = rowSpread(true);
   setResourcePath(false);
@@ -1382,6 +1387,65 @@ void test_wear_off_has_no_marks_and_no_tapes() {
   EditorTest::destroy(ed, root);
 }
 
+// Pixels of `v` drawn alone that differ from `ref` inside the view's rectangle.
+int changedPixels(VSTGUI::CView* v, const Pixels& ref) {
+  auto bmp = drawOffscreen(v);
+  const Pixels now = pixelsOf(bmp);
+  const VSTGUI::CRect r = v->getViewSize();
+  int n = 0;
+  for (int y = static_cast<int>(r.top); y < static_cast<int>(r.bottom); ++y)
+    for (int x = static_cast<int>(r.left); x < static_cast<int>(r.right); ++x) {
+      const VSTGUI::CColor a = now.at(x, y), b = ref.at(x, y);
+      n += (a.red != b.red || a.green != b.green || a.blue != b.blue) ? 1 : 0;
+    }
+  return n;
+}
+
+// Every knob and button gets its own wear (caps and faces, DESIGN_SYSTEM "Materiale e texture"), as in Pillow Talk: from
+// the instance seed, at the panel's level, on every kind of control the editor uses (RackKnob, RackToggle, RackLitChoice,
+// RackCycle); none at Off; another seed (re-roll, state recall) gives other marks.
+void test_controls_wear_follows_level_and_seed() {
+  setResourcePath(false);
+  clearDecor();
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  const ParamID ids[] = {kInput, kTone, kBypass, kRiderIn, kMode, kCompRatio};   // knob x2, toggle x2, lit choice, cycle
+  std::vector<VSTGUI::CView*> views;
+  for (ParamID id : ids) views.push_back(EditorTest::control(ed, id));
+  for (VSTGUI::CView* v : views) ASSERT_TRUE(v != nullptr);
+  ASSERT_TRUE(dynamic_cast<FairyTapes::Ui::RackLitChoice*>(views[4]) && dynamic_cast<FairyTapes::Ui::RackCycle*>(views[5]));
+  ASSERT_TRUE(ed.wearLevel() == WearLevel::Light);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> atOpen;   // as built: the default Light wear is already there
+  for (VSTGUI::CView* v : views) atOpen.push_back(drawOffscreen(v));
+  ed.setWearLevel(WearLevel::Off);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> clean;
+  for (std::size_t k = 0; k < views.size(); ++k) {
+    ASSERT_TRUE(changedPixels(views[k], pixelsOf(atOpen[k])) > 0);
+    clean.push_back(drawOffscreen(views[k]));
+  }
+  ed.setWearLevel(WearLevel::Heavy);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> heavy;
+  for (std::size_t k = 0; k < views.size(); ++k) {
+    const int changed = changedPixels(views[k], pixelsOf(clean[k]));
+    if (changed == 0) std::fprintf(stderr, "  no wear on control %u\n", static_cast<unsigned>(ids[k]));
+    ASSERT_TRUE(changed > 0);
+    heavy.push_back(drawOffscreen(views[k]));
+  }
+  // Re-roll: another seed, other marks on the controls too.
+  const uint32_t seed = ed.wearSeed();
+  ed.reroll();
+  ASSERT_TRUE(ed.wearSeed() != seed);
+  ASSERT_TRUE(changedPixels(views[0], pixelsOf(heavy[0])) > 0);
+  ed.setWearLevel(WearLevel::Off);
+  for (std::size_t k = 0; k < views.size(); ++k) ASSERT_TRUE(changedPixels(views[k], pixelsOf(clean[k])) == 0);
+  ed.setWearLevel(WearLevel::Light);
+  EditorTest::destroy(ed, root);
+  Decor d = g_ctl->decor();
+  d.seed = 0x51u;   // the fixed seed of the other tests
+  g_ctl->editDecor(d);
+  clearDecor();
+}
+
 // Wear Light -> Heavy -> Light: the same views (panel, wear, controls, screws), new marks and tapes for the level, tapes
 // drawn in the 4 px box of the decor model, every decor layer between the silkscreen and the controls.
 void test_wear_level_change_redraws_without_rebuild() {
@@ -1998,6 +2062,7 @@ int main() {
   RUN_TEST(test_editor_timer_stops_on_close);
   RUN_TEST(test_breath_and_gr_gated_by_in_and_bypass);
   RUN_TEST(test_wear_off_has_no_marks_and_no_tapes);
+  RUN_TEST(test_controls_wear_follows_level_and_seed);
   RUN_TEST(test_wear_level_change_redraws_without_rebuild);
   RUN_TEST(test_tape_text_edit_goes_to_decor);
   RUN_TEST(test_screw_drag_stores_angle_once);
