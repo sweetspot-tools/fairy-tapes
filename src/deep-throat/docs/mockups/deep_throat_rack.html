@@ -391,8 +391,8 @@ function silk(){var lg=el('g',{transform:'translate(0,'+OFFY+')'},LY.scale);lg.s
 function ro(x,y,sz,col,anchor,fn){var t=txt('',x,y,sz,col,anchor,700,silk());if(col===AMBL)HWTXT.push([t,sz]);RO.push(function(){t.textContent=fn();});return t;}
 function refreshRO(){RO.forEach(function(f){f();});refreshTags();}
 function lab(s,x,y,sz,col,anchor){return txt(s,x,y,sz,col||W,anchor||'middle',800,silk());}
-/* module box: titled box + group of controls + its IN button */
-function modBox(x,y,w,h,title,build,inx){box(x,y,w,h,title,'bottom');var g=grp(),o=OFFY;g.setAttribute('transform','translate(0,-12)');OFFY=-12;build();OFFY=o;endGrp();return byp(x+w-(inx||24),y+38,g);}
+/* module box: titled box + group of controls + its IN button at (x+w-29, y+38), the same in every box (DESIGN_SYSTEM) */
+function modBox(x,y,w,h,title,build){box(x,y,w,h,title,'bottom');var g=grp(),o=OFFY;g.setAttribute('transform','translate(0,-12)');OFFY=-12;build();OFFY=o;endGrp();return byp(x+w-29,y+38,g);}
 
 /* ============ ROW 1 : INPUT, SCOPE, LEVEL, OUTPUT ============ */
 box(24,96,110,130,'INPUT','bottom');
@@ -469,8 +469,8 @@ var mBr=modBox(400,238,355,174,'BREATH',function(){
   boxTag(416,272,function(){return LATENCY==='live'?'LEVEL':MODES.detector[MODE];});
   brLed=el('circle',{cx:622,cy:350,r:5,fill:OFFL2,stroke:'#000','stroke-width':.6});
   lab('BREATH',632,354,10,W,'start');
-  btn(718,364,'LISTEN',false,function(b){toggle(b);});
-},34);
+  btn(726,364,'LISTEN',false,function(b){toggle(b);});   /* in the IN column */
+});
 function eqA(){return EQK.get?EQK.get():0.5;}
 var mCl=modBox(761,238,215,174,'EQ',function(){
   knob(812,322,'AMOUNT',0.5,'0','100','',{def:0.5,fmt:pct,api:EQK,onchange:function(){refreshRO();}});
@@ -484,9 +484,9 @@ var mCl=modBox(761,238,215,174,'EQ',function(){
 var mDs=modBox(24,424,237,166,'DE-ESS',function(){
   DSK=knob(74,522,'AMOUNT',0.5,'0','1','',{def:0.5,fmt:pct,api:{}});
   knob(156,522,'FREQ',0.53,'4','10','',{def:0.53,fmt:dsf,api:{}});
-  btn(225,548,'LISTEN',false,function(b){toggle(b);});
+  btn(232,548,'LISTEN',false,function(b){toggle(b);});   /* in the IN column */
   boxTag(40,458,function(){return MODE===2?'MOSTLY OFF IN PUKE (X0.15)':'';});
-},36);   /* IN and LISTEN keep 36 px of margin on the right */
+});
 var mCp=modBox(267,424,403,166,'COMP',function(){
   knob(312,522,'AMOUNT',0.5,'-6','-30','',{def:0.5,fmt:cmf,api:CPK});
   knob(398,522,'MIX',1,'0','100','',{def:1,fmt:pct,api:{}});

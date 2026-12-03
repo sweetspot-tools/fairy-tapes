@@ -168,8 +168,7 @@ void test_layout_in_buttons_top_right() {
     ASSERT_TRUE(cy(in) == b.y + 38);                // 38 px under the top border
     ASSERT_TRUE(cx(in) > b.x + b.w / 2);            // right half
     const float inset = (b.x + b.w) - cx(in);
-    const float expect = kInIds[m] == kBreathIn ? 34.f : kInIds[m] == kDeEssIn ? 36.f : 24.f;   // preview modBox arguments
-    ASSERT_TRUE(inset == expect);
+    ASSERT_TRUE(inset == 29.f);                     // DESIGN_SYSTEM.md: (x + w - 29, y + 38) in every module box
   }
   ASSERT_TRUE(controlOf(kBypass)->box == Box::Output);
 }
@@ -274,29 +273,29 @@ void test_preview_anchor_positions() {
   const ControlSpec& mode = *controlOf(kMode);
   ASSERT_TRUE(mode.box == Box::Mode && mode.rect.x == 61 && mode.rect.w == 56 && mode.rect.y == 292 && mode.rect.h == 72);
   ASSERT_TRUE(modeFaceRect(0).y == 292 && modeFaceRect(1).y == 318 && modeFaceRect(2).y == 344 && modeFaceRect(2).h == 20);
-  // RIDER (box 160,238): knobs at (222|310, 322 - 12), IN at (370, 276)
+  // RIDER (box 160,238): knobs at (222|310, 322 - 12), IN at (365, 276)
   const ControlSpec& tg = *controlOf(kRiderTarget);
   ASSERT_TRUE(cx(tg) == 222 && tg.rect.y + kKnobCentreOffsetY == 310 && !std::strcmp(tg.lo, "-30") && !std::strcmp(tg.hi, "-10"));
   ASSERT_TRUE(cx(*controlOf(kRiderRange)) == 310);
   const ControlSpec& rin = *controlOf(kRiderIn);
-  ASSERT_TRUE(cx(rin) == 370 && cy(rin) == 276);
-  // BREATH: IN with 34 px, LISTEN at (718, 352)
-  ASSERT_TRUE(cx(*controlOf(kBreathIn)) == 721 && cy(*controlOf(kBreathIn)) == 276);
-  ASSERT_TRUE(cx(*controlOf(kBreathListen)) == 718 && cy(*controlOf(kBreathListen)) == 352);
+  ASSERT_TRUE(cx(rin) == 365 && cy(rin) == 276);
+  // BREATH: IN at 29 px like every box, LISTEN under it at (726, 352)
+  ASSERT_TRUE(cx(*controlOf(kBreathIn)) == 726 && cy(*controlOf(kBreathIn)) == 276);
+  ASSERT_TRUE(cx(*controlOf(kBreathListen)) == 726 && cy(*controlOf(kBreathListen)) == 352);
   ASSERT_TRUE(cx(*controlOf(kBreathSens)) == 550 && !std::strcmp(controlOf(kBreathSens)->name, "SENSITIVITY"));
   // EQ, DE-ESS, COMP, TONE
-  ASSERT_TRUE(cx(*controlOf(kEqIn)) == 952 && cy(*controlOf(kEqIn)) == 276 && cx(*controlOf(kEqAmount)) == 812);
-  ASSERT_TRUE(cx(*controlOf(kDeEssIn)) == 225 && cy(*controlOf(kDeEssIn)) == 462);
-  ASSERT_TRUE(cx(*controlOf(kDeEssListen)) == 225 && cy(*controlOf(kDeEssListen)) == 536);
+  ASSERT_TRUE(cx(*controlOf(kEqIn)) == 947 && cy(*controlOf(kEqIn)) == 276 && cx(*controlOf(kEqAmount)) == 812);
+  ASSERT_TRUE(cx(*controlOf(kDeEssIn)) == 232 && cy(*controlOf(kDeEssIn)) == 462);
+  ASSERT_TRUE(cx(*controlOf(kDeEssListen)) == 232 && cy(*controlOf(kDeEssListen)) == 536);
   ASSERT_TRUE(cx(*controlOf(kDeEssFreq)) == 156 && controlOf(kDeEssFreq)->rect.y + kKnobCentreOffsetY == 510);
-  ASSERT_TRUE(cx(*controlOf(kCompIn)) == 646 && cy(*controlOf(kCompIn)) == 462);
+  ASSERT_TRUE(cx(*controlOf(kCompIn)) == 641 && cy(*controlOf(kCompIn)) == 462);
   ASSERT_TRUE(cy(*controlOf(kCompRatio)) == 532 && cx(*controlOf(kCompRatio)) == 488);
   ASSERT_TRUE(cx(*controlOf(kCompDist)) == 552 && cy(*controlOf(kCompDist)) == 532);
   ASSERT_TRUE(cx(*controlOf(kCompHpf)) == 616 && cy(*controlOf(kCompHpf)) == 532);
   ASSERT_TRUE(!std::strcmp(controlOf(kCompAmount)->lo, "-6") && !std::strcmp(controlOf(kCompAmount)->hi, "-30"));
   const ControlSpec& tone = *controlOf(kTone);
   ASSERT_TRUE(cx(tone) == 750 && tone.rect.y + kKnobCentreOffsetY == 510 && tone.capRadius == 30);
-  ASSERT_TRUE(cx(*controlOf(kToneIn)) == 952 && cy(*controlOf(kToneIn)) == 462);
+  ASSERT_TRUE(cx(*controlOf(kToneIn)) == 947 && cy(*controlOf(kToneIn)) == 462);
   // boxes
   ASSERT_TRUE(boxOf(Box::Input).rect.x == 24 && boxOf(Box::Input).rect.y == 96 && boxOf(Box::Input).rect.w == 110);
   ASSERT_TRUE(boxOf(Box::Comp).rect.x == 267 && boxOf(Box::Comp).rect.w == 403 && boxOf(Box::Comp).rect.h == 166);
