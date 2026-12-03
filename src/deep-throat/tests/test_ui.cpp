@@ -1489,6 +1489,38 @@ void test_routing_diagram_inside_panel() {
     ASSERT_TRUE(problem.rfind("routing:", 0) != 0);
 }
 
+// The ROUTING paths are text parsed with strtod (shared parseRoutingPath), which follows LC_NUMERIC: Deep Throat's
+// paths use whole numbers written without the locale, so a comma-decimal locale builds the same diagram. Skipped (and
+// said so) when no comma locale is installed.
+void test_routing_diagram_same_under_comma_locale() {
+  auto extents = []() {
+    std::vector<double> out;
+    for (const RoutingPrim& p : deepThroatRouting().flow) {
+      double x0, y0, x1, y1;
+      FairyTapes::Ui::routingExtent(p, x0, y0, x1, y1);
+      out.insert(out.end(), {x0, y0, x1, y1});
+    }
+    return out;
+  };
+  const std::vector<double> plain = extents();
+  ASSERT_TRUE(!plain.empty());
+  const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+  const char* found = nullptr;
+  for (const char* name : {"it_IT.UTF-8", "it_IT.utf8", "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8"})
+    if (std::setlocale(LC_NUMERIC, name) && std::string(std::localeconv()->decimal_point) == ",") {
+      found = name;
+      break;
+    }
+  if (!found) {
+    std::setlocale(LC_NUMERIC, before.c_str());
+    std::printf("  test_routing_diagram_same_under_comma_locale: SKIPPED, no comma-decimal locale installed\n");
+    return;
+  }
+  const std::vector<double> comma = extents();
+  std::setlocale(LC_NUMERIC, before.c_str());
+  ASSERT_TRUE(comma == plain);
+}
+
 // Exactly the five components shipped in the bundle (the DSP is ours), with author and license; version and notices.
 void test_credits_entries() {
   const auto c = credits();
@@ -1645,6 +1677,7 @@ int main() {
   RUN_TEST(test_routing_diagram_blocks_in_engine_order);
   RUN_TEST(test_routing_diagram_input_side_follows_the_engine);
   RUN_TEST(test_routing_diagram_inside_panel);
+  RUN_TEST(test_routing_diagram_same_under_comma_locale);
   RUN_TEST(test_credits_entries);
   RUN_TEST(test_no_brand_in_user_facing_strings);
   { std::error_code ec; fs::remove_all(scratchDir(), ec); }

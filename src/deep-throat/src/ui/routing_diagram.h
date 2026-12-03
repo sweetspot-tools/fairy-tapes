@@ -17,8 +17,10 @@ inline FairyTapes::Ui::BackRouting deepThroatRouting() {
   using FairyTapes::Ui::RoutingAlign;
   using FairyTapes::Ui::RoutingInk;
   FairyTapes::Ui::RoutingBuilder b;
-  auto s = [](double v) { return std::to_string(v); };
-  const double Y1 = 178, YD = 300, Y2 = 424;
+  // Path coordinates are whole numbers written by std::to_string(int): no decimal point, so the text reads the same
+  // whatever LC_NUMERIC the host set (the shared parser uses strtod, which follows it; to_string(double) does too).
+  auto s = [](int v) { return std::to_string(v); };
+  const int Y1 = 178, YD = 300, Y2 = 424;
   const std::string y1 = s(Y1), yd = s(YD), y2 = s(Y2);
 
   // line 1: input meter and clip (raw input), input gain, lookahead delay, Rider, Breath, EQ, De-ess
@@ -75,7 +77,7 @@ inline FairyTapes::Ui::BackRouting deepThroatRouting() {
   b.arrowLeft(335, 278);
   b.txt("HOLD ON BREATH", 372, 272, 8, RoutingInk::Dim);
   // global BYPASS: the raw input, delayed, straight to the output switch
-  b.ln("M102 " + y1 + " V120 H958 V360 H700 V" + s(Y2 - 16.6));
+  b.ln("M102 " + y1 + " V120 H958 V360 H700 V" + s(Y2 - 17));   // the preview's 16.6, rounded
   b.txt("BYPASS", 300, 114, 9, RoutingInk::Dim);
   b.txt("output = input, delayed by the lookahead", 950, 352, 9, RoutingInk::Dim, RoutingAlign::End);
   // line 2: Comp, Tone, Listen, output gain, output switch
@@ -98,12 +100,12 @@ inline FairyTapes::Ui::BackRouting deepThroatRouting() {
   b.arrowDown(540, 400);
   b.ln("M560 " + y2 + " H600");
   b.amp(600, Y2, "OUTPUT");
-  b.ln("M628 " + y2 + " H697.4");
+  b.ln("M628 " + y2 + " H697");   // preview H697.4
   b.ring(700, Y2);
   b.ring(700, Y2 - 14);
   b.ring(716, Y2);
-  b.ln("M716 " + y2 + " L702.5 " + s(Y2 - 1), false, 1.8);
-  b.ln("M718.6 " + y2 + " H935");
+  b.ln("M716 " + y2 + " L703 " + s(Y2 - 1), false, 1.8);   // preview L702.5
+  b.ln("M719 " + y2 + " H935");   // preview M718.6
   b.tap(760, Y2, 26, "OUT METER", "CLIP OUT");
   b.jack(944, Y2, "OUT L \xC2\xB7 R");
 
