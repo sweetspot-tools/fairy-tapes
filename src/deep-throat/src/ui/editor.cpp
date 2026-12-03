@@ -487,20 +487,31 @@ void Editor::clearClips() {
 // and the GR row is empty under Bypass (Comp IN off already reads 0 from the engine).
 void Editor::updateDisplays() {
   auto* ctl = getController();
-  const bool breathShown = !dim_.bypass && !moduleOut(Module::Breath, dim_);
-  const bool riderShown = !dim_.bypass && !moduleOut(Module::Rider, dim_);   // else the line rests on 0 dB
+  // Processing stopped (no display value from the host for kDisplayStaleRuns runs): neutral values, not the last ones.
+  if (owner_) {
+    const uint32_t beat = owner_->displayBeat();
+    if (beat != displayBeat_) {
+      displayBeat_ = beat;
+      displayIdleRuns_ = 0;
+    } else if (displayIdleRuns_ < kDisplayStaleRuns) {
+      ++displayIdleRuns_;
+    }
+  }
+  const bool live = displayIdleRuns_ < kDisplayStaleRuns;
+  const bool breathShown = live && !dim_.bypass && !moduleOut(Module::Breath, dim_);
+  const bool riderShown = live && !dim_.bypass && !moduleOut(Module::Rider, dim_);   // else the line rests on 0 dB
   ScopePoint p;
-  p.voice = static_cast<float>(displayNorm(ctl, kDispVoice, 0.0));
+  p.voice = live ? static_cast<float>(displayNorm(ctl, kDispVoice, 0.0)) : 0.f;
   p.rider = riderShown ? static_cast<float>(displayNorm(ctl, kDispRider, 0.5)) : 0.5f;
   p.breath = breathShown ? static_cast<float>(displayNorm(ctl, kDispBreath, 0.0)) : 0.f;
   if (scope_) scope_->push(p);
   for (int i = 0; i < kMeterRowCount; ++i) {
     const MeterRow& row = kMeterRows[i];
-    const double v = row.gainReduction && dim_.bypass ? 0.0 : displayNorm(ctl, row.id, 0.0);
-    if (MeterBar* bar = bars_[static_cast<std::size_t>(i)]) bar->setLevel(v, kTimerSeconds);
+    const double v = !live || (row.gainReduction && dim_.bypass) ? 0.0 : displayNorm(ctl, row.id, 0.0);
+    if (MeterBar* bar = bars_[static_cast<std::size_t>(i)]) bar->setLevel(v, kTimerSeconds);   // the held peak falls
   }
   for (int i = 0; i < kClipCount; ++i)
-    if (ClipLed* clip = clips_[static_cast<std::size_t>(i)]) clip->setLit(displayNorm(ctl, kClips[i].id, 0.0) >= 0.5);
+    if (ClipLed* clip = clips_[static_cast<std::size_t>(i)]) clip->setLit(live && displayNorm(ctl, kClips[i].id, 0.0) >= 0.5);
   if (lamp_) lamp_->setLampLit(p.breath > 0.5f);
 }
 

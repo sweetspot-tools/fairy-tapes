@@ -1077,12 +1077,18 @@ void test_meter_peak_hold_falls_after_hold() {
   ASSERT_TRUE(bar != nullptr && kMeterRows[2].id == kDispOutL);
   g_ctl->setParamNormalized(kDispOutL, 0.9);
   EditorTest::tick(ed);
-  g_ctl->setParamNormalized(kDispOutL, 0.1);
-  for (int t = 0; t < 40; ++t) EditorTest::tick(ed);   // 1.2 s < 1.5 s hold
+  // the processor keeps writing (every 16 ms): one write per timer run
+  auto run = [&](int n) {
+    for (int t = 0; t < n; ++t) {
+      g_ctl->setParamNormalized(kDispOutL, 0.1);
+      EditorTest::tick(ed);
+    }
+  };
+  run(40);   // 1.2 s < 1.5 s hold
   ASSERT_TRUE(near(bar->level(), 0.1) && near(bar->hold(), 0.9));
-  for (int t = 0; t < 40; ++t) EditorTest::tick(ed);   // 2.4 s: falling at 20 dB/s
+  run(40);   // 2.4 s: falling at 20 dB/s
   ASSERT_TRUE(bar->hold() < 0.85 && bar->hold() > 0.1);
-  for (int t = 0; t < 200; ++t) EditorTest::tick(ed);
+  run(200);
   ASSERT_TRUE(near(bar->hold(), 0.1));
   resetDisplay(g_ctl);
   EditorTest::destroy(ed, root);
@@ -1344,6 +1350,56 @@ void test_rider_line_at_zero_under_bypass_or_rider_off() {
   ASSERT_TRUE(near(rider(), 0.9));
   ASSERT_TRUE(near(g_ctl->getParamNormalized(kDispRider), 0.9));   // the display value stays as written
   resetParams(g_ctl);
+  resetDisplay(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
+// Processing stops (the host deactivates the plug-in or stops calling process): the display values stop arriving and
+// would stay frozen. After Editor::kDisplayStaleRuns timer runs with no display value from the host the editor shows
+// neutral values: LEVEL rows falling to empty, clip LEDs and the BREATH lamp off, SCOPE points of silence with the Rider
+// line on 0 dB. The controller counts every display value the host writes (the same value again too), so a steady
+// signal never looks stopped; the first value that arrives again is shown at once.
+void test_displays_go_neutral_when_processing_stops() {
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  ScopeView* scope = EditorTest::scope(ed);
+  ReadoutView* lamp = EditorTest::lamp(ed);
+  ASSERT_TRUE(scope && lamp && Editor::kDisplayStaleRuns >= 10 && Editor::kDisplayStaleRuns <= 34);   // 0.3..1 s
+  auto write = [&]() {
+    for (int r = 0; r < kMeterRowCount; ++r) g_ctl->setParamNormalized(kMeterRows[r].id, 1.0);
+    g_ctl->setParamNormalized(kDispClipIn, 1.0);
+    g_ctl->setParamNormalized(kDispClipOut, 1.0);
+    g_ctl->setParamNormalized(kDispBreath, 0.9);
+    g_ctl->setParamNormalized(kDispVoice, 0.8);
+    g_ctl->setParamNormalized(kDispRider, 0.9);
+  };
+  auto live = [&]() {
+    const ScopePoint& p = scope->history().at(scope->history().size() - 1);
+    return litLeds(EditorTest::bar(ed, 0)) == 15 && EditorTest::clip(ed, 0)->isLit() && EditorTest::clip(ed, 1)->isLit() &&
+           lamp->lampLit() && near(p.voice, 0.8) && near(p.rider, 0.9) && p.breath > 0.5f;
+  };
+  auto neutral = [&]() {
+    const ScopePoint& p = scope->history().at(scope->history().size() - 1);
+    return !EditorTest::clip(ed, 0)->isLit() && !EditorTest::clip(ed, 1)->isLit() && !lamp->lampLit() && p.voice == 0.f &&
+           p.rider == 0.5f && p.breath == 0.f && litLeds(EditorTest::bar(ed, 4)) == 0;
+  };
+  for (int i = 0; i < 50; ++i) {   // the same values over and over: a steady signal, never stale
+    write();
+    EditorTest::tick(ed);
+    ASSERT_TRUE(live());
+  }
+  for (int i = 0; i < Editor::kDisplayStaleRuns - 1; ++i) {
+    EditorTest::tick(ed);
+    ASSERT_TRUE(live());   // not yet: a few missed writes are normal
+  }
+  EditorTest::tick(ed);
+  ASSERT_TRUE(neutral());
+  for (int i = 0; i < 200; ++i) EditorTest::tick(ed);   // the level rows fall to empty, the peak hold with them
+  ASSERT_TRUE(neutral() && litLeds(EditorTest::bar(ed, 0)) == 0 && EditorTest::bar(ed, 0)->hold() < 0.01);
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kDispInL), 1.0));   // the controller's values are left alone
+  write();
+  EditorTest::tick(ed);
+  ASSERT_TRUE(live());   // processing again
   resetDisplay(g_ctl);
   EditorTest::destroy(ed, root);
 }
@@ -2286,6 +2342,7 @@ int main() {
   RUN_TEST(test_editor_timer_stops_on_close);
   RUN_TEST(test_breath_and_gr_gated_by_in_and_bypass);
   RUN_TEST(test_rider_line_at_zero_under_bypass_or_rider_off);
+  RUN_TEST(test_displays_go_neutral_when_processing_stops);
   RUN_TEST(test_wear_off_has_no_marks_and_no_tapes);
   RUN_TEST(test_controls_wear_follows_level_and_seed);
   RUN_TEST(test_wear_level_change_redraws_without_rebuild);

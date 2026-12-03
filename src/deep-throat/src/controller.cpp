@@ -226,6 +226,11 @@ void Controller::sendDecor(const Decor& d) {
   msg->release();
 }
 
+Steinberg::tresult PLUGIN_API Controller::setParamNormalized(Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue value) {
+  if ((tag >= kMeterBase && tag < kNumDisplayIDs) || tag == kClearClips) display_beat_.fetch_add(1, std::memory_order_relaxed);
+  return EditController::setParamNormalized(tag, value);
+}
+
 Steinberg::IPlugView* PLUGIN_API Controller::createView(Steinberg::FIDString name) {
   if (name && std::strcmp(name, Steinberg::Vst::ViewType::kEditor) == 0)
     return new Ui::Editor(this);

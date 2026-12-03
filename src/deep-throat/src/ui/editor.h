@@ -28,7 +28,8 @@
 // Screws: the four corner screws for the seed (ui/screw_angles.h) plus the user's rotation; the end of a drag stores the
 // rotation in the instance decor (one edit per gesture). reroll() gives the instance a new seed, rotations 0, tapes blank.
 // The display values (meters, clips, scope, BREATH lamp) are the hidden read-only kDisp* parameters the processor writes;
-// the UI timer reads them on every run. SCOPE and the GR row dim with the global Bypass only; the IN / OUT rows and the
+// the UI timer reads them on every run; after kDisplayStaleRuns runs without a new display value from the host (the
+// plug-in deactivated or not processing) it shows neutral values instead (silence, Rider on 0 dB, LEDs off). SCOPE and the GR row dim with the global Bypass only; the IN / OUT rows and the
 // clip LEDs never dim. A breath (lamp, scope band) shows only with Breath IN on and no Bypass; the Rider gain line rests
 // on 0 dB under Bypass or with RIDER IN off; the GR row is empty under Bypass. A click on a clip LED writes the kClearClips trigger (the processor clears and answers 0).
 // Every one of the 25 parameters is bound to one control (ui/layout.h kControls). User gestures go to the controller as
@@ -102,6 +103,9 @@ public:
   // Wear seed when the controller is not Deep Throat's (cannot happen in the plug-in).
   static constexpr uint32_t kFallbackWearSeed = FairyTapes::Ui::kDefaultWearSeed;
   static constexpr int kNumScrewViews = 4;   // one per kScrewPos (checked against the state in editor.cpp)
+  // Timer runs (30 ms) with no display value from the host after which processing counts as stopped (about 0.5 s; the
+  // processor writes every 16 ms) and the displays show neutral values.
+  static constexpr int kDisplayStaleRuns = 17;
 
   explicit Editor(Steinberg::Vst::EditController* controller);
   ~Editor() override;
@@ -246,6 +250,8 @@ private:
   std::array<FairyTapes::Ui::MeterBar*, kMeterRowCount> bars_{};   // kMeterRows order
   std::array<FairyTapes::Ui::ClipLed*, kClipCount> clips_{};       // kClips order
   DimState dim_{};
+  uint32_t displayBeat_ = 0;   // Controller::displayBeat at the last timer run
+  int displayIdleRuns_ = 0;    // timer runs since it last changed (stops at kDisplayStaleRuns)
 
   // Appearance from the user preferences (defaults until open() reads them). prefs_ always holds what is applied;
   // prefsFile_ is where a SETTINGS choice is saved (empty: nowhere, e.g. in the tests and the render tool).
