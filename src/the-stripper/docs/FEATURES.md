@@ -18,7 +18,7 @@ The plugin is a **channel strip** with multiple stages in series. Each stage is 
 |------------------|------------------------------|------------|
 | **LP/HP**        | **Active in both modes** (from 4K-EQ HPF/LPF). Own IN, independent of the EQ's IN (2026-11-02). | Yes (both modes) |
 | **EQ**           | **4K-EQ** in both modes — Channel = Black (G-series, auto), Mix bus = Brown (E-series, auto). §1.2c.1 | Yes        |
-| **Compression**  | Multi-Comp (Channel: Voice, Drums, Classic; Mix bus: Bus only); **sidechain** (2nd input bus) for detection | Yes        |
+| **Compression**  | Multi-Comp with Voice, Drums and Classic in Channel, and Bus compression with **Transient** in Mix bus. A second input provides sidechain detection. | Yes        |
 | **Gain / Drive** | **Core stage:** NAM (local `.nam`, GPU with CPU fallback) then TAPE (Airwindows Tape, one knob), each with its own switch; the block moves with Strip Mode | Yes        |
 | **Limiter**      | BlockParty (Airwindows)       | Yes        |
 | **Gate / Expander** | Denoise (Airwindows)       | Yes        |
@@ -190,7 +190,7 @@ Reference for “marchi importanti open-source e quali modelli ispirati offrono�
 - **Out of scope for version 1** (decision 2026-10-09): `kBypassGainStaging` and `kGainStagingTrim` exist but are inert, with no control in the editor. The original plan follows.
 - **Planned for Channel mode only; not implemented:** The strip **would include** a gain-staging stage **only when in Channel mode**. In **Mix bus** mode the gain-staging stage is **not present** (no RMS/trim block in the chain). When implemented, it will be bypassable like the others, **in-house** (RMS measurement + gain trim), providing level trim and **RMS-based** reference. **Current status: not implemented.**
 - **UI/control:** A **gain selector** (trim) with **RMS** readout: user adjusts gain while viewing RMS (or similar level metering). Exact behaviour (target RMS vs. simple trim with RMS readout) to be defined in implementation.
-- **Algorithm source:** **In-house** only. ReaPlugs (Cockos) excluded — proprietary license. Small RMS + gain stage, no external dependency.
+- **Algorithm source.** In-house RMS measurement and gain trim without an external dependency.
 - **Placement in UI:** Put the gain-staging controls in a **position that doesn’t get in the way** — e.g. at one end of the strip (start or end of chain) or in a compact row, so the main stages (EQ, Dynamics, Drive, Limiter, Gate) remain the visual focus. Implementation can choose the least intrusive layout (e.g. compact block at top or bottom).
 
 ### 1.1 EQ: no per-band Solo/Mute (simplified UI)
@@ -251,7 +251,7 @@ We do **not** use only Airwindows. Criteria and sources:
 | **4K-EQ** (Dusk Audio) | GPL-3.0 | EQ in both modes, LP/HP, console saturation (SATURATE). ✓ chosen. |
 | **Multi-Comp** (Dusk Audio) | GPL-3.0 | Compression **Channel** (usage modes: Voice, Drums, Classic) + **Mix bus** (Bus only). ✓ chosen. |
 | **NAM** (NeuralAmpModelerCore) | MIT | NAM engine of the Drive block: local `.nam` files; CPU, optional GPU path with our own CUDA kernels (`shared/gpu_nam`). gpuaudio-sdk **rejected** (license); Tone3000 **not in version 1**. |
-| **In-house** (or open-source) | — | Gain staging (Channel only, optional): RMS + trim. **Not implemented.** ReaPlugs (Cockos) **excluded** — proprietary license. |
+| **In-house** | — | Planned gain staging for Channel mode with RMS measurement and gain trim. |
 
 So: **4K-EQ** (both modes; Channel = Black/G-series, Mix bus = Brown/E-series, auto), **Multi-Comp** (Channel + Mix bus), **NAM** then **Tape** (Drive block), BlockParty, DeNoise; **gain staging** (Channel only) planned but **not implemented** (out of scope for version 1). 4K-EQ from Dusk Audio (GPL-3.0).
 
@@ -329,17 +329,17 @@ Review of `Airwindopedia.txt` and `what.txt` in the cloned repo:
 | **Limiter** (BlockParty) | Pound, Dry/Wet | **Pound** (`kLimiterPound`); Dry/Wet fixed at 1.0 |
 | **Gate** (DeNoise) | six band thresholds (High, HMid, Mid, LMid, Bass, Sub), Speed, Dry/Wet | one **Threshold** (`kGateThreshold`) applied to all six bands; Speed fixed at 0.25, Dry/Wet at 1.0. The threshold is `(v/4)^4` in amplitude, shown as `80·log10(v/4)` dB: -inf at 0, -72 dB at 0.5, about -48 dBFS at 1 (2026-11-02; the text used to say -72…0 dB) |
 | **TAPE** (Tape) | Slam, Bump | one **Tape** knob (`kDriveTapeAmount`) driving both; curve from Strip Mode ([DRIVE_STAGE_PARAMS.md](DRIVE_STAGE_PARAMS.md) Part B) |
-| **Compression** (Multi-Comp) | many per engine (threshold, ratio, attack, release, ...) | **Amount** and **Mix**, plus the engine choice (`kCompressorMode`, Channel only) |
+| **Compression** (Multi-Comp) | many per engine (threshold, ratio, attack, release, ...) | **Amount** and **Mix** in both modes. Engine choice (`kCompressorMode`) in Channel and **Transient** (`kCompressTransient`) in Mix bus. |
 
 ### 3.3.1 Compression: Multi-Comp (Dusk Audio) — one engine, usage-based UI, sidechain
 
 **Decision:** The compression stage uses **one** compressor engine: **Multi-Comp** (Dusk Audio, GPL-3.0), from `vendors/dusk-audio-plugins`. What the user sees depends on strip mode:
 
 - **Channel mode:** Three **usage-based** mode buttons — **Voice**, **Drums**, **Classic** — mapping to Multi-Comp’s Opto (LA-2A), FET (1176), and Classic VCA (dbx 160). We show these labels instead of technical names (FET, VCA, Opto). See [COMPRESSION_MODES.md](COMPRESSION_MODES.md).
-- **Mix bus mode:** **No** mode selector. The compressor uses **only** the **SSL G-Series Bus** algorithm from Multi-Comp (bus glue).
+- **Mix bus mode.** The Bus compressor has a **Transient** knob in the Channel selector's position. It blends in dry signal during attacks and ranges from 0 to 100%, with 0% for new instances and earlier presets. The compressor carries its envelope across audio blocks.
 - **Sidechain:** A second **stereo input bus** (Sidechain) is available. When the host routes a signal to it, all four compressor modes use that signal for **envelope detection** only; gain reduction is applied to the main input (classic key/ducking). See [COMPRESSION_MODES.md](COMPRESSION_MODES.md).
 
-Same Amount and Mix parameters in both modes; in Channel the user also picks the style (Voice / Drums / Classic). One codebase (Multi-Comp DSP), two presentations: channel = choice of character; mix bus = Bus only.
+**Amount** and **Mix** work in both modes. **Mix** blends dry and wet across the whole signal. **Transient** applies its own blend during attacks in Mix bus mode.
 
 **Source:** Dusk Audio Multi-Comp, GPL-3.0. We use a subset of its modes and expose them with usage-based names. Implementation: the Opto, FET, VCA and Bus engines and the hardware emulation (transformer, tube) are ported in `src/dsp/multicomp_engines.*`, `src/dsp/hardware_emulation/` and `src/dsp/compression_stub.*`; Studio VCA, Digital, Multiband and the other modes are not used.
 
