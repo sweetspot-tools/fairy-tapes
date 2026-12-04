@@ -188,7 +188,7 @@ Restano aperti:
 - **Licenze, da ricontrollare prima del rilascio:** i file `LICENSE` dei progetti d'origine ai commit fissati sono stati controllati il 2026-11-02 (Dusk Audio GPL-3.0, Airwindows MIT, ZLInflator GPL-3.0, VST 3 SDK MIT) e l'elenco è nei CREDITS dell'editor; prima del merge verso `master` si rifà il controllo (`tools/license-compliance-checker`).
 - **Editor, non verificato:** nessun test apre un vero `CFrame` (timer reale, focus e Invio reali dei campi di testo, `close()` con un frame vivo); colori, flip del retro e ridimensionamento SIZE non provati in un host reale; compilazione su Windows e macOS solo nella CI al merge verso `master`.
 - **Piccoli difetti dei render da decidere con l'utente:** ultimo punto del §13.
-- **Ordine di BEHAVIOUR con i segni di richiamo (2026-12-04):** RECALL MARKS, MARK NOW, poi OVERSAMPLING con la sua nota (§13); se si preferisce OVERSAMPLING in testa serve una riga vuota nel template comune (`shared/ui`) o una nota più corta. Il suggerimento di OVERSAMPLING è più largo della colonna delle etichette (sotto il comando, senza toccarlo): accorciarlo o lasciarlo.
+- **Ordine di BEHAVIOUR con i segni di richiamo (2026-12-04):** RECALL MARKS, MARK NOW, poi OVERSAMPLING con la sua nota (§13). **Ordine confermato dall'utente il 2026-12-04.** Il suggerimento di OVERSAMPLING è più largo della colonna delle etichette (sotto il comando, senza toccarlo): accorciarlo o lasciarlo.
 - **Segni di richiamo in un host reale (2026-12-04):** caricamento di un progetto (Auto e Manual), Alt / Ctrl + doppio clic e MARK NOW che segna il progetto modificato sono provati solo con test e render.
 
 ## 12. Storia del brainstorming
