@@ -24,7 +24,7 @@ Successo: su una voce grezza, scelta la modalità, si arriva a un suono uniforme
   - Livello 2 (futuro): rete piccola eseguita con RTNeural, dietro l'interfaccia `BreathDetector`. Servono dati etichettati.
 - **EQ finale a una manopola** (Tone).
 - Il VocAlign (allineamento nel tempo di due tracce) è fuori scopo.
-- **De-esser e compressore sono scritti da noi.** `DeEss` di Airwindows (MIT) è stato valutato e scartato: la sua Freq non è in Hz, i canali non sono collegati, non ha Listen. Nessun Distressor open source è riusabile (Thistressor dichiara GPL-3 ma è venduto senza sorgente pubblico; Valentine è un compressore generico). Il nome del dispositivo non compare mai nella UI; la classe e i file interni si chiamano `DistressorComp` / `distressor_comp.{h,cpp}` (nome interno deciso dal piano, mantenuto).
+- **De-esser e compressore sono scritti da noi.** `DeEss` di Airwindows (MIT) è stato valutato e scartato: la sua Freq non è in Hz, i canali non sono collegati, non ha Listen. Per il compressore i riferimenti sono l'hardware originale e i metodi di DSP pubblicati. Il nome del dispositivo non compare mai nella UI; la classe e i file interni si chiamano `DistressorComp` / `distressor_comp.{h,cpp}` (nome interno deciso dal piano, mantenuto).
 
 ## 3. Segnale
 

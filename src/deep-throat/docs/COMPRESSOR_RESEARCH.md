@@ -12,14 +12,12 @@
 ## 2. Come si implementa in digitale
 
 - Riferimento: Giannoulis, Massberg, Reiss, [*Digital Dynamic Range Compressor Design — A Tutorial and Analysis*](https://aes2.org/publications/elibrary-page/?id=16354) (JAES 60, 6, 2012). Raccomandano la topologia **feedforward** (stabile e prevedibile in digitale) e il rilevatore **nel dominio logaritmico, dopo il calcolo del guadagno**: inviluppo liscio, nessun ritardo d'attacco, ginocchio regolabile. Il testo completo è riservato agli iscritti AES.
-- Implementazioni di riferimento con codice: la [libreria compressori di Faust](https://faustlibraries.grame.fr/libs/compressors/) e l'[oggetto `compressor` di MATLAB](https://au.mathworks.com/help/audio/ref/compressor.html) citano questo articolo.
+- La [libreria compressori di Faust](https://faustlibraries.grame.fr/libs/compressors/) cita l'articolo e fornisce implementazioni con sorgente pubblico.
 - Il "rilascio programma-dipendente" (due stadi, veloce e lento) è quello che avevamo già nel piano; non ho trovato una descrizione pubblica del metodo esatto dell'hardware.
 
-## 3. Altre emulazioni (solo come informazione)
+## 3. Modello digitale del VCA
 
-- Quella di Universal Audio nasce dal rilievo completo del circuito di un esemplare di riferimento più tre unità di epoche diverse. Quella di Slate è su licenza del costruttore. Nessuna ha il sorgente.
-- Thistressor (23DSP) descrive un'architettura parallela con distorsione asimmetrica a diodi, pre-distorsione e post-distorsione scalata dal rapporto attorno allo stadio di compressione. Non ha sorgente pubblico (vedi spec §2).
-- Non ho trovato alcuna fonte su come si modella in DSP il VCA dell'hardware originale. Cercarla su KVR (sezione DSP) o nelle liste Music-DSP.
+- Il modello DSP del VCA dell'hardware originale è un punto aperto. Le sezioni qui sopra descrivono il comportamento documentato dell'apparecchio e le tecniche di compressione digitale considerate.
 
 ## 4. Cosa cambia per il nostro `DistressorComp` (punti 1-5 recepiti in spec e piano, Task 8; il 6 resta una pratica di taratura)
 
@@ -33,7 +31,6 @@
 ## 5. Fonti
 
 - [Manuale del Distressor (copia su barryrudolph.com)](https://www.barryrudolph.com/recall/manuals/distressor1.pdf) e [altra copia](https://azur.novelty.fr/download/materiel_manuels/empirical_labs_distressor_manuel.pdf).
-- [Manuale EL8 Distressor di Universal Audio](https://help.uaudio.com/hc/en-us/articles/18741515014676-Empirical-Labs-EL8-Distressor-Manual).
 - [Sound On Sound sul Distressor](https://www.soundonsound.com/node/4922601) e [Mixdown, Gear Icons](https://mixdownmag.com.au/features/gear-icons-empirical-labs-distressor/).
 - [Intervista a Dave Derr, Tape Op](https://tapeop.com/interviews/33/dave-derr).
 - [Forum: tempi d'attacco del Distressor](https://gearspace.com/threads/distressor-attack-times.1050264/).
