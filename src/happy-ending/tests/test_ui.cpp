@@ -1478,9 +1478,10 @@ void test_back_layout_values() {
   }
 }
 
-// The preferences and the OVERSAMPLING index to the items of the back (no callbacks). The order: WEAR, TAPE FONT, VALUES FONT,
-// LOOK (RE-ROLL), SIZE in APPEARANCE, OVERSAMPLING in BEHAVIOUR. The preview's NOTES LAYER, METER HOLD and
-// METER RELEASE rows do nothing yet and are not offered (as Deep Throat).
+// The preferences, the OVERSAMPLING index and the instance behaviour to the items of the back (no callbacks). The order:
+// WEAR, NOTES LAYER (the recall marks, since 2026-12-04), TAPE FONT, VALUES FONT, LOOK (RE-ROLL), SIZE in APPEARANCE;
+// RECALL MARKS, MARK NOW and OVERSAMPLING (with its note under it) in BEHAVIOUR. The preview's METER HOLD and METER
+// RELEASE rows do nothing yet and are not offered (as Deep Throat).
 void test_settings_items_reflect_prefs() {
   using FairyTapes::Ui::BackColumn;
   using FairyTapes::Ui::BackItemKind;
@@ -1498,32 +1499,60 @@ void test_settings_items_reflect_prefs() {
             p.size = sizes[s];
             p.notes = (w + f) % 2 == 0;
             const auto items = settingsItems(p, o);
-            ASSERT_TRUE(items.size() == 6);
-            const int keys[] = {kSetWear, kSetTapeFont, kSetValuesFont, kSetLook, kSetSize, kSetOversampling};
-            const char* labels[] = {"WEAR", "TAPE FONT", "VALUES FONT", "LOOK", "SIZE", "OVERSAMPLING"};
-            const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice,
-                                          BackItemKind::Button, BackItemKind::Choice, BackItemKind::Choice};
-            for (std::size_t i = 0; i < 6; ++i) {
+            ASSERT_TRUE(items.size() == 9);
+            const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook, kSetSize, kSetRecallMode, kSetMarkNow,
+                                kSetOversampling};
+            const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK", "SIZE", "RECALL MARKS", "MARK NOW",
+                                    "OVERSAMPLING"};
+            const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice,
+                                          BackItemKind::Button, BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Button,
+                                          BackItemKind::Choice};
+            for (std::size_t i = 0; i < 9; ++i) {
               ASSERT_TRUE(items[i].key == keys[i] && items[i].label == labels[i] && items[i].kind == kinds[i]);
-              ASSERT_TRUE(items[i].column == (i == 5 ? BackColumn::Behaviour : BackColumn::Appearance));
+              ASSERT_TRUE(items[i].column == (i >= 6 ? BackColumn::Behaviour : BackColumn::Appearance));
+              if (kinds[i] != BackItemKind::Button) ASSERT_TRUE(items[i].selected == selectedFor(keys[i], p, o));
             }
             ASSERT_TRUE(items[0].selected == w && (items[0].options == std::vector<std::string>{"OFF", "LIGHT", "HEAVY"}));
-            ASSERT_TRUE(items[1].selected == f && items[1].tapeFontOptions &&
-                        (items[1].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
-            ASSERT_TRUE(items[2].selected == v && (items[2].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
-            ASSERT_TRUE(items[3].options == std::vector<std::string>{"RE-ROLL"} && items[3].note == "new wear, dirt and screws");
-            ASSERT_TRUE(items[4].selected == s && items[4].hint == "editor size of this plugin" && items[4].cellWidth == 63);
-            ASSERT_TRUE((items[4].options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
-            ASSERT_TRUE(items[5].selected == o && items[5].hint == "CLIP, TUBE, FINAL, METALHEAD" && items[5].cellWidth == 63);
-            ASSERT_TRUE((items[5].options == std::vector<std::string>{"OFF", "2\xC3\x97", "4\xC3\x97"}));
-            for (int key : {kSetWear, kSetTapeFont, kSetValuesFont, kSetSize})
-              ASSERT_TRUE(items[static_cast<std::size_t>(key - 1)].selected == selectedFor(key, p, o));
+            ASSERT_TRUE(items[1].selected == (p.notes ? 1 : 0) && items[1].hint == "pen marks on the knobs" &&
+                        (items[1].options == std::vector<std::string>{"HIDE", "SHOW"}));
+            ASSERT_TRUE(items[2].selected == f && items[2].tapeFontOptions &&
+                        (items[2].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
+            ASSERT_TRUE(items[3].selected == v && (items[3].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
+            ASSERT_TRUE(items[4].options == std::vector<std::string>{"RE-ROLL"} && items[4].note == "new wear, dirt and screws");
+            ASSERT_TRUE(items[5].selected == s && items[5].hint == "editor size of this plugin" && items[5].cellWidth == 63);
+            ASSERT_TRUE((items[5].options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
+            ASSERT_TRUE(items[6].selected == 0 && items[6].hint == "auto: set at every load" && items[6].cellWidth == 84);
+            ASSERT_TRUE((items[6].options == std::vector<std::string>{"AUTO", "MANUAL"}));
+            ASSERT_TRUE(items[7].options == std::vector<std::string>{"MARK NOW"} && items[7].hint == "marks at the current values");
+            ASSERT_TRUE(items[8].selected == o && items[8].hint == "CLIP, TUBE, FINAL, METALHEAD" && items[8].cellWidth == 63);
+            ASSERT_TRUE((items[8].options == std::vector<std::string>{"OFF", "2\xC3\x97", "4\xC3\x97"}));
             ASSERT_TRUE(selectedFor(kSetOversampling, p, o) == o && selectedFor(kSetLook, p, o) == 0);
           }
   // an index out of range is limited, never trusted
-  ASSERT_TRUE(settingsItems(Prefs{}, 7)[5].selected == 2 && settingsItems(Prefs{}, -3)[5].selected == 0);
+  ASSERT_TRUE(settingsItems(Prefs{}, 7)[8].selected == 2 && settingsItems(Prefs{}, -3)[8].selected == 0);
   // the default OVERSAMPLING is the parameter's (2x)
-  ASSERT_TRUE(kParams[kOversampling].defaultIndex == 1 && settingsItems(Prefs{}, kParams[kOversampling].defaultIndex)[5].selected == 1);
+  ASSERT_TRUE(kParams[kOversampling].defaultIndex == 1 && settingsItems(Prefs{}, kParams[kOversampling].defaultIndex)[8].selected == 1);
+  // RECALL MARKS shows the instance behaviour (an unknown index reads as Auto)
+  Behaviour manual;
+  manual.recallMode = 1;
+  ASSERT_TRUE(settingsItems(Prefs{}, 1, manual)[6].selected == 1 && selectedFor(kSetRecallMode, Prefs{}, 1, manual) == 1);
+  manual.recallMode = 7;
+  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, 1, manual) == 0);
+  // The BEHAVIOUR rows and the OVERSAMPLING note (two text lines under its row: the hint, then the note) never meet: the
+  // note sits under the OVERSAMPLING row, after the two recall rows, inside the box.
+  {
+    const auto all = settingsItems(Prefs{}, 1);
+    const int osRow = FairyTapes::Ui::itemRow(all, 8);
+    ASSERT_TRUE(osRow == 2 && FairyTapes::Ui::itemRow(all, 6) == 0 && FairyTapes::Ui::itemRow(all, 7) == 1);
+    ASSERT_TRUE(kOversamplingNoteBaseline == FairyTapes::Ui::itemRowY(osRow, kBackLayout) + 50);
+    ASSERT_TRUE(kOversamplingNoteBaseline + 6 <= kBackLayout.behaviour.y + kBackLayout.behaviour.h);
+    int rows[2] = {0, 0};
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      const int col = all[i].column == BackColumn::Appearance ? 0 : 1;
+      rows[col] = std::max(rows[col], FairyTapes::Ui::itemRow(all, i) + 1);
+    }
+    ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && rows[0] <= kBackLayout.maxRows);
+  }
 
   // The whole back: tabs, header, notes, the template accepts it (SETTINGS, the ROUTING diagram and CREDITS).
   const auto content = backContent(Prefs{}, 1);
@@ -1543,7 +1572,7 @@ void test_settings_items_reflect_prefs() {
   ASSERT_TRUE(notes[0] == "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.");
   ASSERT_TRUE(notes[1] == "Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.");
   ASSERT_TRUE(notes[2] == "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.");
-  ASSERT_TRUE(notes[3] == "Double-click on a knob returns it to its neutral default.");
+  ASSERT_TRUE(notes[3] == "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).");
   ASSERT_TRUE(std::string(oversamplingNote()) == "linear phase; the latency is reported to the host and changes only with this setting");
 }
 
@@ -1584,8 +1613,14 @@ void test_settings_item_to_prefs() {
           want.size = sizes[i];
           ASSERT_TRUE(applySetting(kSetSize, i, p) && same(p, want) && selectedFor(kSetSize, p, 1) == i);
         }
+        for (int i = 0; i < 2; ++i) {   // NOTES LAYER: shows or hides the recall marks
+          Prefs p = base, want = base;
+          want.notes = i == 1;
+          ASSERT_TRUE(applySetting(kSetNotes, i, p) && same(p, want) && selectedFor(kSetNotes, p, 1) == i);
+        }
         for (const auto& bad : {std::pair<int, int>{kSetWear, -1}, {kSetWear, 3}, {kSetTapeFont, 3}, {kSetTapeFont, -1},
                                 {kSetValuesFont, 2}, {kSetValuesFont, -1}, {kSetSize, 4}, {kSetSize, -1}, {kSetLook, 0},
+                                {kSetNotes, 2}, {kSetNotes, -1}, {kSetRecallMode, 1}, {kSetMarkNow, 0},
                                 {kSetOversampling, 1}, {0, 0}, {99, 1}}) {
           Prefs p = base;
           ASSERT_TRUE(!applySetting(bad.first, bad.second, p) && same(p, base));
@@ -1597,10 +1632,17 @@ void test_settings_item_to_prefs() {
     step = -1;
     ASSERT_TRUE(oversamplingStepFor(kSetOversampling, i, step) && step == i);
   }
-  for (const auto& bad : {std::pair<int, int>{kSetOversampling, -1}, {kSetOversampling, 3}, {kSetSize, 1}, {kSetWear, 0}, {kSetLook, 0}, {0, 0}}) {
+  for (const auto& bad : {std::pair<int, int>{kSetOversampling, -1}, {kSetOversampling, 3}, {kSetSize, 1}, {kSetWear, 0}, {kSetLook, 0},
+                          {kSetRecallMode, 1}, {0, 0}}) {
     step = 42;
     ASSERT_TRUE(!oversamplingStepFor(bad.first, bad.second, step) && step == 42);
   }
+  // RECALL MARKS: the instance behaviour (the decor, saved with the project), never a preference
+  Behaviour b;
+  ASSERT_TRUE(applyBehaviourSetting(kSetRecallMode, 1, b) && b.recallMode == 1);
+  ASSERT_TRUE(!applyBehaviourSetting(kSetRecallMode, 2, b) && !applyBehaviourSetting(kSetRecallMode, -1, b) && b.recallMode == 1);
+  for (int key : {(int)kSetWear, (int)kSetNotes, (int)kSetMarkNow, (int)kSetOversampling, 0})
+    ASSERT_TRUE(!applyBehaviourSetting(key, 0, b) && b.recallMode == 1);
 }
 
 // The "BACK ->" link of the front (the template's place, top right of the header) covers no control, no readout, no screw and

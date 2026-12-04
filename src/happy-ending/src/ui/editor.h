@@ -51,9 +51,17 @@
 // normalized digit height (fairy_ui/tape_font.h) while "handwritten values" is on (the default); the LUFS screen is an
 // instrument readout, not a printed value, and stays in the standard font (as the preview: it only writes the knob and
 // selector values by hand).
+// Recall marks (shared FairyTapes::Ui::RecallMarksView, over the wear and below the tapes, screws, screen and controls;
+// mandatory for every plug-in, DESIGN_SYSTEM.md 2026-12-04; model: Pillow Talk's editor): a blue pen mark on the scale of
+// every knob (the stepped ones too: at the angle of the normalized value) that moved by 2 % or more from the value it had
+// at the project load (RECALL MARKS AUTO) or at the last MARK NOW (back, BEHAVIOUR); the marks live in the instance decor
+// (state v3), MARK NOW stores the current values there (Controller::editDecor). Knobs only; a knob FINAL hides shows none.
+// NOTES LAYER (APPEARANCE, a preference) shows or hides them. Alt/Ctrl + double click on a knob returns it to its mark
+// while the mark shows (AnalogKnob::altDoubleClickTarget), else the plain double click gives the default.
 #pragma once
 
 #include "params.h"
+#include "state.h"
 #include "ui/editor_size.h"
 #include "ui/layout.h"
 #include "ui/prefs.h"
@@ -89,6 +97,7 @@ class ScrewView;
 class SilkscreenView;
 class TextLink;
 class WearView;
+class RecallMarksView;
 }
 
 namespace FairyTapes::HappyEnding {
@@ -234,6 +243,12 @@ private:
   // A SETTINGS choice on the back: a preference is applied, saved (a failed write is ignored) and shown at once; OVERSAMPLING
   // is written to the stored parameter as one host edit.
   void changeSetting(int key, int index);
+  // Recall marks: RECALL MARKS of the decor on the back, MARK NOW (the current values into the instance decor), the pen
+  // marks of every knob (with the knobs FINAL hides), NOTES LAYER.
+  void applyRecallMode(std::uint32_t mode);
+  void markRecallNow();
+  void updateRecallMarks();
+  void applyNotesLayer();
   // The step of OVERSAMPLING as the controller has it.
   int oversamplingStep() const;
 
@@ -270,6 +285,7 @@ private:
   GrTags* grTags_ = nullptr;
   LufsView* lufs_ = nullptr;
   FairyTapes::Ui::WearView* wear_ = nullptr;
+  FairyTapes::Ui::RecallMarksView* recallView_ = nullptr;   // the pen marks, owned by the front
   std::vector<TapeView*> tapes_;                                         // layoutFromSeed order
   std::array<FairyTapes::Ui::ScrewView*, kNumScrewViews> screws_{};      // kScrewPos order
   ScreenDisplayView* screen_ = nullptr;   // the shared screen (Task 11)
@@ -288,6 +304,8 @@ private:
   bool valuesHandwritten_ = true;                       // the yellow values in the tape font
   FairyTapes::Ui::TapeFontId valuesFont_ = FairyTapes::Ui::TapeFontId::Zeyada;   // tapeFontIdOf(tapeFont_)
   std::uint32_t seed_ = 0;                              // the decor's seed; 0 = not ready, nothing seeded is drawn
+  std::uint32_t recallMode_ = 0;                        // the decor's RECALL MARKS (0 Auto, 1 Manual)
+  RecallMarks recall_;                                  // the decor's recall marks
   std::uint32_t decorRevision_ = 0;
   bool decorKnown_ = false;
   std::vector<std::string> tapeTexts_;

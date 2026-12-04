@@ -118,6 +118,7 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   Decor stored;
   if (!deserializeState(bytes.data(), bytes.size(), norm, stored))
     return Steinberg::kResultFalse;
+  applyRecallOnLoad(norm, stored);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
   const int osBefore = indexFromNorm(kOversampling, getParamNormalized(kOversampling));
   loadingState_ = true;  // one restart request after the whole load, not one per parameter
   for (int i = 0; i < static_cast<int>(kNumParams); ++i)

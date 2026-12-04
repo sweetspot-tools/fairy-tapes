@@ -39,6 +39,7 @@ constexpr std::size_t kHeaderBytes = 4;
 constexpr std::size_t kV1Bytes = kHeaderBytes + sizeof(double) * kNumParams;
 constexpr std::size_t kV2ParamBytes = kHeaderBytes + 4 + sizeof(double) * kNumParams;   // version, count, values
 constexpr std::size_t kEmptyDecorBytes = 4 + 4 * 4 + 4;   // seed + 4 angles + text count
+constexpr std::size_t kRecallBlockBytes = 4 + 4 + 4 + sizeof(double) * kNumParams;   // v3: mode, flag, count, marks
 
 // A version-1 blob built by hand (the layout older builds wrote): int32 1, then the values as float64.
 std::vector<uint8_t> v1Blob(const double* norm) {
@@ -110,7 +111,7 @@ void testRoundTrip() {
   }
   std::vector<uint8_t> bytes;
   serializeState(in, Decor{}, bytes);
-  ASSERT_TRUE(bytes.size() == kV2ParamBytes + kEmptyDecorBytes);
+  ASSERT_TRUE(bytes.size() == kV2ParamBytes + kEmptyDecorBytes + kRecallBlockBytes);
   loadDefaults(out);
   Decor d;
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, d));
@@ -136,7 +137,7 @@ void testRejectsUnknownVersion() {
   nonDefaultNorms(in);
   std::vector<uint8_t> bytes;
   serializeState(in, Decor{}, bytes);
-  for (uint32_t bad : {0u, 3u, 99u, 0xFFFFFFFFu}) {
+  for (uint32_t bad : {0u, 4u, 99u, 0xFFFFFFFFu}) {
     std::vector<uint8_t> b = bytes;
     for (int k = 0; k < 4; ++k) b[static_cast<std::size_t>(k)] = static_cast<uint8_t>(bad >> (8 * k));
     double out[kNumParams];
@@ -155,14 +156,14 @@ void testRejectsUnknownVersion() {
 }
 
 void testListenAndSetNotStored() {
-  // The blob is exactly the version, the count, kNumParams values and the decor: nothing for the hidden session parameters,
-  // whose IDs lie beyond the table.
+  // The blob is exactly the version, the count, kNumParams values, the decor and the recall marks (one per stored
+  // parameter): nothing for the hidden session parameters, whose IDs lie beyond the table.
   ASSERT_TRUE(static_cast<int>(kListenBand) >= kNumParams && static_cast<int>(kSetActive) >= kNumParams);
   double in[kNumParams];
   loadDefaults(in);
   std::vector<uint8_t> bytes;
   serializeState(in, Decor{}, bytes);
-  ASSERT_TRUE(bytes.size() == kV2ParamBytes + kEmptyDecorBytes);
+  ASSERT_TRUE(bytes.size() == kV2ParamBytes + kEmptyDecorBytes + kRecallBlockBytes);
   // The session parameters start at LISTEN off (-1) and SET off.
   ASSERT_TRUE(listenFromNorm(normFromListen(-1)) == -1);
   ASSERT_TRUE(kDefaultListenNorm == normFromListen(-1) && kDefaultSetNorm == 0.0);
@@ -222,13 +223,13 @@ void testExtraBytesIgnoredAndValuesSanitized() {
   ASSERT_TRUE(out[kInputGain] == 1.0 && out[kCeiling] == defaults[kCeiling]);
 }
 
-void testLayoutIsLittleEndianVersionTwo() {
+void testLayoutIsLittleEndianVersionThree() {
   double in[kNumParams];
   loadDefaults(in);
   std::vector<uint8_t> bytes;
   serializeState(in, Decor{}, bytes);
-  ASSERT_TRUE(kStateVersion == 2);
-  ASSERT_TRUE(bytes[0] == 2 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0);
+  ASSERT_TRUE(kStateVersion == 3);
+  ASSERT_TRUE(bytes[0] == 3 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0);
   // the parameter count follows the version
   ASSERT_TRUE(bytes[4] == kNumParams && bytes[5] == 0 && bytes[6] == 0 && bytes[7] == 0);
   double first;
@@ -241,13 +242,18 @@ void testLayoutIsLittleEndianVersionTwo() {
   d.tapeTexts = {"AB"};
   serializeState(in, d, bytes);
   const std::size_t at = kV2ParamBytes;
-  ASSERT_TRUE(bytes.size() == kV2ParamBytes + kEmptyDecorBytes + 4 + 2);
+  ASSERT_TRUE(bytes.size() == kV2ParamBytes + kEmptyDecorBytes + 4 + 2 + kRecallBlockBytes);
   ASSERT_TRUE(bytes[at] == 4 && bytes[at + 1] == 3 && bytes[at + 2] == 2 && bytes[at + 3] == 1);
   float angle;
   std::memcpy(&angle, bytes.data() + at + 4, sizeof angle);
   ASSERT_TRUE(angle == 1.f);
   const std::size_t count = at + 4 + 16;
   ASSERT_TRUE(bytes[count] == 1 && bytes[count + 4] == 2 && bytes[count + 8] == 'A' && bytes[count + 9] == 'B');
+  // then the recall marks: uint32 mode, uint32 flag, uint32 count of marks (the table size), the marks
+  const std::size_t recall = count + 10;
+  ASSERT_TRUE(bytes.size() == recall + kRecallBlockBytes);
+  ASSERT_TRUE(detail::getLE(bytes.data() + recall, 4) == 0 && detail::getLE(bytes.data() + recall + 4, 4) == 0);
+  ASSERT_TRUE(detail::getLE(bytes.data() + recall + 8, 4) == static_cast<uint64_t>(kNumParams));
 }
 
 void test_state_v2_roundtrip() {
@@ -443,6 +449,9 @@ void test_decor_sanitised() {
     detail::putLE(raw, 40u, 4);
     raw.insert(raw.end(), 40, i == 0 ? '\x07' : 'q');
   }
+  detail::putLE(raw, 0u, 4);   // recall marks: mode Auto, none stored, none announced
+  detail::putLE(raw, 0u, 4);
+  detail::putLE(raw, 0u, 4);
   ASSERT_TRUE(deserializeDecor(raw.data(), raw.size(), got));
   ASSERT_TRUE(got.screwAngles[0] == 0.f && got.screwAngles[1] == 270.f && got.screwAngles[2] == 0.f);
   ASSERT_TRUE(got.tapeTexts.size() == static_cast<std::size_t>(kMaxTapeTexts) && got.tapeTexts[0].empty());
@@ -489,7 +498,7 @@ void test_decor_message_roundtrip() {
   other.id = "Oversampling";   // the other message of this plug-in is not a decor
   ASSERT_TRUE(!decodeDecorMessage(&other, keep) && keep.seed == 1);
   FakeMsg corrupt = m;
-  corrupt.attrs.blob.resize(corrupt.attrs.blob.size() - 1);   // cuts the last text
+  corrupt.attrs.blob.resize(corrupt.attrs.blob.size() - 1);   // cuts the last recall mark
   ASSERT_TRUE(!decodeDecorMessage(&corrupt, keep) && keep.seed == 1);
   FakeMsg empty;
   empty.id = kMsgDecor;   // attribute missing
@@ -498,6 +507,156 @@ void test_decor_message_roundtrip() {
   huge.attrs.blob.assign(kMaxStateBytes + 1, 0);
   ASSERT_TRUE(!decodeDecorMessage(&huge, keep) && keep.seed == 1);
   ASSERT_TRUE(!decodeDecorMessage<FakeMsg>(nullptr, keep));
+}
+
+// ---- State v3: the recall marks (shared fairy_ui/recall_marks.h) and their mode ------------------------------------
+Decor recallDecor() {
+  Decor d = sampleDecor();
+  d.behaviour.recallMode = 1;   // Manual: the saved marks are kept at a load
+  d.recall.valid = true;
+  for (int i = 0; i < kNumParams; ++i) d.recall.values[static_cast<std::size_t>(i)] = (i + 2) / 97.0;
+  return d;
+}
+bool sameRecall(const Decor& a, const Decor& b) {
+  return a.recall.valid == b.recall.valid && a.recall.values == b.recall.values && a.behaviour.recallMode == b.behaviour.recallMode;
+}
+// The v2 blob of the same state: version 2 and the recall block dropped.
+std::vector<uint8_t> v2Of(const double* norm, const Decor& d) {
+  std::vector<uint8_t> out;
+  serializeState(norm, d, out);
+  out.resize(out.size() - kRecallBlockBytes);
+  out[0] = 2;
+  return out;
+}
+
+void test_state_v3_roundtrips_recall_marks() {
+  double in[kNumParams], out[kNumParams];
+  nonDefaultNorms(in);
+  Decor a = recallDecor();
+  std::vector<uint8_t> bytes;
+  serializeState(in, a, bytes);
+  ASSERT_TRUE(bytes.size() <= kMaxStateBytes);
+  Decor got;
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, got));
+  ASSERT_TRUE(sameNorms(in, out) && sameDecor(got, a) && sameRecall(got, a));
+  a.recall.valid = false;   // no marks: the flag says so (the values are not used)
+  a.behaviour.recallMode = 0;
+  serializeState(in, a, bytes);
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, got));
+  ASSERT_TRUE(!got.recall.valid && got.behaviour.recallMode == 0 && sameDecor(got, a));
+  // and through the message blob
+  std::vector<uint8_t> db;
+  serializeDecor(recallDecor(), db);
+  Decor g2;
+  ASSERT_TRUE(deserializeDecor(db.data(), db.size(), g2) && sameRecall(g2, recallDecor()));
+}
+
+void test_older_states_load_without_marks() {
+  double in[kNumParams], out[kNumParams];
+  nonDefaultNorms(in);
+  const std::vector<uint8_t> v2 = v2Of(in, recallDecor());
+  Decor got = recallDecor();   // marks before the load are not kept
+  ASSERT_TRUE(deserializeState(v2.data(), v2.size(), out, got));
+  ASSERT_TRUE(sameNorms(in, out) && sameDecor(got, sampleDecor()));
+  ASSERT_TRUE(!got.recall.valid && got.behaviour.recallMode == 0);   // no stored marks, mode Auto
+  const std::vector<uint8_t> v1 = v1Blob(in);
+  Decor g1 = recallDecor();
+  ASSERT_TRUE(deserializeState(v1.data(), v1.size(), out, g1));
+  ASSERT_TRUE(!g1.recall.valid && g1.behaviour.recallMode == 0);
+}
+
+// Marks clamped to 0..1; a non-finite one takes the parameter's loaded value; an unknown mode is Auto; a flag other than 0
+// or 1 or a cut recall block is a corrupt decor part: the parameters load, the decor (marks included) is the default one.
+void test_recall_marks_are_sanitised() {
+  double in[kNumParams], out[kNumParams];
+  nonDefaultNorms(in);
+  Decor a = recallDecor();
+  a.recall.values[kTilt] = std::nan("");
+  a.recall.values[kInputGain] = 7.0;
+  a.recall.values[kOutputGain] = -std::numeric_limits<double>::infinity();
+  a.behaviour.recallMode = 9;
+  std::vector<uint8_t> bytes;
+  serializeState(in, a, bytes);
+  Decor got;
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, got));
+  ASSERT_TRUE(got.behaviour.recallMode == 0 && got.recall.valid);
+  ASSERT_TRUE(got.recall.values[kTilt] == out[kTilt] && got.recall.values[kOutputGain] == out[kOutputGain]);
+  ASSERT_TRUE(got.recall.values[kInputGain] == 1.0);
+  serializeState(in, recallDecor(), bytes);
+  std::vector<uint8_t> bad(bytes);
+  bad[bytes.size() - kRecallBlockBytes + 4] = 2;   // the flag
+  Decor g2 = recallDecor();
+  ASSERT_TRUE(deserializeState(bad.data(), bad.size(), out, g2) && sameNorms(in, out) && isDefaultDecor(g2));
+  ASSERT_TRUE(!g2.recall.valid && g2.behaviour.recallMode == 0);
+  for (std::size_t cut = bytes.size() - kRecallBlockBytes; cut < bytes.size(); ++cut) {
+    Decor g3 = recallDecor();
+    ASSERT_TRUE(deserializeState(bytes.data(), cut, out, g3) && sameNorms(in, out) && isDefaultDecor(g3) && !g3.recall.valid);
+  }
+  // an absurd count of marks: corrupt too
+  bad = bytes;
+  for (int k = 0; k < 4; ++k) bad[bytes.size() - kRecallBlockBytes + 8 + static_cast<std::size_t>(k)] = 0xFF;
+  Decor g4 = recallDecor();
+  ASSERT_TRUE(deserializeState(bad.data(), bad.size(), out, g4) && isDefaultDecor(g4) && !g4.recall.valid);
+}
+
+// The table only grows at the end: a recall block written by an older build has fewer marks (the missing ones take the
+// parameter's loaded value, so they show no mark), one written by a newer build more (the extra ones are skipped).
+void test_recall_marks_follow_the_table_size() {
+  double in[kNumParams], out[kNumParams];
+  nonDefaultNorms(in);
+  const Decor d = recallDecor();
+  for (uint32_t count : {static_cast<uint32_t>(kNumParams - 3), static_cast<uint32_t>(kNumParams + 2)}) {
+    std::vector<uint8_t> blob = v2Of(in, d);
+    blob[0] = 3;
+    detail::putLE(blob, 1u, 4);   // Manual
+    detail::putLE(blob, 1u, 4);   // marks stored
+    detail::putLE(blob, count, 4);
+    for (uint32_t i = 0; i < count; ++i) {
+      const double v = i < static_cast<uint32_t>(kNumParams) ? d.recall.values[i] : 0.25;
+      uint64_t bits;
+      std::memcpy(&bits, &v, sizeof bits);
+      detail::putLE(blob, bits, 8);
+    }
+    Decor got;
+    ASSERT_TRUE(deserializeState(blob.data(), blob.size(), out, got));
+    ASSERT_TRUE(sameDecor(got, d) && got.recall.valid && got.behaviour.recallMode == 1);
+    for (int i = 0; i < kNumParams; ++i)
+      ASSERT_TRUE(got.recall.values[static_cast<std::size_t>(i)] == (i < static_cast<int>(count) ? d.recall.values[static_cast<std::size_t>(i)] : out[i]));
+  }
+}
+
+// A project load (processor setState, controller setComponentState): Auto marks the values just loaded, Manual keeps the
+// saved marks, an older state (Auto) gets marks at its values all the same (The Stripper's rule).
+void test_project_load_sets_the_marks() {
+  double in[kNumParams], out[kNumParams];
+  nonDefaultNorms(in);
+  Decor a = recallDecor();
+  a.behaviour.recallMode = 0;
+  std::vector<uint8_t> bytes;
+  serializeState(in, a, bytes);
+  Decor b;
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  applyRecallOnLoad(out, b);
+  ASSERT_TRUE(b.recall.valid);
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(b.recall.values[static_cast<std::size_t>(i)] == out[i]);
+  a.behaviour.recallMode = 1;
+  serializeState(in, a, bytes);
+  ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
+  applyRecallOnLoad(out, b);
+  ASSERT_TRUE(b.recall.valid && b.recall.values[kTilt] == (kTilt + 2) / 97.0);
+  const std::vector<uint8_t> old = v2Of(in, a);
+  Decor c;
+  ASSERT_TRUE(deserializeState(old.data(), old.size(), out, c));
+  applyRecallOnLoad(out, c);
+  ASSERT_TRUE(c.recall.valid && c.recall.values[kTilt] == out[kTilt]);
+}
+
+void test_decor_message_carries_recall_marks() {
+  const Decor a = recallDecor();
+  FakeMsg m;
+  encodeDecorMessage(&m, a);
+  Decor b;
+  ASSERT_TRUE(decodeDecorMessage(&m, b) && sameRecall(b, a) && sameDecor(b, a));
 }
 
 } // namespace
@@ -510,7 +669,7 @@ int main() {
   RUN_TEST(testListenAndSetNotStored);
   RUN_TEST(test_state_v1_short_blob_still_loads);
   RUN_TEST(testExtraBytesIgnoredAndValuesSanitized);
-  RUN_TEST(testLayoutIsLittleEndianVersionTwo);
+  RUN_TEST(testLayoutIsLittleEndianVersionThree);
   RUN_TEST(test_state_v2_roundtrip);
   RUN_TEST(test_state_v2_fewer_params_than_the_build);
   RUN_TEST(test_state_v2_more_params_than_the_build);
@@ -518,6 +677,12 @@ int main() {
   RUN_TEST(test_state_v2_corrupt_decor);
   RUN_TEST(test_decor_sanitised);
   RUN_TEST(test_decor_message_roundtrip);
+  RUN_TEST(test_state_v3_roundtrips_recall_marks);
+  RUN_TEST(test_older_states_load_without_marks);
+  RUN_TEST(test_recall_marks_are_sanitised);
+  RUN_TEST(test_recall_marks_follow_the_table_size);
+  RUN_TEST(test_project_load_sets_the_marks);
+  RUN_TEST(test_decor_message_carries_recall_marks);
   std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
   return g_failed ? 1 : 0;
 }

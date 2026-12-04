@@ -222,6 +222,7 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
   if (!deserializeState(bytes.data(), bytes.size(), norm, decor))
     return Steinberg::kResultFalse;
   ensureSeed(decor);          // v1, seed 0 or a corrupt decor: a new seed, saved by the next getState
+  applyRecallOnLoad(norm, decor);   // RECALL MARKS Auto: the values just loaded (the controller does the same)
   for (int i = 0; i < static_cast<int>(kNumParams); ++i) param_[static_cast<std::size_t>(i)].store(norm[i]);
   listen_.store(-1);          // session parameters: always off after a load
   setActive_.store(false);

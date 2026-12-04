@@ -56,7 +56,8 @@ public:
   // decorRevision() changes whenever the decor does, so the editor can poll it.
   Decor decor() const;
   std::uint32_t decorRevision() const { return decorRevision_.load(); }
-  // An editor edit (screw angle, tape text, re-roll): sanitized, kept, sent to the processor, project marked dirty.
+  // An editor edit (screw angle, tape text, re-roll, RECALL MARKS, MARK NOW): sanitized, kept, sent to the processor,
+  // project marked dirty.
   // Seed 0 keeps the current seed (and generates one if there is none yet).
   void editDecor(Decor d);
 

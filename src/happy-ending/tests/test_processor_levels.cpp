@@ -456,7 +456,8 @@ void test_state_round_trip_and_session_parameters_not_stored() {
 
   VecStream s;
   CHECK(h.comp->getState(&s) == kResultOk);
-  CHECK(s.data.size() == kStateSizeV2 + 4 + 4 * kNumScrews + 4);   // parameters, seed, angles, no texts: nothing for LISTEN / SET
+  // parameters, seed, angles, no texts, the recall block (mode, flag, count, one mark per parameter): nothing for LISTEN / SET
+  CHECK(s.data.size() == kStateSizeV2 + 4 + 4 * kNumScrews + 4 + 4 + 4 + 4 + 8 * kNumParams);
   double norm[kNumParams];
   Decor decor;
   CHECK(deserializeState(s.data.data(), s.data.size(), norm, decor));
@@ -470,7 +471,16 @@ void test_state_round_trip_and_session_parameters_not_stored() {
   CHECK(g.comp->setState(&s) == kResultOk);
   VecStream s2;
   CHECK(g.comp->getState(&s2) == kResultOk);
-  CHECK(s2.data == s.data);
+  // the same state, with the recall marks a load sets (RECALL MARKS Auto: the values just loaded)
+  {
+    double n[kNumParams];
+    Decor d;
+    CHECK(deserializeState(s.data.data(), s.data.size(), n, d));
+    applyRecallOnLoad(n, d);
+    std::vector<uint8_t> expected;
+    serializeState(n, d, expected);
+    CHECK(s2.data == expected);
+  }
 
   // refuses an unknown version, tolerates a truncated blob (the missing parameters keep their defaults)
   VecStream bad; bad.data = s.data; bad.data[0] = 9;

@@ -8,6 +8,9 @@
  * The preferences folder is a scratch one ($XDG_CONFIG_HOME), never the user's: an editor made here reads no SIZE unless
  * a test writes one. CountingHandler stands for the host's IComponentHandler and counts every beginEdit / performEdit /
  * endEdit the editor sends through the controller.
+ * Also the recall marks (shared fairy_ui/recall_marks.h, mandatory for every plug-in since 2026-12-04; model: Pillow
+ * Talk's tests): the pen marks on the knobs, MARK NOW and RECALL MARKS on the back, NOTES LAYER, Alt/Ctrl + double click,
+ * hidden knobs, the load rule of the controller; and that the SETTINGS labels and hints fit the label column.
  */
 #include "controller.h"
 #include "params.h"
@@ -36,6 +39,7 @@
 #include "fairy_ui/flip_view.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
+#include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/silkscreen.h"
 #include "fairy_ui/silkscreen_view.h"
 #include "fairy_ui/screw_view.h"
@@ -45,6 +49,9 @@
 #include "fairy_ui/wear.h"
 #include "fairy_ui/wear_view.h"
 
+#include "state.h"
+
+#include "public.sdk/source/common/memorystream.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "vstgui/lib/cbitmap.h"
@@ -111,6 +118,7 @@ struct EditorTest {
   static FairyTapes::Ui::TextLink* backLink(const Editor& ed) { return ed.backLink_; }
   static FairyTapes::Ui::PanelFlip& flip(Editor& ed) { return ed.flip_; }
   static VSTGUI::CView* oversamplingNote(const Editor& ed) { return ed.oversamplingNote_; }
+  static FairyTapes::Ui::RecallMarksView* recallView(const Editor& ed) { return ed.recallView_; }
   // The size the window has now (the preference may be ahead of it when the host refused).
   static EditorSize appliedSize(const Editor& ed) { return ed.size_; }
   // A frame that was never opened (no window): the editor zooms it as it zooms the real one.
@@ -3311,6 +3319,185 @@ void test_oversampling_from_back_is_one_edit() {
 
 } // namespace
 
+// ---- Recall marks (shared fairy_ui/recall_marks.h, 2026-12-04) -----------------------------------------------------
+// The pen marks on the front: none on a fresh instance; MARK NOW (back, BEHAVIOUR) marks the current values; a knob moved
+// away shows its mark (2 % of the travel); knobs only (not the buttons, the lit choices, the cycling selectors); a knob
+// FINAL hides shows none; NOTES LAYER HIDE hides them all.
+void test_recall_marks_on_the_front() {
+  noPrefs();
+  OwnController oc;
+  oc.ctl.editDecor(seededDecor(0x5151A0A0u));
+  Editor ed(&oc.ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  ASSERT_TRUE(marks != nullptr && back != nullptr && marks->isVisible());   // NOTES LAYER: SHOW by default
+  int knobs = 0;
+  for (const ControlSpec& c : kControls) {
+    bool listed = false;
+    for (const auto& k : marks->knobs()) {
+      if (k.id != static_cast<int>(c.id)) continue;
+      listed = true;
+      const Point p = knobCentre(c);
+      ASSERT_TRUE(k.cx == p.x && k.cy == p.y && k.capRadius == c.capRadius);   // on the cap's scale
+    }
+    ASSERT_TRUE(listed == (c.kind == Kind::Knob));   // knobs only
+    if (c.kind == Kind::Knob) ++knobs;
+  }
+  ASSERT_TRUE(static_cast<int>(marks->knobs().size()) == knobs && knobs > 30);
+
+  const double tilt0 = normFromIndex(kTilt, kParams[kTilt].defaultIndex);
+  const double tiltFar = normFromIndex(kTilt, 0);
+  ASSERT_TRUE(std::fabs(tilt0 - tiltFar) >= 0.02);
+  oc.ctl.setParamNormalized(kTilt, tiltFar);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!marks->markShown(kTilt));   // a fresh instance has no marks
+  const int mark = FairyTapes::Ui::findItem(back->content(), kSetMarkNow);
+  ASSERT_TRUE(mark >= 0 && back->content().items[static_cast<std::size_t>(mark)].onPress);
+  const std::uint32_t seed = ed.wearSeed();
+  back->content().items[static_cast<std::size_t>(mark)].onPress();   // MARK NOW (not RE-ROLL)
+  ASSERT_TRUE(ed.wearSeed() == seed && oc.ctl.decor().seed == seed);
+  ASSERT_TRUE(oc.ctl.decor().recall.valid && oc.ctl.decor().recall.values[kTilt] == tiltFar);
+  ASSERT_TRUE(!marks->markShown(kTilt));
+  oc.ctl.setParamNormalized(kTilt, tilt0);
+  oc.ctl.setParamNormalized(kGlueOn, 0.0);      // a button: never a mark
+  oc.ctl.setParamNormalized(kGlueRatio, 1.0);   // a cycling selector: never a mark
+  oc.ctl.setParamNormalized(kFinalMode, 1.0);   // a lit choice: never a mark (and FINAL shows DRIVE)
+  EditorTest::tick(ed);
+  ASSERT_TRUE(marks->markShown(kTilt) && !marks->markShown(kGlueOn) && !marks->markShown(kGlueRatio) && !marks->markShown(kFinalMode));
+
+  // Alt/Ctrl + double click: back to the mark while it shows, else the plain double click
+  auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kTilt));
+  ASSERT_TRUE(knob != nullptr && knob->altDoubleClickTarget);
+  float v = -1.f;
+  ASSERT_TRUE(knob->altDoubleClickTarget(v) && std::fabs(v - static_cast<float>(tiltFar)) < 1e-6f);
+  auto* still = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kGlueMix));
+  ASSERT_TRUE(still != nullptr && still->altDoubleClickTarget && !still->altDoubleClickTarget(v));
+
+  // a user edit through the knob (valueChanged) updates the mark at once
+  knob->setValueNormalized(static_cast<float>(tiltFar));
+  ed.valueChanged(knob);
+  ASSERT_TRUE(!marks->markShown(kTilt));
+
+  // FINAL hides EFFECT and CURVE in CLIP: their marks go with them
+  oc.ctl.setParamNormalized(kFinalEffect, normFromIndex(kFinalEffect, 0) == oc.ctl.getParamNormalized(kFinalEffect)
+                                              ? 1.0 : 0.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!marks->markShown(kFinalEffect));   // hidden (CLIP)
+  oc.ctl.setParamNormalized(kFinalMode, 0.0);     // INFLATE: shown again
+  EditorTest::tick(ed);
+  ASSERT_TRUE(marks->markShown(kFinalEffect));
+
+  // NOTES LAYER: HIDE hides the marks, SHOW brings them back (a preference)
+  ASSERT_TRUE(chooseOption(back, kSetNotes, 0));
+  ASSERT_TRUE(!marks->isVisible() && !EditorTest::prefs(ed).notes && back->selected(kSetNotes) == 0);
+  ASSERT_TRUE(chooseOption(back, kSetNotes, 1));
+  ASSERT_TRUE(marks->isVisible() && EditorTest::prefs(ed).notes);
+  EditorTest::destroy(ed, root);
+  noPrefs();
+}
+
+// RECALL MARKS on the back goes to the instance decor (saved with the project), not to a parameter; marks changed
+// elsewhere (a state, the processor) reach the front on the timer.
+void test_recall_mode_and_marks_from_the_controller() {
+  noPrefs();
+  OwnController oc;
+  oc.ctl.editDecor(seededDecor(0x5151A0A1u));
+  oc.ctl.setComponentHandler(&g_host);
+  g_host.clear();
+  Editor ed(&oc.ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
+  ASSERT_TRUE(back != nullptr && marks != nullptr && back->selected(kSetRecallMode) == 0);
+  ASSERT_TRUE(chooseOption(back, kSetRecallMode, 1));
+  ASSERT_TRUE(oc.ctl.decor().behaviour.recallMode == 1 && back->selected(kSetRecallMode) == 1);
+  ASSERT_TRUE(g_host.total() == 0);   // not a parameter edit
+  Decor d = oc.ctl.decor();
+  d.recall.valid = true;
+  d.recall.values.fill(0.0);
+  oc.ctl.editDecor(d);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(marks->markShown(kInputGain));   // INPUT GAIN at its default (0 dB, mid travel) now sits away from its mark
+  d.behaviour.recallMode = 0;                  // undo / a state: the back follows
+  oc.ctl.editDecor(d);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(back->selected(kSetRecallMode) == 0);
+  EditorTest::destroy(ed, root);
+  oc.ctl.setComponentHandler(nullptr);
+}
+
+// An editor made after the marks exist (a project loaded before the window opened) shows them at once.
+void test_recall_marks_shown_when_the_editor_opens() {
+  noPrefs();
+  OwnController oc;
+  Decor d = seededDecor(0x5151A0A2u);
+  d.recall.valid = true;
+  d.recall.values.fill(0.0);
+  oc.ctl.editDecor(d);
+  Editor ed(&oc.ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
+  ASSERT_TRUE(marks != nullptr && marks->markShown(kInputGain) && marks->markShown(kTilt));
+  EditorTest::destroy(ed, root);
+}
+
+// The controller's load rule (setComponentState): Auto marks the values just loaded, Manual keeps the saved marks.
+void test_controller_marks_at_project_load() {
+  OwnController oc;
+  double values[kNumParams];
+  loadDefaults(values);
+  values[kTilt] = normFromIndex(kTilt, 2);
+  Decor s;
+  s.seed = 5;
+  s.recall.valid = true;
+  s.recall.values.fill(0.7);
+  for (std::uint32_t mode : {0u, 1u}) {
+    s.behaviour.recallMode = mode;
+    std::vector<std::uint8_t> bytes;
+    serializeState(values, s, bytes);
+    auto* stream = new Steinberg::MemoryStream(bytes.data(), static_cast<Steinberg::TSize>(bytes.size()));
+    ASSERT_TRUE(oc.ctl.setComponentState(stream) == Steinberg::kResultOk);
+    stream->release();
+    const Decor d = oc.ctl.decor();
+    ASSERT_TRUE(d.recall.valid && d.behaviour.recallMode == mode);
+    ASSERT_TRUE(d.recall.values[kTilt] == (mode == 0 ? values[kTilt] : 0.7));
+  }
+}
+
+// SETTINGS: every label (13 px) and hint (10 px, bold Arial as BackView draws them) ends before its row's control. One
+// exception, older than the recall marks: the OVERSAMPLING hint (the preview's "CLIP, TUBE, FINAL, METALHEAD") is a few px
+// wider than the label column; it must at least stay under its control (the hint's top, 8 px over its baseline 32 px under
+// the row, at or below the control's bottom) and above the oversampling note and the next row.
+void test_settings_text_fits_the_label_column() {
+  const auto content = backContent(Prefs{}, 1);
+  auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(100, 100), 1.0);
+  ASSERT_TRUE(ctx != nullptr);
+  ctx->beginDraw();
+  bool fits = true;
+  for (std::size_t i = 0; i < content.items.size(); ++i) {
+    const auto& it = content.items[i];
+    const double x0 = FairyTapes::Ui::labelX(it.column, kBackLayout);
+    const auto box = FairyTapes::Ui::itemControlBox(it, FairyTapes::Ui::itemRow(content.items, i), kBackLayout);
+    ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 13, VSTGUI::kBoldFace));
+    const double label = ctx->getStringWidth(it.label.c_str());
+    ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 10, VSTGUI::kBoldFace));
+    const double hint = it.hint.empty() ? 0.0 : ctx->getStringWidth(it.hint.c_str());
+    if (it.key == kSetOversampling && x0 + label + 6 <= box.x) {
+      const double rowY = FairyTapes::Ui::itemRowY(FairyTapes::Ui::itemRow(content.items, i), kBackLayout);
+      if (rowY + 32 - 8 < box.y + box.h || rowY + 32 + 4 > kOversamplingNoteBaseline - 10) fits = false;
+      continue;
+    }
+    if (x0 + std::max(label, hint) + 6 > box.x) {
+      std::fprintf(stderr, "  %s: label %.0f px, hint \"%s\" %.0f px, room %.0f px\n", it.label.c_str(), label, it.hint.c_str(),
+                   hint, box.x - x0 - 6);
+      fits = false;
+    }
+  }
+  ctx->endDraw();
+  ASSERT_TRUE(fits);
+}
+
 int main() {
   // The editor reads its SIZE from the user's preferences: a scratch folder instead of the real one.
   char scratch[] = "/tmp/happy_ending_editor_XXXXXX";
@@ -3399,6 +3586,11 @@ int main() {
     RUN_TEST(test_open_does_not_reread_size);
     RUN_TEST(test_oversampling_from_back_is_one_edit);
     RUN_TEST(test_editor_timer_stops_on_close);
+    RUN_TEST(test_recall_marks_on_the_front);
+    RUN_TEST(test_recall_mode_and_marks_from_the_controller);
+    RUN_TEST(test_recall_marks_shown_when_the_editor_opens);
+    RUN_TEST(test_controller_marks_at_project_load);
+    RUN_TEST(test_settings_text_fits_the_label_column);
     g_ctl = nullptr;
     ctl.terminate();
     failed = g_failed;

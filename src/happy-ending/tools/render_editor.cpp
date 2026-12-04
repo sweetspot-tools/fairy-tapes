@@ -3,7 +3,7 @@
 //                      [band-off=0..5] [listen=0..2] [set] [meters] [cycles=<n>]
 //                      [view=eq|glue|clip|limit|final] [scope=<n>] [demo] [ms]
 //                      [seed=<n>] [wear=off|light|heavy] [tapefont=zeyada|rocksalt|homemade] [values=tape|standard]
-//                      [tape=<slot>:<text>] [os=0..2]
+//                      [tape=<slot>:<text>] [os=0..2] [recall] [moved] [recall-mode=auto|manual] [notes=hide|show]
 // Writes <out-dir>/front.png and the four tabs of the back, back_settings.png, back_buttons.png, back_routing.png and
 // back_credits.png (all 1280 x 890, logical size: SIZE and the host factor only scale the window). os= sets OVERSAMPLING (the OFF / 2x / 4x row of SETTINGS).
 // bypass, final=, stage-off=, band-off=, listen= and set go through the controller's parameters, picked up by the
@@ -16,7 +16,10 @@
 // MID and SIDE). seed=<n> gives the instance decor that seed (default 0xC0FFEE; seed=0 renders the editor as it is before
 // the decor is ready: no wear, tape or screw); wear=, tapefont= and values= stand for the user's preferences (the tool does
 // not read the real file: the Wear preference defaults to Light, the fonts to Zeyada and handwritten values); tape=<slot>:<text>
-// writes on a tape. cycles=<n> builds and removes the editor's views n times first (for leak checkers).
+// writes on a tape. recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns
+// INPUT GAIN, TILT, GLUE MIX and LIMIT THRESH away from them, so their blue pen marks show (use after recall).
+// recall-mode= is the RECALL MARKS setting of the instance; notes= the NOTES LAYER preference (HIDE hides the marks). The
+// tool prints the marks shown. cycles=<n> builds and removes the editor's views n times first (for leak checkers).
 // Used to check the code-drawn GUI against src/happy-ending/docs/mockups/happy_ending_rack.html on a machine without a
 // host.
 #include "controller.h"
@@ -29,6 +32,7 @@
 #include "ui/screen_model.h"
 
 #include "fairy_ui/back_view.h"
+#include "fairy_ui/recall_marks_view.h"
 
 #include "pluginterfaces/base/ipluginbase.h"
 #include "vstgui/lib/cbitmap.h"
@@ -98,6 +102,7 @@ struct EditorPreview {
     WearLevel wear = WearLevel::Light;
     TapeFont tapeFont = TapeFont::Zeyada;
     bool handwritten = true;
+    int notes = -1;   // -1: the preferences file, 0 hide, 1 show
   };
 
   static bool render(Steinberg::Vst::EditController& ctl, const std::string& dir, int scope, const Look& look) {
@@ -105,9 +110,16 @@ struct EditorPreview {
     ed.setWearLevel(look.wear);   // ... but not Wear and the fonts: the command line stands for them
     ed.setTapeFont(look.tapeFont);
     ed.setValuesFont(look.handwritten);
+    if (look.notes >= 0) ed.prefs_.notes = look.notes == 1;
     auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
     ed.createSides(root);
     ed.onTimer();   // the controller's state: dimming and the FINAL tag
+    if (ed.recallView_) {
+      std::printf("recall marks %s, notes layer %s:", ed.recall_.valid ? "set" : "none", ed.recallView_->isVisible() ? "shown" : "hidden");
+      for (const auto& k : ed.recallView_->knobs())
+        if (ed.recallView_->markShown(k.id)) std::printf(" %d", k.id);
+      std::printf("\n");
+    }
     for (int k = 0; k < scope; ++k) {
       feedScreen(ctl, k);
       ed.onTimer();
@@ -166,7 +178,7 @@ int main(int argc, char** argv) {
                  "       [band-off=0..5] [listen=0..2] [set] [meters] [cycles=<n>]\n"
                  "       [view=eq|glue|clip|limit|final] [scope=<n>] [demo] [ms]\n"
                  "       [seed=<n>] [wear=off|light|heavy] [tapefont=zeyada|rocksalt|homemade] [values=tape|standard]\n"
-                 "       [tape=<slot>:<text>] [os=0..2]\n",
+                 "       [tape=<slot>:<text>] [os=0..2] [recall] [moved] [recall-mode=auto|manual] [notes=hide|show]\n",
                  argv[0]);
     return 2;
   }
@@ -253,12 +265,35 @@ int main(int argc, char** argv) {
         on(kLow, 5);
         on(kAir, 4);
         on(kTilt, 12);
+      } else if (!std::strncmp(a, "notes=", 6)) {
+        look.notes = !std::strcmp(a + 6, "hide") ? 0 : 1;
       } else if (!std::strcmp(a, "ms")) {
         on(kLmMs, 1);   // MID
         on(kHmMs, 2);   // SIDE
       }
     }
     if (decor.seed != 0) ctl.editDecor(decor);   // seed=0 leaves the decor not ready
+    for (int i = 2; i < argc; ++i) {
+      const char* a = argv[i];
+      if (!std::strcmp(a, "recall")) {   // MARK NOW at the current values
+        Decor d = ctl.decor();
+        double cur[kNumParams];
+        for (int k = 0; k < static_cast<int>(kNumParams); ++k) cur[k] = ctl.getParamNormalized(static_cast<Steinberg::Vst::ParamID>(k));
+        d.recall.markNow(cur);
+        ctl.editDecor(d);
+      } else if (!std::strcmp(a, "moved")) {   // four knobs away from their marks, on a step
+        for (Steinberg::Vst::ParamID id : {static_cast<Steinberg::Vst::ParamID>(kInputGain), static_cast<Steinberg::Vst::ParamID>(kTilt),
+                                           static_cast<Steinberg::Vst::ParamID>(kGlueMix), static_cast<Steinberg::Vst::ParamID>(kLimitThresh)}) {
+          const auto p = static_cast<ParamID>(id);
+          const int steps = kParams[p].steps, now = indexFromNorm(p, ctl.getParamNormalized(id));
+          on(id, now >= steps / 2 ? now - (steps + 3) / 4 : now + (steps + 3) / 4);
+        }
+      } else if (!std::strncmp(a, "recall-mode=", 12)) {
+        Decor d = ctl.decor();
+        d.behaviour.recallMode = !std::strcmp(a + 12, "manual") ? 1u : 0u;
+        ctl.editDecor(d);
+      }
+    }
     if (cycles > 0) Ui::EditorPreview::cycle(ctl, cycles);
     ok = Ui::EditorPreview::render(ctl, argv[1], scope, look);
     ctl.terminate();

@@ -6,7 +6,8 @@
  * (kLatencyChanged): the processor learns the setting even if the host deactivates it before the next
  * process() call has delivered the parameter change, and rebuilds its zones in setActive(true).
  *
- * "Decor" (both ways): Binary "decor" = the decor blob of state.h (serializeDecor: seed, screw angles, tape texts).
+ * "Decor" (both ways): Binary "decor" = the decor blob of state.h (serializeDecor: seed, screw angles, tape texts,
+ *   RECALL MARKS mode and the recall marks).
  * The processor owns the saved copy (getState/setState); the controller keeps the copy the editor reads and edits.
  * Processor -> controller after setState and on connect; controller -> processor after an editor edit or when the
  * controller had to generate a seed. The decor templates work on any message type offering setMessageID/getMessageID

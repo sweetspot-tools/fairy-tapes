@@ -1,5 +1,5 @@
 /**
- * Fairy Tapes · Happy Ending — state v2 and the "Decor" messages, through the real module.
+ * Fairy Tapes · Happy Ending — state v2 / v3 and the "Decor" messages, through the real module.
  * dlopens the built bundle, creates the processor and the controller from the factory with a minimal host (SDK
  * hostclasses: IHostApplication + IMessage) and a fake peer that records the decor messages:
  *   - setState with a v2 blob then getState gives the same blob; a fresh processor, a v1 state and a v2 state with
@@ -7,7 +7,8 @@
  *     a v2 state corrupt in the decor part loads the parameters with a fresh decor (unlike Deep Throat, which refuses);
  *     LISTEN and SET are never in the blob;
  *   - the processor tells its peer the decor after setState and on connect, and adopts the decor the controller sends;
- *   - the controller receives the decor through notify, generates a seed only when it has none and sends it to its peer.
+ *   - the controller receives the decor through notify, generates a seed only when it has none and sends it to its peer;
+ *   - state v3: the recall marks of a project load (Auto: the loaded values, Manual: the saved marks), and MARK NOW saved.
  * Exits 77 (skipped) when the module has not been built.
  */
 
@@ -182,7 +183,7 @@ void test_processor_state(Module& m) {
   CHECK(cp && cp->connect(&peer) == kResultOk);
   CHECK(!peer.got.empty() && peer.got.back().seed == fresh.seed);
 
-  // A v2 blob in, the same blob out; the peer is told the decor.
+  // A v3 blob in, the same blob out; the peer is told the decor.
   double p[kNumParams];
   loadDefaults(p);
   p[kCeiling] = 0.3;
@@ -191,6 +192,7 @@ void test_processor_state(Module& m) {
   d.screwAngles[0] = 10.f;
   d.screwAngles[2] = 90.f;
   d.tapeTexts = {"VOX", "LEAD"};
+  d.recall.markNow(p);   // RECALL MARKS Auto: a load marks the loaded values, so these marks come out unchanged
   const std::vector<uint8_t> blob = stateBytes(p, d);
   MemStream in = streamOf(blob);
   peer.got.clear();
@@ -231,7 +233,7 @@ void test_processor_state(Module& m) {
   // A v2 state corrupt in the decor part loads the parameters and gives a fresh decor (new seed, no texts, no angles).
   p[kCeiling] = 0.9;
   std::vector<uint8_t> cut = stateBytes(p, d);
-  cut.resize(cut.size() - 1);   // the last text is one byte short
+  cut.resize(cut.size() - 1);   // the last recall mark is one byte short
   MemStream cutS = streamOf(cut);
   CHECK(comp->setState(&cutS) == kResultOk);
   const std::vector<uint8_t> afterCut = savedBytes(comp);
@@ -293,6 +295,51 @@ void test_processor_state(Module& m) {
   }
   CHECK(decorOf(savedBytes(comp)).seed == 1234);
 
+  cp->disconnect(&peer);
+  cp->release();
+  comp->terminate();
+  comp->release();
+}
+
+// Recall marks (state v3): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
+// peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
+void test_processor_recall_marks(Module& m) {
+  auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
+  CHECK(comp && comp->initialize(&g_host) == kResultOk);
+  if (!comp) return;
+  CHECK(!decorOf(savedBytes(comp)).recall.valid);   // a fresh instance has no marks
+  Peer peer;
+  IConnectionPoint* cp = connectionOf(comp);
+  CHECK(cp && cp->connect(&peer) == kResultOk);
+
+  double p[kNumParams];
+  loadDefaults(p);
+  p[kCeiling] = normFromIndex(kCeiling, 1);
+  Decor s;
+  s.seed = 99;
+  s.recall.valid = true;
+  s.recall.values.fill(0.9);
+  MemStream autoState = streamOf(stateBytes(p, s));   // Auto (default)
+  peer.got.clear();
+  CHECK(comp->setState(&autoState) == kResultOk);
+  Decor a = decorOf(savedBytes(comp));
+  CHECK(a.recall.valid && a.recall.values[kCeiling] == p[kCeiling]);
+  CHECK(!peer.got.empty() && peer.got.back().recall.valid && peer.got.back().recall.values[kCeiling] == p[kCeiling]);
+
+  s.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  MemStream manualState = streamOf(stateBytes(p, s));
+  CHECK(comp->setState(&manualState) == kResultOk);
+  a = decorOf(savedBytes(comp));
+  CHECK(a.behaviour.recallMode == 1 && a.recall.valid && a.recall.values[kCeiling] == 0.9);
+
+  Decor marked = a;   // "Mark now" in the editor
+  marked.recall.values.fill(0.4);
+  if (IMessage* msg = newMessage()) {
+    encodeDecorMessage(msg, marked);
+    CHECK(cp->notify(msg) == kResultOk);
+    msg->release();
+  }
+  CHECK(decorOf(savedBytes(comp)).recall.values[kTilt] == 0.4);
   cp->disconnect(&peer);
   cp->release();
   comp->terminate();
@@ -393,6 +440,7 @@ int main() {
   }
   test_processor_state(m);
   test_controller_decor(m);
+  test_processor_recall_marks(m);
   m.close();
   std::printf("happy_ending_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;

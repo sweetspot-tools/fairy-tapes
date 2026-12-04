@@ -15,10 +15,10 @@
  *    setupProcessing) are all preallocated.
  *  - LISTEN and SET live only in this object (atomics), never in the state; setState puts them back
  *    to off.
- *  - The instance decor (state v2: wear seed, screw angles, tape texts) is saved here, under decor_mutex_
- *    (setState / getState / notify may come from different threads, never the audio thread), and exchanged with
- *    the controller through "Decor" messages: sent after setState and on connect, adopted when the controller sends
- *    one. A fresh instance, a v1 state and a state without a seed all get a seed generated outside process().
+ *  - The instance decor (state v2: wear seed, screw angles, tape texts; v3: RECALL MARKS and the recall marks, set at
+ *    a project load by applyRecallOnLoad) is saved here, under decor_mutex_ (setState / getState / notify may come
+ *    from different threads, never the audio thread), and exchanged with the controller through "Decor" messages:
+ *    sent after setState and on connect, adopted when the controller sends one. A fresh instance, a v1 state and a state without a seed all get a seed generated outside process().
  *  - MONO: the chain is stereo, so a mono bus is processed as a dual-mono pair (the channel plus a
  *    scratch copy); the LUFS it reads are 3.01 LU above the BS.1770 value of the mono channel and are
  *    published corrected by kDualMonoLufsOffsetDb.

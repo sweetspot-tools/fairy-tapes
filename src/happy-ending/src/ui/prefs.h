@@ -35,7 +35,7 @@ constexpr std::uintmax_t kMaxPrefsBytes = 64 * 1024;
 
 struct Prefs {
   WearLevel wear = WearLevel::Light;
-  bool notes = true;               // NOTES LAYER (tape and pen marks on the values): stored, nothing drawn yet
+  bool notes = true;               // NOTES LAYER: shows (true) or hides the recall marks
   TapeFont tapeFont = TapeFont::Zeyada;
   bool handwrittenValues = true;   // yellow values in the tape font (valuesFont=Tape) or plain (Standard)
   EditorSize size = EditorSize::S100;   // SIZE of the editor window (this plug-in only), key size=75|90|100|125
