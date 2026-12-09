@@ -1,14 +1,64 @@
 // Fairy Tapes shared UI: paper tape and handwriting from the vector tape fonts (first written for The Stripper).
 #include "fairy_ui/tape_draw.h"
 
+#include "vstgui/lib/cfont.h"
 #include "vstgui/lib/cgraphicspath.h"
 #include "vstgui/lib/cgraphicstransform.h"
+#include "vstgui/lib/cresourcedescription.h"
+#include "vstgui/lib/cstring.h"
+#include "vstgui/lib/platform/iplatformresourceinputstream.h"
+#include "vstgui/lib/platform/platformfactory.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace FairyTapes::Ui {
 
 using namespace VSTGUI;
+
+int loadBundledTapeFonts() {
+  return loadTapeFonts([](const char* name) -> std::optional<std::vector<unsigned char>> {
+    auto stream = getPlatformFactory().createResourceInputStream(CResourceDescription(name));
+    if (!stream) return std::nullopt;
+    std::vector<unsigned char> bytes;
+    unsigned char buf[16384];
+    for (;;) {   // read to the end, never past the limit
+      const uint32_t got = stream->readRaw(buf, sizeof buf);
+      if (got == 0 || got == kStreamIOError) break;
+      if (got > sizeof buf || bytes.size() + got > kMaxTapeGlyphFileBytes) return std::nullopt;
+      bytes.insert(bytes.end(), buf, buf + got);
+      if (got < sizeof buf) break;
+    }
+    return bytes;
+  });
+}
+
+namespace {
+// The fallback: each letter with the bold system font at its laid out place, scaled down when the system letter is wider
+// than the advance it was given, so the writing keeps its measured width.
+void drawSystemText(CDrawContext* ctx, const std::vector<PlacedGlyph>& placed, double left, double baseline, double emPx) {
+  const double size = std::max(1.0, emPx);
+  auto font = makeOwned<CFontDesc>(kSystemFont->getName(), size, kBoldFace);
+  ctx->setFont(font);
+  double squeeze = 1.0;
+  for (const PlacedGlyph& p : placed) {
+    const char32_t cp = p.glyph->codepoint;
+    if (cp == U' ') continue;
+    const std::string s = cp == 0x2026 ? std::string("\xE2\x80\xA6") : std::string(1, static_cast<char>(cp));
+    const double natural = ctx->getStringWidth(UTF8String(s));
+    const double room = p.glyph->advance / 1000.0 * emPx;
+    if (natural > room && natural > 0) squeeze = std::min(squeeze, room / natural);
+  }
+  font->setSize(std::max(1.0, size * squeeze));
+  ctx->setFont(font);
+  for (const PlacedGlyph& p : placed) {
+    const char32_t cp = p.glyph->codepoint;
+    if (cp == U' ' || cp > 0x7E && cp != 0x2026) continue;
+    const std::string s = cp == 0x2026 ? std::string("\xE2\x80\xA6") : std::string(1, static_cast<char>(cp));
+    ctx->drawString(UTF8String(s), CPoint(left + p.x, baseline + p.y), true);
+  }
+}
+} // namespace
 
 double drawTapeText(CDrawContext* ctx, TapeFontId font, const std::string& utf8, const CPoint& origin, double emPx,
                     const CColor& colour, std::uint32_t seed, double variation, TapeAlign align) {
@@ -20,6 +70,13 @@ double drawTapeText(CDrawContext* ctx, TapeFontId font, const std::string& utf8,
   constexpr double kPi = 3.14159265358979323846;
 
   ctx->saveGlobalState();
+  if (!data.outlines) {
+    ctx->setDrawMode(kAntiAliasing | kNonIntegralMode);
+    ctx->setFontColor(colour);
+    drawSystemText(ctx, placed, left, origin.y, emPx);
+    ctx->restoreGlobalState();
+    return width;
+  }
   ctx->setDrawMode(kAntiAliasing | kNonIntegralMode);
   ctx->setFillColor(colour);
   for (const PlacedGlyph& p : placed) {

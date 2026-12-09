@@ -1,8 +1,14 @@
 /**
  * Fairy Tapes shared UI — the tape fonts as vector paths. Header-only and free of VSTGUI so it is unit tested
- * (tests/test_tape_font.cpp); drawTapeText (fairy_ui/tape_draw.h) draws the layout. The glyph outlines are generated
- * (fairy_ui/tape_glyphs.h, shared/ui/tools/gen_tape_fonts.py). First written for The Stripper (src/ui/tape_font.h), without
- * its dependencies on the plug-in (preferences, model names): each plug-in maps its own font preference to TapeFontId.
+ * (tests/test_tape_font.cpp); drawTapeText (fairy_ui/tape_draw.h) draws the layout. First written for The Stripper
+ * (src/ui/tape_font.h), without its dependencies on the plug-in (preferences, model names): each plug-in maps its own font
+ * preference to TapeFontId.
+ *
+ * The glyph outlines are not part of the binary: they are separate data files under the fonts' own licences
+ * (shared/ui/assets/fonts/tape_*.glyphs, fairy_ui/tape_glyph_file.h), copied into the bundle's Contents/Resources. They are
+ * read once per process by loadTapeFonts (the editor calls loadBundledTapeFonts, fairy_ui/tape_draw.h, before laying out
+ * any writing). Until then, or when a file is missing or corrupt, a font has plain fallback metrics (outlines == false)
+ * and drawTapeText writes with a system font, so values and tapes stay readable.
  *
  * Every handwriting font draws its digits at a different size, so each font is normalised: the digit height is brought to
  * the digit height of the standard text (Arial bold, 0.716 em) at the size the standard text would have, times 1.3 for
@@ -12,26 +18,120 @@
 
 #pragma once
 
-#include "fairy_ui/tape_glyphs.h"
+#include "fairy_ui/tape_glyph_file.h"
 #include "fairy_ui/tape_label.h"
 #include "fairy_ui/wear_rng.h"
 
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace FairyTapes::Ui {
 
 enum class TapeFontId { Zeyada, RockSalt, HomemadeApple };
-using TapeGlyph = tape_glyphs::Glyph;
-using TapeFontData = tape_glyphs::Font;
+inline constexpr std::size_t kTapeFontCount = 3;
 
 constexpr double kStandardDigitHeight = 0.716;   // digit height of the standard text font, in em
 constexpr double kLegibilityFactor = 1.3;
 
-inline const TapeFontData& tapeFontData(TapeFontId id) { return tape_glyphs::kFonts[static_cast<int>(id)]; }
+namespace detail {
+// Advance (1000 units per em) of a plain bold sans serif, by character class: the fallback layout when a font file is
+// missing. Only a measure: the text is then drawn with the system font, squeezed into these widths when wider.
+inline std::int16_t fallbackAdvance(char32_t cp) {
+  if (cp == U' ') return 278;
+  if (cp == U'\u2026') return 1000;
+  if (cp >= U'0' && cp <= U'9') return 556;
+  if (cp == U'i' || cp == U'j' || cp == U'l' || cp == U'I' || cp == U'!' || cp == U'|' || cp == U'\'' || cp == U'.' || cp == U',' ||
+      cp == U':' || cp == U';')
+    return 278;
+  if (cp == U'm' || cp == U'w') return 889;
+  if (cp == U'M' || cp == U'W' || cp == U'@' || cp == U'%') return 889;
+  if (cp >= U'A' && cp <= U'Z') return 722;
+  if (cp >= U'a' && cp <= U'z') return 611;
+  return 333;   // other punctuation
+}
+
+struct FallbackTapeFont {
+  std::array<TapeGlyph, 96> glyphs{};
+  TapeFontData data{};
+  FallbackTapeFont() {
+    std::size_t n = 0;
+    for (char32_t cp = 32; cp < 127; ++cp) glyphs[n++] = {static_cast<std::uint32_t>(cp), fallbackAdvance(cp), 0, 0};
+    glyphs[n++] = {0x2026u, fallbackAdvance(U'\u2026'), 0, 0};
+    data = {"system font", "", 1000, kStandardDigitHeight * 1000.0, kStandardDigitHeight * 1000.0, glyphs.data(), n, nullptr, false};
+  }
+};
+
+inline const TapeFontData& fallbackTapeFontData() {
+  static const FallbackTapeFont font;
+  return font.data;
+}
+
+// The fonts read from their files: written once (under the once flag), then only read; never freed before exit.
+struct TapeFontStore {
+  std::once_flag once;
+  std::array<std::unique_ptr<TapeGlyphFont>, kTapeFontCount> fonts;
+  std::array<TapeFontData, kTapeFontCount> views{};
+  std::array<std::atomic<const TapeFontData*>, kTapeFontCount> ready{};
+};
+
+inline TapeFontStore& tapeFontStore() {
+  static TapeFontStore store;
+  return store;
+}
+} // namespace detail
+
+// Returns the bytes of a font data file by its name (kTapeGlyphFileNames), nothing when it cannot be read; it must not
+// return more than kMaxTapeGlyphFileBytes (larger is refused anyway).
+using TapeFontFileReader = std::function<std::optional<std::vector<unsigned char>>(const char* fileName)>;
+
+// Reads the three font files once per process: the first call does the work (other threads wait for it), every later
+// call only reports. Each font stands alone: a bad file leaves that font on the fallback. Returns how many fonts have
+// their outlines.
+inline int loadTapeFonts(const TapeFontFileReader& read) {
+  auto& store = detail::tapeFontStore();
+  std::call_once(store.once, [&] {
+    for (std::size_t i = 0; i < kTapeFontCount; ++i) {
+      std::optional<std::vector<unsigned char>> bytes;
+      try {
+        if (read) bytes = read(kTapeGlyphFileNames[i]);
+      } catch (...) {
+        bytes.reset();
+      }
+      if (!bytes) continue;
+      auto font = parseTapeGlyphFile(*bytes);
+      if (!font) continue;
+      store.fonts[i] = std::make_unique<TapeGlyphFont>(std::move(*font));
+      store.views[i] = store.fonts[i]->view();
+      store.ready[i].store(&store.views[i], std::memory_order_release);
+    }
+  });
+  int n = 0;
+  for (const auto& r : store.ready) n += r.load(std::memory_order_acquire) != nullptr;
+  return n;
+}
+
+// The same from a folder (tests, render tools): `dir`/tape_zeyada.glyphs and so on.
+inline int loadTapeFontsFromDirectory(const std::filesystem::path& dir) {
+  return loadTapeFonts([dir](const char* name) { return readBoundedFile(dir / name); });
+}
+
+// The font's outlines when its file was read, otherwise the fallback metrics (outlines == false).
+inline const TapeFontData& tapeFontData(TapeFontId id) {
+  const auto i = static_cast<std::size_t>(id);
+  if (i < kTapeFontCount)
+    if (const TapeFontData* d = detail::tapeFontStore().ready[i].load(std::memory_order_acquire)) return *d;
+  return detail::fallbackTapeFontData();
+}
+
+inline bool tapeFontLoaded(TapeFontId id) { return tapeFontData(id).outlines; }
 
 inline const TapeGlyph* findGlyph(TapeFontId id, char32_t cp) {
   const TapeFontData& d = tapeFontData(id);

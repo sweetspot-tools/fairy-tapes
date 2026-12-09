@@ -5,6 +5,9 @@ cmake_minimum_required(VERSION 3.25)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The tape font data files: fairy_ui_add_tape_fonts() and fairy_ui_tape_fonts_preload (also included by each plug-in).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FairyUiTapeFonts.cmake)
+
 add_library(fairy_ui INTERFACE)
 target_include_directories(fairy_ui INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(fairy_ui INTERFACE cxx_std_20)
@@ -41,13 +44,20 @@ add_executable(fairy_ui_silkscreen_tests tests/test_silkscreen.cpp)
 target_link_libraries(fairy_ui_silkscreen_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_silkscreen_tests COMMAND fairy_ui_silkscreen_tests)
 
-# Tape fonts as vector paths (generated fairy_ui/tape_glyphs.h): measuring, layout with variation, fitting.
+# Tape fonts as vector paths (read from shared/ui/assets/fonts/tape_*.glyphs): measuring, layout with variation, fitting.
 add_executable(fairy_ui_tape_font_tests tests/test_tape_font.cpp)
 target_link_libraries(fairy_ui_tape_font_tests PRIVATE fairy_ui)
+target_compile_definitions(fairy_ui_tape_font_tests PRIVATE FAIRY_UI_FONTS_DIR="${FAIRY_UI_FONTS_DIR}/")
 add_test(NAME fairy_ui_tape_font_tests COMMAND fairy_ui_tape_font_tests)
 
+# The same without the data files: fallback metrics, loading once from several threads.
+add_executable(fairy_ui_tape_font_fallback_tests tests/test_tape_font_fallback.cpp)
+target_link_libraries(fairy_ui_tape_font_fallback_tests PRIVATE fairy_ui)
+find_package(Threads REQUIRED)
+target_link_libraries(fairy_ui_tape_font_fallback_tests PRIVATE Threads::Threads)
+add_test(NAME fairy_ui_tape_font_fallback_tests COMMAND fairy_ui_tape_font_fallback_tests)
+
 # The data files of the tape fonts (shared/ui/assets/fonts/tape_*.glyphs): the outlines, bounded parsing, corrupt files.
-set(FAIRY_UI_FONTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 add_executable(fairy_ui_tape_glyph_file_tests tests/test_tape_glyph_file.cpp)
 target_link_libraries(fairy_ui_tape_glyph_file_tests PRIVATE fairy_ui)
 target_compile_definitions(fairy_ui_tape_glyph_file_tests PRIVATE FAIRY_UI_FONTS_DIR="${FAIRY_UI_FONTS_DIR}/")
@@ -127,6 +137,15 @@ add_test(NAME fairy_ui_back_view_tests COMMAND fairy_ui_back_view_tests)
 add_executable(fairy_ui_recall_marks_view_tests tests/test_recall_marks_view.cpp)
 target_link_libraries(fairy_ui_recall_marks_view_tests PRIVATE fairy_ui_widgets)
 add_test(NAME fairy_ui_recall_marks_view_tests COMMAND fairy_ui_recall_marks_view_tests)
+
+# Writing with VSTGUI: the font files found in the bundle resources (as panel_grain.png), or missing (system font).
+if(UNIX AND NOT APPLE)
+  add_executable(fairy_ui_tape_draw_tests tests/test_tape_draw.cpp)
+  target_link_libraries(fairy_ui_tape_draw_tests PRIVATE fairy_ui_widgets)
+  target_compile_definitions(fairy_ui_tape_draw_tests PRIVATE FAIRY_UI_FONTS_DIR="${FAIRY_UI_FONTS_DIR}/")
+  add_test(NAME fairy_ui_tape_draw_bundled_tests COMMAND fairy_ui_tape_draw_tests bundled)
+  add_test(NAME fairy_ui_tape_draw_missing_tests COMMAND fairy_ui_tape_draw_tests missing)
+endif()
 
 # Text field with a character limit (the tape labels), typed into through a real frame on an X11 window. The window
 # part runs only under Xvfb (never on the user's display); without xvfb-run the test is reported as skipped.

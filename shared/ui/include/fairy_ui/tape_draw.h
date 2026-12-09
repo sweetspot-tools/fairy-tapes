@@ -23,8 +23,14 @@ constexpr VSTGUI::CColor kTapeInk(0x2b, 0x26, 0x20, 0xf2);
 
 enum class TapeAlign { Left, Center, Right };
 
+// Reads the tape font data files from the bundle's Contents/Resources (where VSTGUI finds panel_grain.png, on every
+// platform), once per process: call it before laying out any writing (the editor's constructor). Returns how many of
+// the three fonts have their outlines; a missing font is written with the system font.
+int loadBundledTapeFonts();
+
 // Draws `utf8` with its baseline starting at `origin` (left, centre or right of the text, per `align`), at font size
-// `emPx`, with the per-letter variation of `seed` (`variation` 0 = straight). Returns the width drawn.
+// `emPx`, with the per-letter variation of `seed` (`variation` 0 = straight). Returns the width drawn. Without the font's
+// outlines (file missing) the letters are written with the bold system font at the same places, never wider than laid out.
 double drawTapeText(VSTGUI::CDrawContext* ctx, TapeFontId font, const std::string& utf8, const VSTGUI::CPoint& origin,
                     double emPx, const VSTGUI::CColor& colour, std::uint32_t seed, double variation = 1.0,
                     TapeAlign align = TapeAlign::Left);
