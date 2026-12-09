@@ -91,7 +91,7 @@ Notes:
 
 - A 1000 × 628 rack panel, drawn by code. The host can scale the window.
 - **IN buttons:** lit means the module is in the signal path. When a module is out, its controls dim.
-- **Knobs:** double-click to go back to the default. Click the yellow value under a knob to type a value ("3", "+3.5 dB", "1.2k", "45 %"); Enter confirms, Esc cancels.
+- **Knobs:** double-click to go back to the default; the mouse wheel turns a knob (2 % of its travel per notch, Shift for fine steps). Click the yellow value under a knob to type a value ("3", "+3.5 dB", "1.2k", "45 %"); Enter confirms, Esc cancels.
 - **LEVEL box:** input and output peak meters (-60 to +6 dBFS), gain reduction for the compressor (C), the limiter (L) and the gate (G), and one clip LED per stage (IN, EQ, CMP, DRV, LIM, OUT). A clip LED stays lit for 2 s after the output of its stage reaches 0 dBFS. Click any clip LED to clear them all. The DRV LED follows the Drive block to wherever CHAN / BUS puts it.
 - **Model strip:** the paper strip in the DRIVE box shows the loaded NAM model. Click it to open the model browser (see below).
 - **Tape pieces:** click a piece of paper tape on the panel to write on it (up to 14 characters). The text is saved with the project.
