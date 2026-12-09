@@ -66,7 +66,7 @@ values are in brackets.
 | Sidechain | Off / On (Off) | On: the detector listens to the sidechain input, when the host has it connected and active. Otherwise it listens to the main input. |
 | Bypass | Off / On (Off) | Global bypass (the host's bypass parameter). The output fades to the dry signal in about 20 ms. |
 
-Note values follow the host tempo. When the host sends no tempo, Pillow Talk uses 120 BPM (TEMPO FALLBACK on the back
+Note values follow the host tempo. When the host sends no tempo, Pillow Talk uses the TEMPO FALLBACK value, 120 BPM by default (on the back
 panel). If the sidechain is connected but silent, the echo stays open.
 
 ### Sidechain in your host
@@ -131,7 +131,7 @@ IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purp
   back to 0 and blank tapes); SIZE 75 / 90 / 100 / 125 % (the editor window, for Pillow Talk only: the other plug-ins
   keep their own size).
 - **SETTINGS, Behaviour** (saved in the project): DISPLAY WINDOW 3 / 6 / 12 s; DISPLAY PEAKS Off / 1.5 / 3 s (default
-  1.5 s); TEMPO FALLBACK 120 BPM (the only value: the tempo used for note values when the host sends none); RECALL MARKS
+  1.5 s); TEMPO FALLBACK 90 / 100 / 120 / 140 BPM (default 120: the tempo used for note values when the host sends none); RECALL MARKS
   Auto / Manual (Auto: the marks are set at every project load; Manual: only with MARK NOW, and kept with the project);
   **MARK NOW** (the marks at the current values).
 - **ROUTING:** the signal flow diagram shown above.

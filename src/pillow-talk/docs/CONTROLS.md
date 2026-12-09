@@ -63,7 +63,7 @@ Parametri di sola lettura e nascosti (`kIsReadOnly | kIsHidden`), fuori dalla ta
 ## Comportamento
 
 - La riduzione si applica **all'uscita wet**: il delay registra sempre la frase, la coda continua a decadere nella linea e si sente quando il gate si riapre dopo Hold e Release. Con Feedback basso e Hold/Release lunghi la parte iniziale della coda decade mentre il gate è ancora chiuso.
-- Senza BPM dall'host i valori in note usano **120 BPM**.
+- Senza BPM dall'host i valori in note usano il **TEMPO FALLBACK** del retro: 90, 100, 120 (default) o 140 BPM.
 - Sidechain collegato ma silenzioso: il delay resta aperto.
 - Cambi di sample rate o dimensione del blocco: i buffer si ricalcolano all'attivazione.
 

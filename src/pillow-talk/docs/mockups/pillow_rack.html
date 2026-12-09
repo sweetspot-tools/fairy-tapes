@@ -431,8 +431,6 @@ function dbCol(i){var d=-60+i*(66/(NL-1));return d>=0?RED:(d>=-9?YEL:(d>=-18?'#9
 var rIL=ledRow(114,'L',dbCol),rIR=ledRow(128,'R',dbCol),rOL=ledRow(156,'L',dbCol),rOR=ledRow(170,'R',dbCol);
 txt('IN',LX-36,124,11,YEL,'middle',800);txt('OUT',LX-36,166,11,YEL,'middle',800);
 [-60,-48,-36,-24,-12,0,6].forEach(function(d){var idx=Math.round((d+60)/(66/(NL-1)));txt(d>0?'+'+d:String(d),LX+idx*STEP,146,9,DIMW,'middle',700);});
-var rDK=ledRow(198,'',function(i){return i>8?RED:AMBL;});txt('DUCK',LX-36,202,11,YEL,'middle',800);
-txt('send level reduction',LX+5*STEP+8,216,9,DIMW,'middle',700);
 var clipEl=[],clipUntil=[0,0];
 ['IN','OUT'].forEach(function(n,i){var x=LX+4+i*64,g=el('g',{style:'cursor:pointer'});
   var d=el('circle',{cx:x,cy:238,r:3.4,fill:OFFL,stroke:'#000','stroke-width':.6},g);txt(n,x+9,242,10,W,'start',800,g);
@@ -440,7 +438,10 @@ var clipEl=[],clipUntil=[0,0];
   g.addEventListener('click',function(){clipUntil=[0,0];paintClips();});clipEl.push(d);});
 txt('CLIP',LX-36,242,11,YEL,'middle',800);
 function paintClips(){var t=performance.now();clipEl.forEach(function(d,i){d.setAttribute('fill',t<clipUntil[i]?RED:OFFL);});}
-endGrp();reg(gMt,false);
+endGrp();   /* input, output and clips stay lit under the global bypass */
+var gDk=grp();var rDK=ledRow(198,'',function(i){return i>8?RED:AMBL;});txt('DUCK',LX-36,202,11,YEL,'middle',800);
+txt('send level reduction',LX+5*STEP+8,216,9,DIMW,'middle',700);
+endGrp();reg(gDk,false);
 function setLeds(r,n){r.a.forEach(function(c,i){c.setAttribute('fill',i<n?r.col(i):OFFL);});}
 function dbN(d){return Math.max(0,Math.min(NL,Math.round((d+60)/(66/(NL-1))+.5)));}
 function toDb(a){return a<=.001?-90:20*Math.log10(a);}
@@ -547,7 +548,7 @@ row('SIZE',318,'editor size of this plugin');(function(){var Z=['75','90','100',
 box(SC,102,462,254,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10,DIMW,'middle',700);
 row('DISPLAY WINDOW',138,'time on the ducking display',SC+26);seg(SC+176,138,['3 S','6 S','12 S'],1,function(){},84);
 row('DISPLAY PEAKS',174,'hold the highest peak',SC+26);seg(SC+176,174,['OFF','1.5 S','3 S'],1,function(){},84);
-row('TEMPO FALLBACK',210,'if the host sends no tempo',SC+26);seg(SC+176,210,['120 BPM'],0,function(){},120);
+row('TEMPO FALLBACK',210,'BPM if the host sends none',SC+26);seg(SC+176,210,['90','100','120','140'],2,function(){},63);
 row('RECALL MARKS',246,'auto: set at every load',SC+26);seg(SC+176,246,['AUTO','MANUAL'],0,function(){},84);
 row('MARK NOW',282,'marks at the current values',SC+26);act(SC+176,282,120,'MARK NOW',markNow);
 box(24,364,952,88,'NOTES','top');

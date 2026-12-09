@@ -30,14 +30,14 @@ enum SettingKey : int {
   kSetLook,            //             RE-ROLL (button): new seed, screws and tapes cleared
   kSetDisplayWindow,   // BEHAVIOUR:  3 S / 6 S / 12 S                -> Behaviour::displayWindow
   kSetDisplayPeaks,    //             OFF / 1.5 S / 3 S               -> Behaviour::displayPeaks
-  kSetTempoFallback,   //             120 BPM                         -> Behaviour::tempoFallbackBpm
+  kSetTempoFallback,   //             90 / 100 / 120 / 140 BPM         -> Behaviour::tempoFallbackBpm
   kSetSize,            // APPEARANCE: 75 % / 90 % / 100 % / 125 % (after LOOK on the back) -> Prefs::size
   kSetRecallMode,      // BEHAVIOUR:  AUTO / MANUAL                    -> Behaviour::recallMode
   kSetMarkNow,         //             MARK NOW (button): the recall marks at the current values (the editor)
 };
 
 // TEMPO FALLBACK offers one value in the preview.
-constexpr float kTempoFallbackOptions[] = {120.f};
+constexpr float kTempoFallbackOptions[] = {90.f, 100.f, 120.f, 140.f};
 constexpr int kTempoFallbackCount = static_cast<int>(sizeof(kTempoFallbackOptions) / sizeof(kTempoFallbackOptions[0]));
 
 namespace detail {
@@ -149,8 +149,8 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& 
                                selectedFor(kSetDisplayWindow, p, b)));
   c.items.push_back(choiceItem(kSetDisplayPeaks, B, "DISPLAY PEAKS", "hold the highest peak", {"OFF", "1.5 S", "3 S"},
                                selectedFor(kSetDisplayPeaks, p, b)));
-  c.items.push_back(choiceItem(kSetTempoFallback, B, "TEMPO FALLBACK", "if the host sends no tempo", {"120 BPM"},
-                               selectedFor(kSetTempoFallback, p, b), 120));
+  c.items.push_back(choiceItem(kSetTempoFallback, B, "TEMPO FALLBACK", "BPM if the host sends none", {"90", "100", "120", "140"},
+                               selectedFor(kSetTempoFallback, p, b), 63));
   c.items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "auto: set at every load", {"AUTO", "MANUAL"},
                                selectedFor(kSetRecallMode, p, b)));
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");

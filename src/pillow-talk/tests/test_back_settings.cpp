@@ -51,7 +51,7 @@ void test_settings_are_the_preview_ones() {
       {kSetSize, BackColumn::Appearance, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
       {kSetDisplayWindow, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY WINDOW", {"3 S", "6 S", "12 S"}},
       {kSetDisplayPeaks, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY PEAKS", {"OFF", "1.5 S", "3 S"}},
-      {kSetTempoFallback, BackColumn::Behaviour, BackItemKind::Choice, "TEMPO FALLBACK", {"120 BPM"}},
+      {kSetTempoFallback, BackColumn::Behaviour, BackItemKind::Choice, "TEMPO FALLBACK", {"90", "100", "120", "140"}},
       {kSetRecallMode, BackColumn::Behaviour, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},   // The Stripper's
       {kSetMarkNow, BackColumn::Behaviour, BackItemKind::Button, "MARK NOW", {"MARK NOW"}},
   };
@@ -62,12 +62,12 @@ void test_settings_are_the_preview_ones() {
     ASSERT_TRUE(it.label == rows[i].label && it.options == rows[i].options);
   }
   ASSERT_TRUE(item(c, kSetTapeFont)->tapeFontOptions);
-  ASSERT_TRUE(item(c, kSetValuesFont)->cellWidth == 118 && item(c, kSetTempoFallback)->cellWidth == 120);
+  ASSERT_TRUE(item(c, kSetValuesFont)->cellWidth == 118 && item(c, kSetTempoFallback)->cellWidth == 63);
   ASSERT_TRUE(item(c, kSetLook)->note == "new wear, dirt and screws");
   ASSERT_TRUE(item(c, kSetRecallMode)->hint == "auto: set at every load");
   // hints short enough for the label column (measured in tests/test_editor.cpp)
   ASSERT_TRUE(item(c, kSetNotes)->hint == "pen marks on the knobs" && item(c, kSetDisplayWindow)->hint == "time on the ducking display");
-  ASSERT_TRUE(item(c, kSetTempoFallback)->hint == "if the host sends no tempo" && item(c, kSetMarkNow)->hint == "marks at the current values");
+  ASSERT_TRUE(item(c, kSetTempoFallback)->hint == "BPM if the host sends none" && item(c, kSetMarkNow)->hint == "marks at the current values");
   ASSERT_TRUE(item(c, kSetRecallMode)->cellWidth == 84 && item(c, kSetMarkNow)->cellWidth == 120);
   ASSERT_TRUE(c.notes.size() == 4);
   ASSERT_TRUE(c.notes[3].find("Alt + double-click returns it to the recalled value") != std::string::npos);
@@ -87,7 +87,7 @@ void test_current_values_are_selected() {
   ASSERT_TRUE(item(c, kSetWear)->selected == 2 && item(c, kSetNotes)->selected == 0);
   ASSERT_TRUE(item(c, kSetTapeFont)->selected == 2 && item(c, kSetValuesFont)->selected == 0);
   ASSERT_TRUE(item(c, kSetDisplayWindow)->selected == 2 && item(c, kSetDisplayPeaks)->selected == 0);
-  ASSERT_TRUE(item(c, kSetTempoFallback)->selected == 0 && item(c, kSetRecallMode)->selected == 0);   // Auto by default
+  ASSERT_TRUE(item(c, kSetTempoFallback)->selected == 2 && item(c, kSetRecallMode)->selected == 0);   // Auto by default
   b.recallMode = 1;
   ASSERT_TRUE(item(backContent(p, b), kSetRecallMode)->selected == 1 && selectedFor(kSetRecallMode, p, b) == 1);
   b.recallMode = 7;   // unknown: shown as Auto
@@ -109,7 +109,10 @@ void test_applying_a_choice() {
   ASSERT_TRUE(applySetting(kSetValuesFont, 0, p, b) == SettingTarget::Prefs && !p.handwrittenValues);
   ASSERT_TRUE(applySetting(kSetDisplayWindow, 0, p, b) == SettingTarget::Behaviour && b.displayWindow == 0);
   ASSERT_TRUE(applySetting(kSetDisplayPeaks, 2, p, b) == SettingTarget::Behaviour && b.displayPeaks == 2);
-  ASSERT_TRUE(applySetting(kSetTempoFallback, 0, p, b) == SettingTarget::Behaviour && b.tempoFallbackBpm == 120.f);
+  ASSERT_TRUE(applySetting(kSetTempoFallback, 0, p, b) == SettingTarget::Behaviour && b.tempoFallbackBpm == 90.f);
+  ASSERT_TRUE(applySetting(kSetTempoFallback, 3, p, b) == SettingTarget::Behaviour && b.tempoFallbackBpm == 140.f);
+  ASSERT_TRUE(selectedFor(kSetTempoFallback, p, b) == 3);
+  ASSERT_TRUE(applySetting(kSetTempoFallback, 2, p, b) == SettingTarget::Behaviour && b.tempoFallbackBpm == 120.f);
   ASSERT_TRUE(applySetting(kSetRecallMode, 1, p, b) == SettingTarget::Behaviour && b.recallMode == 1);
   ASSERT_TRUE(applySetting(kSetRecallMode, 2, p, b) == SettingTarget::None && b.recallMode == 1);
   ASSERT_TRUE(applySetting(kSetMarkNow, 0, p, b) == SettingTarget::None);   // a button: the editor marks
