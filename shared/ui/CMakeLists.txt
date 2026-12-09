@@ -46,6 +46,18 @@ add_executable(fairy_ui_tape_font_tests tests/test_tape_font.cpp)
 target_link_libraries(fairy_ui_tape_font_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_tape_font_tests COMMAND fairy_ui_tape_font_tests)
 
+# The data files of the tape fonts (shared/ui/assets/fonts/tape_*.glyphs): the outlines, bounded parsing, corrupt files.
+set(FAIRY_UI_FONTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
+add_executable(fairy_ui_tape_glyph_file_tests tests/test_tape_glyph_file.cpp)
+target_link_libraries(fairy_ui_tape_glyph_file_tests PRIVATE fairy_ui)
+target_compile_definitions(fairy_ui_tape_glyph_file_tests PRIVATE FAIRY_UI_FONTS_DIR="${FAIRY_UI_FONTS_DIR}/")
+add_test(NAME fairy_ui_tape_glyph_file_tests COMMAND fairy_ui_tape_glyph_file_tests)
+
+add_executable(fairy_ui_tape_glyph_file_header_tests tests/test_tape_glyph_file_matches_header.cpp)
+target_link_libraries(fairy_ui_tape_glyph_file_header_tests PRIVATE fairy_ui)
+target_compile_definitions(fairy_ui_tape_glyph_file_header_tests PRIVATE FAIRY_UI_FONTS_DIR="${FAIRY_UI_FONTS_DIR}/")
+add_test(NAME fairy_ui_tape_glyph_file_header_tests COMMAND fairy_ui_tape_glyph_file_header_tests)
+
 # Writable paper tape: text rules and the seeded paper body.
 add_executable(fairy_ui_tape_tests tests/test_tape.cpp)
 target_link_libraries(fairy_ui_tape_tests PRIVATE fairy_ui)

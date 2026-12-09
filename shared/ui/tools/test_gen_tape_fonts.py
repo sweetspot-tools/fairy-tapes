@@ -1,3 +1,4 @@
+import struct
 import sys
 from pathlib import Path
 
@@ -63,34 +64,92 @@ def test_missing_codepoints_are_skipped():
     assert ord("A") not in cps                                # not in the tiny font: skipped, no crash
 
 
-def test_header_is_deterministic_and_well_formed(tmp_path):
-    converted = {k: g.convert_font(tiny_font()) for k, *_ in g.FONTS}
-    a = g.render_header(converted)
-    b = g.render_header(converted)
-    assert a == b
-    assert "GENERATED" in a and "kFonts[]" in a and "Zeyada" in a and "Rock Salt" in a and "Homemade Apple" in a
-    assert a.count("inline constexpr Glyph") == 3 and a.count("inline constexpr std::int16_t") == 3
-    assert "SIL Open Font License 1.1" in a and "Apache License 2.0" in a
+def meta(key):
+    return next(m for m in g.FONTS if m.key == key)
 
 
-def test_header_states_that_the_zeyada_outlines_stay_under_the_ofl():
-    converted = {k: g.convert_font(tiny_font()) for k, *_ in g.FONTS}
-    a = g.render_header(converted)
-    # the comment text with the line breaks and the // markers taken out
-    text = " ".join(line[2:].strip() for line in a.splitlines() if line.startswith("//"))
-    # the outlines are a modified version of Zeyada: only they are OFL, the rest of the project is GPL-3.0
-    assert "The Zeyada outlines in this file are a modified version of the font" in text
-    assert "remain under the SIL Open Font License 1.1" in text and "GPL-3.0" in text
-    assert "declares no Reserved Font Name" in text
+def converted_tiny():
+    return g.convert_font(tiny_font())
 
 
-def test_header_is_plugin_independent():
-    converted = {k: g.convert_font(tiny_font()) for k, *_ in g.FONTS}
-    a = g.render_header(converted)
-    assert "namespace FairyTapes::Ui::tape_glyphs {" in a           # the shared namespace, not a plug-in's
-    assert "}  // namespace FairyTapes::Ui::tape_glyphs" in a
-    assert "TheStripper" not in a and "PillowTalk" not in a
-    assert "shared/ui/tools/gen_tape_fonts.py" in a and "shared/ui/assets/fonts/" in a
+def test_glyph_file_is_deterministic_and_round_trips():
+    data = converted_tiny()
+    for m in g.FONTS:
+        a = g.render_glyph_file(m, data, "Copyright (c) 2010 Somebody")
+        assert a == g.render_glyph_file(m, data, "Copyright (c) 2010 Somebody")   # byte for byte
+        back = g.read_glyph_file(a)
+        assert back["font"] == m.display and back["license"] == m.license
+        assert back["units_per_em"] == g.EM
+        assert back["digit_height_milli"] == int(round(data["digit_height"] * 1000))
+        assert back["cap_height_milli"] == int(round(data["cap_height"] * 1000))
+        assert back["glyphs"] == data["glyphs"]                                  # every advance and stream value
+
+
+def test_glyph_file_layout():
+    data = converted_tiny()
+    blob = g.render_glyph_file(meta("Zeyada"), data, "Copyright (c) 2010 Somebody")
+    assert blob.startswith(g.MAGIC_LINE.encode())
+    nul = blob.index(b"\0")
+    body = blob[nul + 1:]
+    assert body[:4] == g.BODY_MAGIC
+    units, digit, cap, n_glyphs, n_stream = struct.unpack_from("<IiiII", body, 4)
+    assert units == g.EM and n_glyphs == len(data["glyphs"])
+    assert n_stream == sum(len(s) for _cp, _a, s in data["glyphs"])
+    assert len(body) == 4 + 20 + 12 * n_glyphs + 2 * n_stream + 4               # nothing else after the checksum
+    assert struct.unpack_from("<I", body, len(body) - 4)[0] == g.fnv1a32(body[:-4])
+
+
+def test_corrupt_glyph_files_are_refused():
+    blob = g.render_glyph_file(meta("Zeyada"), converted_tiny(), "Copyright (c) 2010 Somebody")
+    with pytest.raises(ValueError):
+        g.read_glyph_file(blob[:-1])                                             # truncated
+    flipped = bytearray(blob)
+    flipped[-10] ^= 0x40
+    with pytest.raises(ValueError):
+        g.read_glyph_file(bytes(flipped))                                        # checksum
+    with pytest.raises(ValueError):
+        g.read_glyph_file(b"not a glyph file")
+
+
+def preamble(blob):
+    return blob[:blob.index(b"\0")].decode("utf-8")
+
+
+def test_each_file_carries_one_font_with_its_copyright_and_licence():
+    data = converted_tiny()
+    for m in g.FONTS:
+        text = preamble(g.render_glyph_file(m, data, "Copyright (c) 2010 Somebody"))
+        assert f"Font: {m.display}\n" in text
+        assert "Copyright: Copyright (c) 2010 Somebody\n" in text
+        assert f"License: {m.license}\n" in text and f"License-File: {m.license_file}\n" in text
+        assert "GPL" in text and "modified version" in text                    # a converted font, not relicensed
+        others = [o.display for o in g.FONTS if o.key != m.key]
+        assert not any(o in text for o in others)                                # one font per file
+    zeyada = preamble(g.render_glyph_file(meta("Zeyada"), data, "c"))
+    assert "SIL Open Font License 1.1" in zeyada and "declares no Reserved Font Name" in zeyada
+
+
+def test_file_names_and_licence_files():
+    assert [m.file_name for m in g.FONTS] == ["tape_zeyada.glyphs", "tape_rocksalt.glyphs", "tape_homemade.glyphs"]
+    for m in g.FONTS:
+        assert (TOOLS.parent / "assets" / "fonts" / m.license_file).is_file()
+
+
+def test_main_writes_the_three_files(tmp_path, monkeypatch):
+    ttf = tmp_path / "tiny.ttf"
+    tiny_font().save(str(ttf))
+    assert g.main(["--zeyada", str(ttf), "--rocksalt", str(ttf), "--homemade", str(ttf), "--out-dir", str(tmp_path)]) == 0
+    for m in g.FONTS:
+        blob = (tmp_path / m.file_name).read_bytes()
+        assert g.read_glyph_file(blob)["font"] == m.display
+
+
+def test_committed_files_are_valid():
+    # the files shipped in the bundles: well formed, the full character set, one font each
+    for m in g.FONTS:
+        back = g.read_glyph_file((TOOLS.parent / "assets" / "fonts" / m.file_name).read_bytes())
+        assert back["font"] == m.display
+        assert [cp for cp, _a, _s in back["glyphs"]] == g.CODEPOINTS
 
 
 def test_every_printable_ascii_glyph_is_converted():
