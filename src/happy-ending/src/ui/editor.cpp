@@ -552,6 +552,7 @@ void Editor::createViews(CViewContainer* parent) {
     case Kind::Knob: {
       auto* knob = new RackKnob(r, this, tag, spec.capRadius, &skin_);
       const ParamID id = spec.id;
+      if (id < kNumParams) knob->setStepCount(kParams[id].steps);   // the mouse wheel: one step per notch
       knob->onValueClick = [this, id] { editValue(id); };
       knob->altDoubleClickTarget = [this, id](float& value) {   // Alt/Ctrl + double click: back to the mark, if it shows
         double target = 0.0;

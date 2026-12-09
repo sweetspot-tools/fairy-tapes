@@ -863,6 +863,84 @@ void test_double_click_resets_default() {
   EditorTest::destroy(ed, root);
 }
 
+// The mouse wheel over a knob, sent through the panel as the frame sends it: every knob (all stepped) moves one step per
+// notch as one host edit, with its printed value, and no echo; half notches add up to one step. A locked knob (dimmed,
+// or LIMIT under SET) and a hidden one are left alone, as by the drag.
+void test_wheel_steps_every_knob() {
+  resetAll(g_ctl);
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  g_ctl->setComponentHandler(&g_host);
+  auto wheelAt = [&](FairyTapes::Ui::RackKnob* knob, double notches) {
+    VSTGUI::MouseWheelEvent e;
+    e.mousePosition = knob->center();   // the front sits at the origin of the root
+    e.deltaY = notches;
+    root->dispatchEvent(e);
+    return e.consumed;
+  };
+  int knobs = 0, locked = 0;
+  for (const ControlSpec& c : kControls) {
+    if (c.kind != Kind::Knob) continue;
+    resetAll(g_ctl);
+    EditorTest::tick(ed);
+    const auto id = static_cast<ParamID>(c.id);
+    auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, c.id));
+    ASSERT_TRUE(knob != nullptr);
+    if (!knob->isVisible()) continue;   // FINAL DRIVE with FINAL MODE on its default: below
+    if (!knob->getMouseEnabled()) {      // dimmed, so locked (PUSH with METALHEAD out): the wheel leaves it as the drag does
+      g_host.clear();
+      const double before = g_ctl->getParamNormalized(id);
+      wheelAt(knob, 1);
+      wheelAt(knob, -1);
+      ASSERT_TRUE(g_host.total() == 0 && near(g_ctl->getParamNormalized(id), before));
+      ++locked;
+      continue;
+    }
+    ++knobs;
+    const int steps = kParams[id].steps;
+    ASSERT_TRUE(knob->stepCount() == steps);
+    const int from = indexFromNorm(id, g_ctl->getParamNormalized(id));
+    const int dir = from < steps - 1 ? 1 : -1;
+    g_host.clear();
+    if (!wheelAt(knob, dir)) std::fprintf(stderr, "  knob %u: the wheel did not reach it\n", (unsigned)c.id);
+    ASSERT_TRUE(g_host.once(c.id) && g_host.total() == 3);
+    ASSERT_TRUE(indexFromNorm(id, g_ctl->getParamNormalized(id)) == from + dir);
+    ASSERT_TRUE(near(knob->getValueNormalized(), normFromIndex(id, from + dir)));
+    ASSERT_TRUE(EditorTest::silkValue(ed, printId(c)) == expectedValue(g_ctl, c.id));
+    EditorTest::tick(ed);
+    ASSERT_TRUE(g_host.total() == 3);   // no echo
+    // back with two half notches: the first does nothing, the second steps
+    ASSERT_TRUE(wheelAt(knob, -0.5 * dir) && g_host.total() == 3);
+    ASSERT_TRUE(wheelAt(knob, -0.5 * dir) && g_host.total() == 6);
+    ASSERT_TRUE(indexFromNorm(id, g_ctl->getParamNormalized(id)) == from);
+  }
+  ASSERT_TRUE(knobs + locked == 34 && locked >= 1);
+  // SET locks LIMIT THRESH but not RELEASE
+  resetAll(g_ctl);
+  g_ctl->setParamNormalized(kSetActive, 1.0);
+  EditorTest::tick(ed);
+  g_host.clear();
+  auto* thresh = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kLimitThresh));
+  auto* release = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kLimitRelease));
+  ASSERT_TRUE(thresh && release);
+  const double threshBefore = g_ctl->getParamNormalized(kLimitThresh);
+  wheelAt(thresh, 1);
+  ASSERT_TRUE(g_host.total() == 0 && near(g_ctl->getParamNormalized(kLimitThresh), threshBefore));
+  ASSERT_TRUE(wheelAt(release, 1) && g_host.once(kLimitRelease));
+  // FINAL DRIVE is hidden while FINAL MODE is on its default: the wheel does not reach it
+  resetAll(g_ctl);
+  EditorTest::tick(ed);
+  g_host.clear();
+  auto* drive = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kFinalDrive));
+  ASSERT_TRUE(drive && !drive->isVisible());
+  const double driveBefore = g_ctl->getParamNormalized(kFinalDrive);
+  wheelAt(drive, 1);
+  ASSERT_TRUE(CountingHandler::count(g_host.performs, kFinalDrive) == 0 && near(g_ctl->getParamNormalized(kFinalDrive), driveBefore));
+  g_ctl->setComponentHandler(nullptr);
+  resetAll(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
 // The three LISTEN buttons write one parameter: a click on MID listens to MID (one edit); while MID is heard the other
 // bells are locked, so a click on HI MID through the panel does nothing; HI MID set on its own button moves LISTEN there
 // (one lit); a click on the lit HI MID switches LISTEN off.
@@ -3535,6 +3613,7 @@ int main() {
     RUN_TEST(test_editor_controls_follow_host);
     RUN_TEST(test_user_edit_reaches_host_once);
     RUN_TEST(test_double_click_resets_default);
+    RUN_TEST(test_wheel_steps_every_knob);
     RUN_TEST(test_listen_exclusive_and_toggle);
     RUN_TEST(test_listen_led_shows_heard_band);
     RUN_TEST(test_close_turns_listen_and_set_off);
