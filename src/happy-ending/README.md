@@ -254,6 +254,8 @@ The plug-in is **GPL-3.0**. Every ported file starts with a header naming its or
 | ClipOnly2 | Chris Johnson (Airwindows) | MIT | FINAL clip mode (`src/dsp/clip_only2.h`) | `vendors/airwindows/plugins/LinuxVST/src/ClipOnly2/ClipOnly2Proc.cpp` |
 | ZLInflator | zsliu98 (ZL Audio) | GPL-3.0 | FINAL inflate, through `shared/inflator/inflator.h` | [github.com/ZL-Audio/ZLInflator](https://github.com/ZL-Audio/ZLInflator) (`Source/DSP/ShaperFunctions.h`, `WaveShaper.h`), not a submodule |
 | libebur128 | Jan Kokemüller | MIT | prototype constants of the K-weighting filters (`src/dsp/loudness_meter.cpp`) | not vendored: constants only, no code copied |
+| Zeyada | Kimberly Geswein | SIL OFL 1.1 | tape handwriting font | outlines in a separate data file, `shared/ui/assets/fonts/tape_zeyada.glyphs`, shipped in `Contents/Resources` with its licence |
+| Rock Salt, Homemade Apple | Font Diner | Apache-2.0 | tape handwriting fonts | outlines in separate data files, `shared/ui/assets/fonts/tape_rocksalt.glyphs` and `tape_homemade.glyphs`, shipped in `Contents/Resources` with their licence |
 | "Matched Second Order Digital Filters" | Martin Vicanek (2016) | published method | matched peaking and high shelf (`src/dsp/matched_biquad.h`) | not vendored: credit for the method, own implementation |
 
 The LIMIT (with METALHEAD and the safety limiter), the oversampler and the BS.1770 meter are our own code.
