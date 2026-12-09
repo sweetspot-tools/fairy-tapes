@@ -85,6 +85,11 @@ add_custom_command(TARGET hotline POST_BUILD
           "${HOTLINE_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(hotline "${HOTLINE_BUNDLE}")
+
 target_link_libraries(hotline PRIVATE sdk fairy_ui fairy_ui_widgets)
 if(APPLE)
   target_link_libraries(hotline PRIVATE "-framework CoreFoundation")
@@ -120,7 +125,7 @@ add_executable(hotline_decor_tests
   src/ui/prefs.cpp
 )
 target_include_directories(hotline_decor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-target_link_libraries(hotline_decor_tests PRIVATE fairy_ui)
+target_link_libraries(hotline_decor_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME hotline_decor_tests COMMAND hotline_decor_tests)
 
 # The back of the panel without a window: SETTINGS content, DEVICES cards, ROUTING diagram, CREDITS (headers over the shared
@@ -156,7 +161,7 @@ if(UNIX AND NOT APPLE)
     src/ui/tape_view.cpp
   )
   target_include_directories(hotline_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-  target_link_libraries(hotline_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+  target_link_libraries(hotline_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
   add_test(NAME hotline_editor_tests COMMAND hotline_editor_tests)
 endif()
 
@@ -178,7 +183,7 @@ add_executable(hotline_render EXCLUDE_FROM_ALL
 target_include_directories(hotline_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_compile_definitions(hotline_render PRIVATE
   HOTLINE_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets/")
-target_link_libraries(hotline_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(hotline_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
