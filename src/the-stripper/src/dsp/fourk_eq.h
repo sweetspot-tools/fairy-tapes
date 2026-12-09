@@ -59,6 +59,21 @@ private:
     float processR(float x);
   };
 
+  struct LowPassFilter {
+    struct State {
+      double band = 0.0;
+      double low = 0.0;
+    };
+
+    State left, right;
+    double bandStateGain = 0.0;
+    double crossGain = 0.0;
+    double lowPassGain = 1.0;
+
+    void reset();
+    float processSample(float input, State& state) const;
+  };
+
   struct AllPassBand {
     Biquad allPassL, allPassR;
     void reset();
@@ -78,7 +93,6 @@ private:
 
   void setCoeffsFirstOrderHP(double sampleRate, float freq, Biquad& bq);
   void setCoeffsHighPass(double sampleRate, float freq, float q, Biquad& bqL, Biquad& bqR);
-  void setCoeffsLowPass(double sampleRate, float freq, float q, Biquad& bqL, Biquad& bqR);
   void setCoeffsSSLShelf(double sampleRate, float freq, float q, float gainDB, bool isHighShelf, bool isBlack,
                          Biquad& bqL, Biquad& bqR);
   void setCoeffsSSLPeak(double sampleRate, float freq, float q, float gainDB, bool isBlack,
@@ -89,7 +103,7 @@ private:
   int maxBlockSize_ = 512;
 
   HighPassFilter hpf_;
-  FilterBand lpf_;
+  LowPassFilter lpf_;
   FilterBand lfFilter_, lmFilter_, hmFilter_, hfFilter_;
   AllPassBand phaseShift_;
 

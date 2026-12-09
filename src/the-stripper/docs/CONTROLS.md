@@ -27,7 +27,7 @@ Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (
 | 14 | `kCompressorMode` | Compressor Mode | Voice / Drums / Classic | Solo Channel: 0=Voice (Opto), 1=Drums (FET), 2=Classic (VCA, dbx 160). Mix bus ignora; engine = Bus. Default Voice. |
 | 15 | `kEqHPFFreq` | EQ HPF Freq | Hz | Frequenza high-pass 4K-EQ (20…500 Hz, lineare). Default 20 Hz. Entrambe le modalità. |
 | 16 | `kEqHPFOn` | EQ HPF On | On/Off | Abilita HPF 4K-EQ. Default On; nessun controllo nell'editor (solo host). |
-| 17 | `kEqLPFFreq` | EQ LPF Freq | Hz | Frequenza low-pass 4K-EQ (3k…20k Hz). Default 20 kHz. Entrambe le modalità. |
+| 17 | `kEqLPFFreq` | EQ LPF Freq | Hz | Frequenza low-pass 4K-EQ (3–20 kHz), in entrambe le modalità. Apertura progressiva tra 18 e 20 kHz, anticipata a sample rate bassi. A 20 kHz (default) il passa-basso è completamente aperto. |
 | 18 | `kEqLPFOn` | EQ LPF On | On/Off | Abilita LPF 4K-EQ. Default On; nessun controllo nell'editor (solo host). |
 | 19 | `kEqLFGain` | EQ LF Gain | dB | Gain banda LF (−20…+20 dB). Default 0 dB. |
 | 20 | `kEqLFFreq` | EQ LF Freq | Hz | Frequenza banda LF (30…480 Hz). Default 100 Hz. |

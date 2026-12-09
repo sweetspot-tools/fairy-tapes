@@ -257,6 +257,120 @@ void test_fourkeq_passthrough_flat() {
   ASSERT_APPROX_EPS(right[0], 1.0f, 0.05f);
 }
 
+double fourkImpulseGainDb(double sampleRate, const DSP::FourKEQParams& params, double frequency) {
+  // The nearly open LPF has a long, low-level tail close to Nyquist.
+  constexpr int length = 65536;
+  DSP::FourKEQ eq;
+  eq.prepare(sampleRate, length);
+  std::vector<float> left(length, 0.f), right(length, 0.f);
+  left[0] = right[0] = 1.f;
+  eq.process(left.data(), right.data(), length, params);
+
+  constexpr double twoPi = 6.283185307179586;
+  double real = 0.0, imag = 0.0;
+  for (int i = 0; i < length; ++i) {
+    const double phase = twoPi * frequency * i / sampleRate;
+    real += left[i] * std::cos(phase);
+    imag += left[i] * std::sin(phase);
+  }
+  return 20.0 * std::log10(std::hypot(real, imag));
+}
+
+double fourkHighShelfGainDb(double sampleRate, float corner, float gain, double frequency) {
+  DSP::FourKEQParams params;
+  params.hfFreq = corner;
+  params.hfGain = gain;
+  return fourkImpulseGainDb(sampleRate, params, frequency);
+}
+
+void test_fourkeq_lpf_cutoff_is_continuous() {
+  DSP::FourKEQParams params;
+  params.bandsEnabled = false;
+  params.lpfEnabled = true;
+  for (const bool black : {false, true}) {
+    params.eqTypeBlack = black;
+    const double expectedGain = black ? -1.938 : -3.012;
+    for (const double sampleRate : {44100.0, 48000.0}) {
+      const auto pivot = static_cast<float>(sampleRate * 0.3);
+      for (const float offset : {-1.f, 1.f}) {
+        params.lpfFreq = pivot + offset;
+        ASSERT_APPROX_EPS(fourkImpulseGainDb(sampleRate, params, pivot), expectedGain, 0.01);
+      }
+    }
+    params.lpfFreq = 16000.f;
+    for (const double sampleRate : {44100.0, 48000.0, 96000.0})
+      ASSERT_APPROX_EPS(fourkImpulseGainDb(sampleRate, params, 16000), expectedGain, 0.01);
+  }
+}
+
+void test_fourkeq_lpf_opens_progressively() {
+  DSP::FourKEQParams params;
+  params.bandsEnabled = false;
+  params.lpfEnabled = true;
+  params.lpfFreq = 18000.f;
+  const double startDb = fourkImpulseGainDb(96000, params, 18000);
+  ASSERT_APPROX_EPS(startDb, -3.012, 0.01);
+  params.lpfFreq = 19000.f;
+  const double middleDb = fourkImpulseGainDb(96000, params, 18000);
+  ASSERT_APPROX_EPS(middleDb, -0.93, 0.04);
+  params.lpfFreq = 19999.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(96000, params, 18000), 0.0, 0.01);
+
+  // At low sample rates the dial can go beyond Nyquist. The response
+  // should still open progressively, including above the rate's Nyquist.
+  params.lpfFreq = 17000.f;
+  ASSERT_TRUE(fourkImpulseGainDb(32000, params, 15900) < -3.0);
+  params.lpfFreq = 19999.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(32000, params, 15900), 0.0, 0.01);
+}
+
+void test_fourkeq_lpf_at_max_is_transparent_and_leaves_no_tail() {
+  constexpr int length = 64;
+  DSP::FourKEQParams params;
+  params.bandsEnabled = false;
+  params.lpfEnabled = true;
+  for (const bool black : {false, true}) {
+    params.eqTypeBlack = black;
+    for (const double sampleRate : {8000.0, 32000.0, 44100.0, 48000.0, 96000.0, 192000.0}) {
+      DSP::FourKEQ eq;
+      eq.prepare(sampleRate, length);
+      params.lpfFreq = 3000.f;
+      std::vector<float> left(length, 0.f), right(length, 0.f);
+      left.back() = 0.8f;
+      right.back() = -0.5f;
+      eq.process(left.data(), right.data(), length, params);
+
+      params.lpfFreq = 20000.f;
+      const std::vector<float> directL(length, 0.25f), directR(length, -0.5f);
+      left = directL;
+      right = directR;
+      eq.process(left.data(), right.data(), length, params);
+      ASSERT_TRUE(left == directL && right == directR);
+
+      params.lpfFreq = 3000.f;
+      const std::vector<float> silence(length, 0.f);
+      left = right = silence;
+      eq.process(left.data(), right.data(), length, params);
+      ASSERT_TRUE(left == silence && right == silence);
+    }
+  }
+}
+
+void test_brown_high_shelf_frequency_is_continuous() {
+  // The old piecewise warping moved the shelf back by 958 Hz across these adjacent settings.
+  const double below = fourkHighShelfGainDb(48000, 11999.f, 12.f, 12000);
+  const double above = fourkHighShelfGainDb(48000, 12001.f, 12.f, 12000);
+  ASSERT_APPROX_EPS(below, 6.0, 0.01);
+  ASSERT_APPROX_EPS(above, 6.0, 0.01);
+}
+
+void test_brown_high_shelf_tracks_approved_curve_across_sample_rates() {
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(44100, 16000.f, 12.f, 16000), 6.44, 0.05);
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 12.f, 16000), 6.31, 0.05);
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(96000, 16000.f, 12.f, 16000), 6.00, 0.05);
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, -12.f, 16000), -6.31, 0.05);
+}
+
 // A sample-rate change re-designs every filter at the new rate on the next block, with the same parameters (the host can
 // change the rate mid-session: prepare is called again, no parameter moves). Compared with a fresh instance at the new rate.
 void test_fourkeq_new_sample_rate_redesigns_the_filters() {
@@ -1195,6 +1309,11 @@ int main() {
   // FourKEQ
   RUN_TEST(test_fourkeq_passthrough_flat);
   RUN_TEST(test_fourkeq_brown_vs_black_differ);
+  RUN_TEST(test_fourkeq_lpf_cutoff_is_continuous);
+  RUN_TEST(test_fourkeq_lpf_opens_progressively);
+  RUN_TEST(test_fourkeq_lpf_at_max_is_transparent_and_leaves_no_tail);
+  RUN_TEST(test_brown_high_shelf_frequency_is_continuous);
+  RUN_TEST(test_brown_high_shelf_tracks_approved_curve_across_sample_rates);
   RUN_TEST(test_fourkeq_new_sample_rate_redesigns_the_filters);
   RUN_TEST(test_fourkeq_hpf_attenuates_dc);
   RUN_TEST(test_fourkeq_hpf_passband_is_flat);
