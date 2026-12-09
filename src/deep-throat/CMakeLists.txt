@@ -114,6 +114,11 @@ add_custom_command(TARGET deep_throat POST_BUILD
           "${DEEP_THROAT_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(deep_throat "${DEEP_THROAT_BUNDLE}")
+
 target_link_libraries(deep_throat PRIVATE sdk fairy_ui fairy_ui_widgets)
 if(APPLE)
   target_link_libraries(deep_throat PRIVATE "-framework CoreFoundation")
@@ -148,7 +153,7 @@ target_include_directories(deep_throat_ui_tests PRIVATE
   ${VST3_SDK_PATH}/pluginterfaces/base
   ${VST3_SDK_PATH}/pluginterfaces/vst
 )
-target_link_libraries(deep_throat_ui_tests PRIVATE fairy_ui)
+target_link_libraries(deep_throat_ui_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME deep_throat_ui_tests COMMAND deep_throat_ui_tests)
 
 # Linux only: the offscreen drawing and the grain lookup rely on the Linux VSTGUI factory (resource path); the SDK
@@ -166,7 +171,7 @@ if(UNIX AND NOT APPLE)
   )
   target_include_directories(deep_throat_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
   target_compile_definitions(deep_throat_editor_tests PRIVATE DEEP_THROAT_ASSETS="${FAIRY_UI_ASSETS}/")
-  target_link_libraries(deep_throat_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+  target_link_libraries(deep_throat_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
   add_test(NAME deep_throat_editor_tests COMMAND deep_throat_editor_tests)
 endif()
 
@@ -181,7 +186,7 @@ add_executable(deep_throat_render EXCLUDE_FROM_ALL
 )
 target_include_directories(deep_throat_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_compile_definitions(deep_throat_render PRIVATE DEEP_THROAT_ASSETS="${FAIRY_UI_ASSETS}/")
-target_link_libraries(deep_throat_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(deep_throat_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # The render tool writes front.png (PNG signature, 1000 x 614); skipped while the tool is not built.
 add_test(NAME deep_throat_render_smoke
