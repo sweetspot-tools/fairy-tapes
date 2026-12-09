@@ -22,6 +22,7 @@
 #include "fairy_ui/controls.h"
 #include "fairy_ui/editor_size.h"
 #include "fairy_ui/draw_util.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/silkscreen_view.h"
 #include "fairy_ui/wear_view.h"
@@ -549,7 +550,9 @@ void Editor::editTape(TapePieceView* piece) {
   const CRect t = piece->tapeRect();
   CRect box(t);
   box.inset(-4, -3);
-  tapeEdit_ = new CTextEdit(box, this, 9000 + piece->index(), piece->text().c_str());
+  // The field stops at the tape's limit while typing (what is typed is sanitised again in valueChanged).
+  tapeEdit_ = new FairyTapes::Ui::LimitedTextEdit(box, this, 9000 + piece->index(), piece->text().c_str(),
+                                                  FairyTapes::Ui::kTapeTextMaxChars);
   tapeEditIndex_ = piece->index();
   tapeEdit_->setFont(makeOwned<CFontDesc>("Arial", 13, kBoldFace));
   tapeEdit_->setFontColor(CColor(0x2b, 0x26, 0x20));
