@@ -30,6 +30,7 @@
 #include "fairy_ui/back_widgets.h"
 #include "fairy_ui/controls.h"
 #include "fairy_ui/flip_view.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meter_math.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
@@ -1640,8 +1641,8 @@ void test_wear_level_change_redraws_without_rebuild() {
   EditorTest::destroy(ed, root);
 }
 
-// A click on a tape opens a field; 40 typed characters (some not ASCII) are stored as the 14-character printable ASCII
-// text through one editDecor; Escape stores nothing.
+// A click on a tape opens a field that stops at 14 characters; of 40 typed characters (some not ASCII) the first 14 are
+// kept and stored as printable ASCII through one editDecor; Escape stores nothing.
 void test_tape_text_edit_goes_to_decor() {
   clearDecor();
   Editor ed(g_ctl);
@@ -1657,13 +1658,18 @@ void test_tape_text_edit_goes_to_decor() {
   ASSERT_TRUE(field != nullptr && root->isChild(field));
   const std::string typed = "  Lead vox \xC3\xA9 take 3 - keep it, sure!!!!";   // 40 bytes, two of them not ASCII
   ASSERT_TRUE(typed.size() == 40);
+  // the field stops at 14 characters (code points) while typing
+  auto* limited = dynamic_cast<FairyTapes::Ui::LimitedTextEdit*>(field);
+  ASSERT_TRUE(limited != nullptr && limited->maxChars() == FairyTapes::Ui::kTapeTextMaxChars);
   field->setText(typed.c_str());
+  const std::string kept = FairyTapes::Ui::utf8Prefix(typed, FairyTapes::Ui::kTapeTextMaxChars);
+  ASSERT_TRUE(field->getText() == kept.c_str() && FairyTapes::Ui::utf8Length(kept) == 14);
   ed.valueChanged(field);   // Enter
   EditorTest::closeTapeEdit(ed, true);
   ASSERT_TRUE(EditorTest::tapeEdit(ed) == nullptr && !root->isChild(field));
   ASSERT_TRUE(g_ctl->decorRevision() == rev0 + 1);   // one editDecor
   const std::string stored = tapeTextFor(g_ctl->decor(), slot);
-  ASSERT_TRUE(stored == sanitizeTapeText(typed) && stored.size() == 14);
+  ASSERT_TRUE(stored == sanitizeTapeText(kept) && !stored.empty() && stored.size() <= 14);
   for (char c : stored) ASSERT_TRUE(c >= 0x20 && c <= 0x7E);
   ASSERT_TRUE(tape->text() == stored);
   // Escape: nothing stored
