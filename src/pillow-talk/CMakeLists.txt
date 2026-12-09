@@ -95,6 +95,11 @@ add_custom_command(TARGET pillow_talk POST_BUILD
           "${PILLOW_TALK_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(pillow_talk "${PILLOW_TALK_BUNDLE}")
+
 target_link_libraries(pillow_talk PRIVATE sdk fairy_ui fairy_ui_widgets)
 if(APPLE)
   target_link_libraries(pillow_talk PRIVATE "-framework CoreFoundation")
@@ -141,7 +146,7 @@ add_test(NAME pillow_talk_screw_math_tests COMMAND pillow_talk_screw_math_tests)
 # Writing on the paper tapes (pure, no VSTGUI): font preference, text per slot, ink kept inside the tape.
 add_executable(pillow_talk_tapes_tests tests/test_tapes.cpp)
 target_include_directories(pillow_talk_tapes_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-target_link_libraries(pillow_talk_tapes_tests PRIVATE fairy_ui)
+target_link_libraries(pillow_talk_tapes_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME pillow_talk_tapes_tests COMMAND pillow_talk_tapes_tests)
 
 # User preferences file (pure C++, no SDK): defaults on missing or corrupt files, per-OS location.
@@ -195,7 +200,7 @@ if(UNIX AND NOT APPLE)
     src/ui/tape_view.cpp
   )
   target_include_directories(pillow_talk_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-  target_link_libraries(pillow_talk_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+  target_link_libraries(pillow_talk_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
   add_test(NAME pillow_talk_editor_tests COMMAND pillow_talk_editor_tests)
 endif()
 
@@ -218,7 +223,7 @@ add_executable(pillow_talk_render EXCLUDE_FROM_ALL
 target_include_directories(pillow_talk_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_compile_definitions(pillow_talk_render PRIVATE
   PILLOW_TALK_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets/")
-target_link_libraries(pillow_talk_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(pillow_talk_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
