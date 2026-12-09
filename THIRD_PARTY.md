@@ -70,7 +70,7 @@ git submodule update --init --checkout vendors/airwindows vendors/dusk-audio-plu
 
 ## Fonts
 
-Embedded as vector outlines by `shared/ui/tools/gen_tape_fonts.py`; sources, hashes and licence texts are in
+Converted to vector outlines by `shared/ui/tools/gen_tape_fonts.py`; sources, hashes and licence texts are in
 [shared/ui/assets/fonts/](shared/ui/assets/fonts/README.md).
 
 | Font | Author | Licence |
@@ -79,13 +79,15 @@ Embedded as vector outlines by `shared/ui/tools/gen_tape_fonts.py`; sources, has
 | Rock Salt | Font Diner (Sideshow) | Apache-2.0 |
 | Homemade Apple | Font Diner | Apache-2.0 |
 
-**The Zeyada outlines remain under the SIL Open Font License 1.1.** The glyph outlines in
-`shared/ui/include/fairy_ui/tape_glyphs.h` are a modified version of the fonts (a conversion to vector paths). The Zeyada
-part of that file stays under the OFL 1.1 and is not relicensed under the GPL-3.0 of the rest of the project; Zeyada
-declares no Reserved Font Name, and its licence text and copyright notice are kept in
-[shared/ui/assets/fonts/](shared/ui/assets/fonts/README.md) and shown in each plug-in's Credits. Rock Salt and Homemade
-Apple are Apache-2.0, which is compatible with the GPL-3.0. Whether the OFL part and the GPL-3.0 code can share one binary
-is not settled by the licence texts and has not been checked with a lawyer: recheck it before any publication.
+**The tape font outlines are separate data, not part of the GPL-3.0 binaries.** The glyph outlines are a modified
+version of the fonts (a conversion to vector paths). Each font is its own data file,
+`shared/ui/assets/fonts/tape_zeyada.glyphs`, `tape_rocksalt.glyphs` and `tape_homemade.glyphs`, whose readable header
+carries the font's copyright notice, its licence and a note of the conversion. The files are not compiled into any
+plug-in: each build copies them, with the three licence texts, into the bundle's `Contents/Resources`, and the editor
+reads them at run time (CTests check that every module holds none of the outlines). The Zeyada file stays under the SIL
+Open Font License 1.1 and is not relicensed under the GPL-3.0 of the rest of the project; Zeyada declares no Reserved
+Font Name. Rock Salt and Homemade Apple are Apache-2.0. Keeping the OFL outlines as separate data next to the GPL-3.0
+binary is our reading of the licence texts; it has not been checked with a lawyer: recheck it before any publication.
 
 ## Not in this repository
 
