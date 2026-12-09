@@ -78,7 +78,7 @@ add_test(NAME fairy_ui_flip_tests COMMAND fairy_ui_flip_tests)
 # Code-drawn VSTGUI controls and optional bitmap skin.
 add_library(fairy_ui_widgets STATIC src/controls.cpp src/skin.cpp src/meters.cpp src/rack_controls.cpp
   src/draw_util.cpp src/wear_view.cpp src/silkscreen_view.cpp src/tape_draw.cpp src/screw_view.cpp
-  src/back_widgets.cpp src/back_view.cpp src/flip_view.cpp src/recall_marks_view.cpp)
+  src/back_widgets.cpp src/back_view.cpp src/flip_view.cpp src/recall_marks_view.cpp src/limited_text_edit.cpp)
 target_include_directories(fairy_ui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fairy_ui_widgets PUBLIC fairy_ui vstgui_support)
 # Linked into plugin modules (shared objects).
@@ -115,3 +115,18 @@ add_test(NAME fairy_ui_back_view_tests COMMAND fairy_ui_back_view_tests)
 add_executable(fairy_ui_recall_marks_view_tests tests/test_recall_marks_view.cpp)
 target_link_libraries(fairy_ui_recall_marks_view_tests PRIVATE fairy_ui_widgets)
 add_test(NAME fairy_ui_recall_marks_view_tests COMMAND fairy_ui_recall_marks_view_tests)
+
+# Text field with a character limit (the tape labels), typed into through a real frame on an X11 window. The window
+# part runs only under Xvfb (never on the user's display); without xvfb-run the test is reported as skipped.
+if(UNIX AND NOT APPLE)
+  add_executable(fairy_ui_limited_text_edit_tests tests/test_limited_text_edit.cpp)
+  target_link_libraries(fairy_ui_limited_text_edit_tests PRIVATE fairy_ui_widgets xcb)
+  find_program(FAIRY_UI_XVFB_RUN xvfb-run)
+  if(FAIRY_UI_XVFB_RUN)
+    add_test(NAME fairy_ui_limited_text_edit_tests
+      COMMAND ${FAIRY_UI_XVFB_RUN} -a -s "-screen 0 640x480x24" $<TARGET_FILE:fairy_ui_limited_text_edit_tests> --xvfb)
+  else()
+    add_test(NAME fairy_ui_limited_text_edit_tests COMMAND fairy_ui_limited_text_edit_tests)
+  endif()
+  set_tests_properties(fairy_ui_limited_text_edit_tests PROPERTIES SKIP_RETURN_CODE 77)
+endif()
