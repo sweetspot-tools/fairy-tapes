@@ -165,8 +165,8 @@ The Stripper is released under the GNU GPL v3.0, like the whole suite. Each port
 | nlohmann/json | Niels Lohmann | MIT | reading `.nam` files | inside the NAM submodule |
 | VST 3 SDK | Steinberg Media Technologies | MIT | plug-in format | submodule `vendors/vst3sdk` |
 | VSTGUI | Steinberg Media Technologies | BSD-3-Clause | editor | inside the VST 3 SDK |
-| Zeyada | Kimberly Geswein | OFL-1.1 | tape font | outlines in `shared/ui` |
-| Rock Salt, Homemade Apple | Font Diner | Apache-2.0 | tape fonts | outlines in `shared/ui` |
+| Zeyada | Kimberly Geswein | OFL-1.1 | tape font | outlines in a separate data file (`shared/ui/assets/fonts`, shipped in `Contents/Resources`) |
+| Rock Salt, Homemade Apple | Font Diner | Apache-2.0 | tape fonts | outlines in separate data files (`shared/ui/assets/fonts`, shipped in `Contents/Resources`) |
 
 The CUDA kernels of the optional GPU path (`shared/gpu_nam`) are our own code. VST is a trademark of Steinberg Media Technologies GmbH.
 
