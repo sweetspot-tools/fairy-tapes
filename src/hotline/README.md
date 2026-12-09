@@ -117,8 +117,8 @@ LED dims. Dimmed controls still respond (on purpose).
   Changing Wear changes how much you see, not the pattern.
 - **Paper tape:** none with Wear Off, 1 or 2 with Light, 2 or 3 with Heavy, in six places that do not cover the
   controls. Click a tape to write on it (up to 14 printable ASCII characters; Enter or a click elsewhere confirms, Esc
-  cancels). The text is drawn in one of three handwriting fonts, embedded as vector outlines, so there is nothing to
-  install. A tape you never wrote on stays blank. The texts are saved with the project.
+  cancels). The text is drawn in one of three handwriting fonts, drawn from vector outlines shipped with the plug-in, so
+  there is nothing to install. A tape you never wrote on stays blank. The texts are saved with the project.
 - **Screws** in the four corners (slot or cross head; now and then one is missing). Drag a screw to turn it. The angle
   is saved with the project. The screws are there with Wear Off too, and on the back panel with the same rotation.
 
@@ -223,13 +223,16 @@ There is no background image: panel, boxes, printing, controls, wear, tapes and 
 kit in `shared/ui`. The only asset is the grain tile `shared/ui/assets/panel_grain.png`, copied into the bundle
 (`Contents/Resources`) after the build; without it the panel is plain `#161617`.
 
-The tape font outlines live in `shared/ui/include/fairy_ui/tape_glyphs.h`, shared by the suite. They are generated
-(needs `fontTools`) by `shared/ui/tools/gen_tape_fonts.py` from the TTF files listed in
-`shared/ui/assets/fonts/README.md` (sources, SHA-256 and licences). From the repository root:
+The tape font outlines are not compiled into the plug-in: they are three data files shared by the suite,
+`shared/ui/assets/fonts/tape_*.glyphs` (one per font, each under its own licence), copied after the build into
+`Contents/Resources` together with the three font licence texts, and read by the editor when it opens. If a file is
+missing, that font's text is written with the plain system font. They are generated (needs `fontTools`) by
+`shared/ui/tools/gen_tape_fonts.py` from the TTF files listed in `shared/ui/assets/fonts/README.md` (sources, SHA-256 and
+licences). From the repository root:
 
 ```bash
 python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSalt-Regular.ttf \
-  --homemade HomemadeApple-Regular.ttf --out shared/ui/include/fairy_ui/tape_glyphs.h
+  --homemade HomemadeApple-Regular.ttf --out-dir shared/ui/assets/fonts
 ```
 
 ### Render tool
@@ -271,9 +274,9 @@ Stripper's third-party DSP components (no NAM, Dusk Audio, Airwindows, Eigen or 
 | VST 3 SDK | Steinberg Media Technologies | MIT | plug-in format, processor and controller |
 | VSTGUI | Steinberg Media Technologies | BSD-3-Clause | the editor |
 | `fairy_ui` (`shared/ui`) | Fairy Tapes | GPL-3.0 | shared rack controls, meters, wear, tapes, screws, back panel, routing diagram |
-| Zeyada (tape font) | Kimberly Geswein | SIL Open Font License 1.1 | handwriting on the tapes, embedded as vector outlines |
-| Rock Salt (tape font) | Font Diner (Sideshow) | Apache-2.0 | handwriting on the tapes, embedded as vector outlines |
-| Homemade Apple (tape font) | Font Diner | Apache-2.0 | handwriting on the tapes, embedded as vector outlines |
+| Zeyada (tape font) | Kimberly Geswein | SIL Open Font License 1.1 | handwriting on the tapes; outlines in a separate data file in `Contents/Resources` |
+| Rock Salt (tape font) | Font Diner (Sideshow) | Apache-2.0 | handwriting on the tapes; outlines in a separate data file in `Contents/Resources` |
+| Homemade Apple (tape font) | Font Diner | Apache-2.0 | handwriting on the tapes; outlines in a separate data file in `Contents/Resources` |
 | Freeverb tuning values | Jezar at Dreampoint | Public domain | Room: the comb and allpass delay lengths and the stereo spread (own Schroeder implementation, no Freeverb code) |
 
 The filter coefficients follow the published RBJ Audio EQ Cookbook formulas (own implementation). Font sources and

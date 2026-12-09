@@ -4,7 +4,7 @@
  * the legal notices. Pure data, unit tested (tests/test_back.cpp); the shared BackView draws it. All visible text is English.
  *
  * Components: only what this plug-in uses: the VST 3 SDK and VSTGUI (the editor) and the three tape fonts, which the shared kit
- * embeds as vector outlines (fairy_ui/tape_glyphs.h) and Hotline writes on its paper tapes. Not here (they are The Stripper's):
+ * draws from separate data files shipped in the bundle (shared/ui/assets/fonts/tape_*.glyphs) and Hotline writes on its paper tapes. Not here (they are The Stripper's):
  * NAM core, Dusk Audio, Airwindows, Eigen, nlohmann/json. Licenses as read from the files, same as Pillow Talk's credits:
  * vendors/vst3sdk/LICENSE.txt (MIT), vendors/vst3sdk/vstgui4/LICENSE (BSD 3-clause), shared/ui/assets/fonts/ (Zeyada OFL 1.1,
  * Rock Salt and Homemade Apple Apache 2.0). Hotline has no GPL-3.0 component of its own beyond the project license, so the
@@ -42,7 +42,7 @@ constexpr const char* kLicenseLines[] = {
 
 constexpr const char* kNotices[] = {
     "VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.",
-    "The tape fonts are embedded as vector outlines of their glyphs; no font file is installed.",
+    "The tape font outlines are separate data files in the plug-in's Resources, under their own licenses.",
     "Third-party names are cited for attribution only.",
 };
 
