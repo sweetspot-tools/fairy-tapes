@@ -18,6 +18,14 @@ inline constexpr double normFromDrag(double startNorm, double dyPixels, bool fin
   return clamp01(startNorm + scale * dyPixels / kDragPixelsFullRange);
 }
 
+// Mouse wheel on a continuous knob: one notch = kWheelStep of the range (50 notches end to end), fine mode = 1/10 as the
+// drag. A trackpad's fractional notches move by their fraction.
+constexpr double kWheelStep = 0.02;
+inline constexpr double normFromWheel(double startNorm, double notches, bool fine) {
+  const double scale = fine ? kFineDragFactor : 1.0;
+  return clamp01(startNorm + scale * notches * kWheelStep);
+}
+
 inline constexpr int choiceIndexFromNorm(double n, int count) {
   if (count <= 1) return 0;
   const int i = static_cast<int>(clamp01(n) * (count - 1) + 0.5);

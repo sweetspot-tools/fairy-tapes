@@ -1,4 +1,4 @@
-/** Fairy Tapes · shared UI — knob double-click gestures that do not need a window (no drawing). */
+/** Fairy Tapes · shared UI — knob gestures (double click, mouse wheel) that do not need a window (no drawing). */
 #include "fairy_ui/controls.h"
 #include "fairy_ui/knob_math.h"
 #include "fairy_ui/rack_controls.h"
@@ -8,11 +8,16 @@
 #include "vstgui/lib/cdrawcontext.h"
 #include "vstgui/lib/vstguiinit.h"
 #include "vstgui/lib/coffscreencontext.h"
+#include "vstgui/lib/cframe.h"
+#include "vstgui/lib/controls/ctextedit.h"
 #include "vstgui/lib/cpoint.h"
 #include "vstgui/lib/crect.h"
+#include "vstgui/lib/cviewcontainer.h"
+#include "vstgui/lib/events.h"
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 using namespace FairyTapes::Ui;
 using namespace VSTGUI;
@@ -162,6 +167,262 @@ void test_draw_follows_center_offset() {
   CHECK(c != CColor(10, 20, 30, 255) && o == CColor(10, 20, 30, 255));
 }
 
+// ---- Mouse wheel ----------------------------------------------------------------------------------------------------
+
+// Records every gesture call of a control, in order: 'b' beginEdit, 'v' valueChanged, 'e' endEdit.
+struct GestureLog : IControlListener {
+  std::string calls;
+  void valueChanged(CControl*) override { calls += 'v'; }
+  void controlBeginEdit(CControl*) override { calls += 'b'; }
+  void controlEndEdit(CControl*) override { calls += 'e'; }
+};
+
+AnalogKnob* makeWheelKnob(IControlListener* listener, float value) {
+  auto* k = new AnalogKnob(CRect(0, 0, 64, 88), listener, 1, "GAIN");
+  k->setDefaultValue(0.5f);
+  k->setValueNormalized(value);
+  return k;
+}
+
+MouseWheelEvent wheel(double dy, double dx = 0, Modifiers mods = {}, uint32_t flags = 0) {
+  MouseWheelEvent e;
+  e.mousePosition = CPoint(32, 30);
+  e.deltaY = dy;
+  e.deltaX = dx;
+  e.modifiers = mods;
+  e.flags = flags;
+  return e;
+}
+
+// One notch up / down moves a continuous knob by kWheelStep, as one complete edit gesture, and consumes the event.
+void test_wheel_continuous_step_and_gesture() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 0.5f));
+  auto up = wheel(1);
+  k->onMouseWheelEvent(up);
+  CHECK(up.consumed);
+  CHECK(near(k->getValue(), static_cast<float>(0.5 + kWheelStep)));
+  CHECK(log.calls == "bve");
+  auto down = wheel(-2);
+  k->onMouseWheelEvent(down);
+  CHECK(down.consumed);
+  CHECK(near(k->getValue(), static_cast<float>(0.5 - kWheelStep)));
+  CHECK(log.calls == "bvebve");
+  CHECK(!k->isEditing());
+}
+
+// Shift = fine, as the drag (kFineDragFactor); a trackpad's fractional delta moves by its fraction of a notch.
+void test_wheel_fine_and_fractional() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 0.5f));
+  Modifiers shift;
+  shift.add(ModifierKey::Shift);
+  auto fine = wheel(1, 0, shift);
+  k->onMouseWheelEvent(fine);
+  CHECK(fine.consumed);
+  CHECK(near(k->getValue(), static_cast<float>(0.5 + kWheelStep * kFineDragFactor)));
+  // macOS turns Shift + wheel into a horizontal scroll: the horizontal delta counts then, with the same sign
+  auto macShift = wheel(0, 1, shift);
+  k->onMouseWheelEvent(macShift);
+  CHECK(macShift.consumed);
+  CHECK(near(k->getValue(), static_cast<float>(0.5 + 2 * kWheelStep * kFineDragFactor)));
+  k->setValueNormalized(0.5f);
+  auto precise = wheel(0.3, 0, {}, MouseWheelEvent::PreciseDeltas);
+  k->onMouseWheelEvent(precise);
+  CHECK(near(k->getValue(), static_cast<float>(0.5 + 0.3 * kWheelStep)));
+}
+
+// A horizontal scroll without Shift is not for the knob (a trackpad swipe sideways): untouched, not consumed.
+void test_wheel_horizontal_ignored() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 0.5f));
+  auto side = wheel(0, 1);
+  k->onMouseWheelEvent(side);
+  CHECK(!side.consumed);
+  CHECK(near(k->getValue(), 0.5f) && log.calls.empty());
+  auto nan = wheel(std::nan(""));
+  k->onMouseWheelEvent(nan);
+  CHECK(!nan.consumed && near(k->getValue(), 0.5f) && log.calls.empty());
+}
+
+// The frame already undoes the "natural scrolling" inversion (the deltas follow the fingers): the knob, as VSTGUI's CKnob,
+// does not flip them again.
+void test_wheel_inverted_flag_not_flipped_again() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 0.5f));
+  auto e = wheel(1, 0, {}, MouseWheelEvent::DirectionInvertedFromDevice | MouseWheelEvent::PreciseDeltas);
+  k->onMouseWheelEvent(e);
+  CHECK(near(k->getValue(), static_cast<float>(0.5 + kWheelStep)));
+}
+
+// At an end of the range the event is still the knob's (the panel does not scroll), but no empty gesture reaches the host.
+void test_wheel_at_end_consumed_without_gesture() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 1.f));
+  auto up = wheel(1);
+  k->onMouseWheelEvent(up);
+  CHECK(up.consumed);
+  CHECK(near(k->getValue(), 1.f) && log.calls.empty());
+  auto down = wheel(-1);
+  k->onMouseWheelEvent(down);
+  CHECK(near(k->getValue(), static_cast<float>(1.0 - kWheelStep)) && log.calls == "bve");
+}
+
+// A stepped knob moves one step per notch, Shift or not; fractional deltas add up to whole steps (no value between steps);
+// turning back drops what had added up the other way.
+void test_wheel_stepped_one_step_per_notch() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 0.5f));
+  k->setStepCount(5);   // 0, .25, .5, .75, 1
+  CHECK(k->stepCount() == 5);
+  auto up = wheel(1);
+  k->onMouseWheelEvent(up);
+  CHECK(up.consumed && near(k->getValue(), 0.75f) && log.calls == "bve");
+  Modifiers shift;
+  shift.add(ModifierKey::Shift);
+  auto fine = wheel(-1, 0, shift);
+  k->onMouseWheelEvent(fine);
+  CHECK(near(k->getValue(), 0.5f));
+  log.calls.clear();
+  for (int i = 0; i < 2; ++i) {
+    auto bit = wheel(0.4, 0, {}, MouseWheelEvent::PreciseDeltas);
+    k->onMouseWheelEvent(bit);
+    CHECK(bit.consumed);
+    CHECK(near(k->getValue(), 0.5f));
+  }
+  CHECK(log.calls.empty());
+  auto third = wheel(0.4, 0, {}, MouseWheelEvent::PreciseDeltas);
+  k->onMouseWheelEvent(third);
+  CHECK(near(k->getValue(), 0.75f) && log.calls == "bve");
+  // .2 left over upwards; turning back starts from zero: -0.6 does not step, a further -0.6 does
+  auto back1 = wheel(-0.6, 0, {}, MouseWheelEvent::PreciseDeltas);
+  k->onMouseWheelEvent(back1);
+  CHECK(near(k->getValue(), 0.75f));
+  auto back2 = wheel(-0.6, 0, {}, MouseWheelEvent::PreciseDeltas);
+  k->onMouseWheelEvent(back2);
+  CHECK(near(k->getValue(), 0.5f));
+  // a big flick moves several steps at once and stops at the end
+  auto flick = wheel(7);
+  k->onMouseWheelEvent(flick);
+  CHECK(near(k->getValue(), 1.f));
+  // off the grid (an automation ramp): from the step it shows
+  k->setValueNormalized(0.55f);
+  auto from = wheel(1);
+  k->onMouseWheelEvent(from);
+  CHECK(near(k->getValue(), 0.75f));
+  k->setStepCount(0);   // continuous again
+  CHECK(k->stepCount() == 0);
+  auto cont = wheel(1);
+  k->onMouseWheelEvent(cont);
+  CHECK(near(k->getValue(), static_cast<float>(0.75 + kWheelStep)));
+}
+
+// Dimmed knobs stay operable (as the drag); hidden or mouse-disabled ones and a knob being dragged ignore the wheel and
+// leave the event to others.
+void test_wheel_dimmed_hidden_disabled_dragging() {
+  GestureLog log;
+  auto k = owned(makeWheelKnob(&log, 0.5f));
+  k->setDimmed(true);
+  auto dimmed = wheel(1);
+  k->onMouseWheelEvent(dimmed);
+  CHECK(dimmed.consumed && near(k->getValue(), static_cast<float>(0.5 + kWheelStep)));
+  k->setDimmed(false);
+  k->setValueNormalized(0.5f);
+  log.calls.clear();
+
+  k->setVisible(false);
+  auto hidden = wheel(1);
+  k->onMouseWheelEvent(hidden);
+  CHECK(!hidden.consumed && near(k->getValue(), 0.5f));
+  k->setVisible(true);
+
+  k->setMouseEnabled(false);
+  auto locked = wheel(1);
+  k->onMouseWheelEvent(locked);
+  CHECK(!locked.consumed && near(k->getValue(), 0.5f));
+  k->setMouseEnabled(true);
+  CHECK(log.calls.empty());
+
+  CPoint p(32, 30);
+  k->onMouseDown(p, CButtonState(kLButton));   // a drag starts: its gesture is open
+  CHECK(log.calls == "b");
+  auto during = wheel(1);
+  k->onMouseWheelEvent(during);
+  CHECK(!during.consumed && near(k->getValue(), 0.5f) && log.calls == "b");
+  k->onMouseUp(p, CButtonState(kLButton));
+  CHECK(log.calls == "be");
+}
+
+// Through a container, as the frame sends it: the knob under the pointer gets it; a locked knob lets it go by.
+void test_wheel_through_container() {
+  GestureLog log;
+  auto root = makeOwned<CViewContainer>(CRect(0, 0, 200, 100));
+  auto* a = new AnalogKnob(CRect(0, 0, 64, 88), &log, 1, "A");
+  auto* b = new AnalogKnob(CRect(100, 0, 164, 88), &log, 2, "B");
+  a->setValueNormalized(0.5f);
+  b->setValueNormalized(0.5f);
+  root->addView(a);
+  root->addView(b);
+  MouseWheelEvent e = wheel(1);
+  e.mousePosition = CPoint(132, 30);
+  root->dispatchEvent(e);
+  CHECK(e.consumed && near(a->getValue(), 0.5f) && near(b->getValue(), static_cast<float>(0.5 + kWheelStep)));
+  b->setMouseEnabled(false);
+  MouseWheelEvent f = wheel(1);
+  f.mousePosition = CPoint(132, 30);
+  root->dispatchEvent(f);
+  CHECK(!f.consumed && near(b->getValue(), static_cast<float>(0.5 + kWheelStep)));
+}
+
+// While a text field has the focus (a typed value, a tape's writing) the wheel leaves the knobs alone: the field would
+// otherwise confirm a value older than the knob's.
+// A text field without the platform's edit box (there is no window here): it takes and loses the focus quietly.
+struct QuietTextEdit : CTextEdit {
+  QuietTextEdit(const CRect& r) : CTextEdit(r, nullptr, 9, "1.0") {}
+  void takeFocus() override {}
+  void looseFocus() override {}
+};
+
+void test_wheel_ignored_while_text_field_has_focus() {
+  GestureLog log;
+  // A frame that was never opened attaches nothing: the views are attached by hand, as opening the window would.
+  auto frame = makeOwned<CFrame>(CRect(0, 0, 200, 100), nullptr);
+  auto* holder = new CViewContainer(CRect(0, 0, 200, 100));
+  auto* k = new AnalogKnob(CRect(0, 0, 64, 88), &log, 1, "A");
+  k->setValueNormalized(0.5f);
+  auto* edit = new QuietTextEdit(CRect(100, 0, 180, 20));
+  holder->addView(k);
+  holder->addView(edit);
+  frame->addView(holder);
+  holder->attached(frame);
+  frame->onActivate(true);
+  frame->setFocusView(edit);
+  CHECK(k->getFrame() == frame && frame->getFocusView() == edit);
+  auto e = wheel(1);
+  k->onMouseWheelEvent(e);
+  CHECK(!e.consumed && near(k->getValue(), 0.5f) && log.calls.empty());
+  frame->setFocusView(nullptr);
+  auto f = wheel(1);
+  k->onMouseWheelEvent(f);
+  CHECK(f.consumed && near(k->getValue(), static_cast<float>(0.5 + kWheelStep)));
+  holder->removed(frame);
+  frame->removeAll(true);
+}
+
+// The buttons and selectors keep ignoring the wheel.
+void test_wheel_not_on_buttons() {
+  GestureLog log;
+  auto t = owned(new ToggleButton(CRect(0, 0, 40, 20), &log, 1, "ON"));
+  auto e = wheel(1);
+  t->onMouseWheelEvent(e);
+  CHECK(!e.consumed && near(t->getValue(), 0.f));
+  auto c = owned(new RackCycle(CRect(0, 0, 24, 36), &log, 2, 3));
+  auto f = wheel(1);
+  f.mousePosition = CPoint(12, 11);
+  c->onMouseWheelEvent(f);
+  CHECK(!f.consumed && c->selectedIndex() == 0 && log.calls.empty());
+}
+
 void test_center_offset_ignores_non_finite() {
   auto k = owned(new RackKnob(CRect(0, 0, 76, 96), nullptr, 1, 34));
   k->setCenterOffsetY(38);
@@ -184,6 +445,16 @@ int main() {
   test_double_click_goes_to_default();
   test_alt_double_click_goes_to_target();
   test_alt_double_click_without_target_falls_back_to_default();
+  test_wheel_continuous_step_and_gesture();
+  test_wheel_fine_and_fractional();
+  test_wheel_horizontal_ignored();
+  test_wheel_inverted_flag_not_flipped_again();
+  test_wheel_at_end_consumed_without_gesture();
+  test_wheel_stepped_one_step_per_notch();
+  test_wheel_dimmed_hidden_disabled_dragging();
+  test_wheel_through_container();
+  test_wheel_ignored_while_text_field_has_focus();
+  test_wheel_not_on_buttons();
   if (g_failed) { std::fprintf(stderr, "FAILED (%d)\n", g_failed); return 1; }
   std::puts("All knob gesture tests passed");
   return 0;

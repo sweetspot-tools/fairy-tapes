@@ -8,6 +8,7 @@ Regole visive condivise da tutti i plugin della suite. Materiale dei controlli e
 - Testo visibile **in inglese**; nessun testo selezionabile con il mouse, salvo i due campi modificabili (valore sotto una manopola, scritta sul nastro).
 - Nessun nome o marchio delle fonti d'ispirazione nella UI, **tranne le sigle dei blocchi** (sezione "Sigle dei blocchi").
 - Doppio clic su una manopola: valore predefinito del parametro, come modifica unica annullabile.
+- Rotella del mouse su una manopola (dal 2026-12-09, nel kit comune: `AnalogKnob::onMouseWheelEvent`): il 2 % della corsa per scatto (`kWheelStep`), con **Shift** un decimo come il trascinamento fine; una manopola a scatti (`AnalogKnob::setStepCount`, il plugin lo passa dal numero di scatti del parametro) avanza di uno scatto per tacca e i movimenti frazionari del trackpad si sommano; ogni tacca è una modifica completa per l'host (begin, valore, end). Niente rotella su manopole nascoste o bloccate (mouse disabilitato), durante un trascinamento o con un campo di testo aperto; i pulsanti e i selettori la ignorano.
 
 ## Livelli (dal fondo)
 
