@@ -55,7 +55,7 @@ Disegnati dal codice. Usura guidata dalla forma: bordo consumato sul lato del di
 
 ## Testo
 
-- **Font del nastro** (open): Zeyada, Rock Salt, Homemade Apple, a scelta dell'utente. In VSTGUI come **tracciati vettoriali** (nessun font da installare), con piccola variazione per lettera dal seme. Licenze da includere nei credits.
+- **Font del nastro** (open): Zeyada, Rock Salt, Homemade Apple, a scelta dell'utente. In VSTGUI come **tracciati vettoriali** (nessun font da installare), con piccola variazione per lettera dal seme. I tracciati non sono compilati nei plugin: sono file di dati separati, uno per font con la sua licenza (`shared/ui/assets/fonts/tape_*.glyphs`), copiati con i testi di licenza in `Contents/Resources` del bundle e letti all'apertura dell'editor; se mancano si scrive col font di sistema. Licenze da includere nei credits.
 - **Font dei valori**: Standard o TAPE FONT (default TAPE FONT), con dimensione normalizzata per font (altezza delle cifre uguale a quella standard, ×1,3).
 - Nome del modello o preset su una **striscia di nastro fissa**, troncata per larghezza misurata, senza estensione.
 

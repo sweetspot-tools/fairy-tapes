@@ -4,5 +4,7 @@
 # with the plug-ins, so it never gets combined with our GPL-3.0 code.
 exclude eigen/bench
 
-# Embedded as vector outlines (see THIRD_PARTY.md): Homemade Apple and Rock Salt are Apache-2.0, Zeyada is SIL OFL 1.1.
+# Tape font outlines as separate data files (tape_*.glyphs, shipped in each bundle's Contents/Resources, not compiled
+# in) with their licence texts (see shared/ui/assets/fonts/README.md): Homemade Apple and Rock Salt are Apache-2.0,
+# Zeyada is SIL OFL 1.1.
 allow shared/ui/assets/fonts Apache-2.0 OFL-1.1
