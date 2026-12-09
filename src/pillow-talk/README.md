@@ -103,8 +103,9 @@ The front panel has five boxes:
 
 Knobs are black aluminium. On/off buttons (Sync, Sidechain, Bypass) have a red LED. With SYNC on, the Time (or Hold)
 knob gives its place to four note buttons (1/16, 1/8, 1/4, 1/2); the selected one lights amber. Drag a knob up or down
-to turn it, hold **Shift** for fine steps, **double-click** to go back to the default. Every gesture reaches the host as
-an edit, so automation and undo work.
+to turn it, hold **Shift** for fine steps, **double-click** to go back to the default. The **mouse wheel** turns a knob
+too (2 % of its travel per notch, Shift for fine steps). Every gesture reaches the host as an edit, so automation and
+undo work.
 
 **Recall marks:** a blue pen mark on a knob's scale shows where the knob was when the project was loaded (or when you
 pressed MARK NOW on the back). It appears once the knob moves 2 % of its travel or more away from it. **Alt + double-click**
