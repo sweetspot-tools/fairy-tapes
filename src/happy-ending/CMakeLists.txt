@@ -117,6 +117,11 @@ add_custom_command(TARGET happy_ending POST_BUILD
           "${HAPPY_ENDING_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(happy_ending "${HAPPY_ENDING_BUNDLE}")
+
 target_link_libraries(happy_ending PRIVATE sdk fairy_ui fairy_ui_widgets)
 if(APPLE)
   target_link_libraries(happy_ending PRIVATE "-framework CoreFoundation")
@@ -313,7 +318,7 @@ target_include_directories(happy_ending_ui_tests PRIVATE
   ${VST3_SDK_PATH}/pluginterfaces/base
   ${VST3_SDK_PATH}/pluginterfaces/vst
 )
-target_link_libraries(happy_ending_ui_tests PRIVATE fairy_ui)  # header-only (fairy_ui/silkscreen.h, screws.h)
+target_link_libraries(happy_ending_ui_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)  # header-only (fairy_ui/silkscreen.h, screws.h)
 add_test(NAME happy_ending_ui_tests COMMAND happy_ending_ui_tests)
 
 # Linux only: the offscreen drawing and the grain lookup rely on the Linux VSTGUI factory (resource path); the SDK
@@ -334,7 +339,7 @@ if(UNIX AND NOT APPLE)
     ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/inflator ${VST3_SDK_PATH})
   target_compile_definitions(happy_ending_editor_tests PRIVATE HAPPY_ENDING_WITH_EDITOR=1
     HAPPY_ENDING_ASSETS="${FAIRY_UI_ASSETS}/")
-  target_link_libraries(happy_ending_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+  target_link_libraries(happy_ending_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
   add_test(NAME happy_ending_editor_tests COMMAND happy_ending_editor_tests)
 endif()
 
@@ -352,7 +357,7 @@ target_include_directories(happy_ending_render PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/inflator ${VST3_SDK_PATH})
 target_compile_definitions(happy_ending_render PRIVATE HAPPY_ENDING_WITH_EDITOR=1
   HAPPY_ENDING_ASSETS="${FAIRY_UI_ASSETS}/")
-target_link_libraries(happy_ending_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(happy_ending_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # The render tool writes front.png (PNG signature, 1280 x 890); skipped while the tool is not built.
 add_test(NAME happy_ending_render_smoke

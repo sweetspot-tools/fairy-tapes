@@ -327,6 +327,9 @@ Editor::Editor(Steinberg::Vst::EditController* controller)
 : VSTGUIEditor(controller), owner_(dynamic_cast<Controller*>(controller)) {
   // Parameter dependents need the global update handler (VST3Editor creates it the same way).
   Steinberg::UpdateHandler::instance();
+  // The tape fonts' outlines are data files in the bundle's Resources (not in the binary): read them once, before any
+  // writing is laid out; without them the writing falls back to the system font.
+  FairyTapes::Ui::loadBundledTapeFonts();
   loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
 }
 
