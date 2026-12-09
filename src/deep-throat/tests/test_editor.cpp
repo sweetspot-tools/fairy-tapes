@@ -30,6 +30,7 @@
 #include "fairy_ui/back_widgets.h"
 #include "fairy_ui/controls.h"
 #include "fairy_ui/flip_view.h"
+#include "fairy_ui/knob_math.h"
 #include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meter_math.h"
 #include "fairy_ui/meters.h"
@@ -687,6 +688,51 @@ void test_user_edit_reaches_host_once() {
   }
   ASSERT_TRUE(EditorTest::silkValue(ed, kInput) == "+6.0 dB" && EditorTest::silkValue(ed, kTone) == "-50 %");
   ASSERT_TRUE(dynamicTextsMatch(ed));   // Sing and ratio 4:1, from the user's edits
+  g_ctl->setComponentHandler(nullptr);
+  resetParams(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
+// The mouse wheel over a knob, sent through both sides of the panel as the frame sends it (nothing above the knobs takes
+// it): every knob moves kWheelStep per notch, Shift a tenth of it, each notch one host edit with its printed value and no
+// echo; dimmed by BYPASS the knobs stay operable, as by the drag.
+void test_wheel_turns_every_knob() {
+  resetParams(g_ctl);
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  g_ctl->setComponentHandler(&g_host);
+  auto wheelAt = [&](FairyTapes::Ui::RackKnob* knob, double notches, bool shift) {
+    VSTGUI::MouseWheelEvent e;
+    e.mousePosition = knob->center();   // the front sits at the origin of the root
+    e.deltaY = notches;
+    if (shift) e.modifiers.add(VSTGUI::ModifierKey::Shift);
+    root->dispatchEvent(e);
+    return e.consumed;
+  };
+  int knobs = 0;
+  for (const bool bypass : {false, true}) {
+    g_ctl->setParamNormalized(kBypass, bypass ? 1.0 : 0.0);
+    for (const ControlSpec& spec : kControls) {
+      if (spec.kind != Kind::Knob) continue;
+      auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, spec.id));
+      ASSERT_TRUE(knob != nullptr && knob->isVisible() && knob->stepCount() == 0);
+      g_ctl->setParamNormalized(spec.id, 0.5);
+      EditorTest::tick(ed);
+      if (!bypass) ++knobs;
+      g_host.clear();
+      if (!wheelAt(knob, 1, false)) std::fprintf(stderr, "  knob %u: the wheel did not reach it\n", (unsigned)spec.id);
+      ASSERT_TRUE(g_host.begins[spec.id] == 1 && g_host.performs[spec.id] == 1 && g_host.ends[spec.id] == 1 && g_host.total() == 3);
+      const double up = 0.5 + FairyTapes::Ui::kWheelStep;
+      ASSERT_TRUE(std::fabs(g_ctl->getParamNormalized(spec.id) - up) < 1e-6);
+      ASSERT_TRUE(EditorTest::silkValue(ed, static_cast<int>(spec.id)) == formatKnobValue(spec.id, g_ctl->getParamNormalized(spec.id)));
+      EditorTest::tick(ed);
+      ASSERT_TRUE(g_host.total() == 3);   // no echo
+      ASSERT_TRUE(wheelAt(knob, -1, true));   // Shift: fine
+      ASSERT_TRUE(g_host.total() == 6);
+      ASSERT_TRUE(std::fabs(g_ctl->getParamNormalized(spec.id) - (up - FairyTapes::Ui::kWheelStep * FairyTapes::Ui::kFineDragFactor)) < 1e-6);
+    }
+  }
+  ASSERT_TRUE(knobs == 12);
   g_ctl->setComponentHandler(nullptr);
   resetParams(g_ctl);
   EditorTest::destroy(ed, root);
@@ -2533,6 +2579,7 @@ int main() {
   RUN_TEST(test_editor_controls_follow_host);
   RUN_TEST(test_user_edit_reaches_host_once);
   RUN_TEST(test_double_click_resets_default);
+  RUN_TEST(test_wheel_turns_every_knob);
   RUN_TEST(test_mode_change_updates_dynamic_texts);
   RUN_TEST(test_in_off_dims_module_controls);
   RUN_TEST(test_listen_dims_with_its_module);
