@@ -99,7 +99,8 @@ The front panel has five boxes:
 - **CHARACTER:** Drive, Tone, Noise, Room and Mix, and the **IN** button (red LED) of the box.
 
 Knobs are black aluminium. Drag a knob up or down to turn it, hold **Shift** for fine steps, **double-click** to go back
-to the default. Every gesture reaches the host as an edit, so automation and undo work.
+to the default. The **mouse wheel** turns a knob too (2 % of its travel per notch, Shift for fine steps). Every gesture
+reaches the host as an edit, so automation and undo work.
 
 **Recall marks:** a blue pen mark on a knob's scale shows where the knob was when the project was loaded (or when you
 pressed MARK NOW on the back). It appears once the knob moves 2 % of its travel or more away from it. **Alt + double-click**

@@ -22,6 +22,7 @@
 #include "fairy_ui/back_view.h"
 #include "fairy_ui/back_widgets.h"
 #include "fairy_ui/flip_view.h"
+#include "fairy_ui/knob_math.h"
 #include "fairy_ui/rack_controls.h"
 #include "fairy_ui/recall_marks_view.h"
 
@@ -34,6 +35,7 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "vstgui/lib/cframe.h"
 #include "vstgui/lib/cviewcontainer.h"
+#include "vstgui/lib/events.h"
 #include "vstgui/lib/platform/platformfactory.h"
 #include "vstgui/lib/vstguiinit.h"
 #if SMTG_OS_LINUX
@@ -495,6 +497,76 @@ void test_settings_text_fits_the_label_column() {
 
 } // namespace
 
+// Counts the edits the editor sends to the host through the controller.
+struct EditCounter : Steinberg::Vst::IComponentHandler {
+  int begins = 0, performs = 0, ends = 0;
+  Steinberg::Vst::ParamID lastId = 0xffffffffu;
+  void reset() { begins = performs = ends = 0; lastId = 0xffffffffu; }
+  Steinberg::tresult PLUGIN_API beginEdit(Steinberg::Vst::ParamID) override { ++begins; return Steinberg::kResultOk; }
+  Steinberg::tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue) override {
+    ++performs;
+    lastId = id;
+    return Steinberg::kResultOk;
+  }
+  Steinberg::tresult PLUGIN_API endEdit(Steinberg::Vst::ParamID) override { ++ends; return Steinberg::kResultOk; }
+  Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32) override { return Steinberg::kResultOk; }
+  Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override {
+    QUERY_INTERFACE(iid, obj, Steinberg::FUnknown::iid, Steinberg::Vst::IComponentHandler)
+    QUERY_INTERFACE(iid, obj, Steinberg::Vst::IComponentHandler::iid, Steinberg::Vst::IComponentHandler)
+    *obj = nullptr;
+    return Steinberg::kNoInterface;
+  }
+  Steinberg::uint32 PLUGIN_API addRef() override { return 1000; }
+  Steinberg::uint32 PLUGIN_API release() override { return 1000; }
+};
+
+// The mouse wheel over a knob, sent through both sides of the panel as the frame sends it (nothing above the knobs takes
+// it): every knob moves kWheelStep per notch, Shift a tenth of it, each notch one host edit (begin, perform, end); dimmed
+// by BYPASS the knobs stay operable, as by the drag.
+void test_wheel_turns_every_knob() {
+  std::filesystem::remove(userPrefsFile());
+  resetRecall();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditorTest::syncAll(ed);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  auto wheelAt = [&](FairyTapes::Ui::RackKnob* knob, double notches, bool shift) {
+    VSTGUI::MouseWheelEvent e;
+    e.mousePosition = knob->center();   // the front sits at the origin of the root
+    e.deltaY = notches;
+    if (shift) e.modifiers.add(VSTGUI::ModifierKey::Shift);
+    root->dispatchEvent(e);
+    return e.consumed;
+  };
+  int knobs = 0;
+  for (const bool bypass : {false, true}) {
+    g_ctl->setParamNormalized(kBypass, bypass ? 1.0 : 0.0);
+    for (const ControlSpec& c : kControls) {
+      if (c.kind != Kind::Knob) continue;
+      auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, c.id));
+      ASSERT_TRUE(knob != nullptr);
+      g_ctl->setParamNormalized(c.id, 0.5);
+      EditorTest::syncAll(ed);
+      if (!knob->isVisible()) continue;
+      ASSERT_TRUE(knob->isDimmed() == bypass);
+      if (!bypass) ++knobs;
+      host.reset();
+      if (!wheelAt(knob, 1, false)) std::fprintf(stderr, "  knob %u: the wheel did not reach it\n", (unsigned)c.id);
+      ASSERT_TRUE(host.begins == 1 && host.performs == 1 && host.ends == 1 && host.lastId == c.id);
+      ASSERT_TRUE(std::fabs(g_ctl->getParamNormalized(c.id) - (0.5 + FairyTapes::Ui::kWheelStep)) < 1e-6);
+      ASSERT_TRUE(wheelAt(knob, -1, true));   // Shift: fine
+      ASSERT_TRUE(host.begins == 2 && host.performs == 2 && host.ends == 2);
+      ASSERT_TRUE(std::fabs(g_ctl->getParamNormalized(c.id) -
+                            (0.5 + FairyTapes::Ui::kWheelStep * (1.0 - FairyTapes::Ui::kFineDragFactor))) < 1e-6);
+    }
+  }
+  ASSERT_TRUE(knobs >= 5);
+  g_ctl->setComponentHandler(nullptr);
+  EditorTest::destroy(ed, root);
+  resetRecall();
+}
+
 int main() {
   // The editor reads its SIZE (and the rest of the preferences) when it is made: a scratch folder, never the user's.
   char scratch[] = "/tmp/hotline_editor_XXXXXX";
@@ -526,6 +598,7 @@ int main() {
   RUN_TEST(test_recall_mode_and_marks_from_the_controller);
   RUN_TEST(test_controller_marks_at_project_load);
   RUN_TEST(test_settings_text_fits_the_label_column);
+  RUN_TEST(test_wheel_turns_every_knob);
   ctl.terminate();
   g_ctl = nullptr;
   VSTGUI::exit();
