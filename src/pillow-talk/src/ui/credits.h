@@ -41,7 +41,7 @@ constexpr const char* kLicenseLines[] = {
 
 constexpr const char* kNotices[] = {
     "VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.",
-    "The tape fonts are embedded as vector outlines of their glyphs; no font file is installed.",
+    "The tape font outlines are separate data files in the plug-in's Resources, under their own licenses.",
     "Third-party names are cited for attribution only.",
 };
 
