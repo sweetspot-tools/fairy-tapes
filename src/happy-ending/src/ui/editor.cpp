@@ -23,6 +23,7 @@
 #include "fairy_ui/back_widgets.h"
 #include "fairy_ui/draw_util.h"
 #include "fairy_ui/knob_math.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
 #include "fairy_ui/recall_marks.h"
@@ -53,6 +54,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -62,6 +64,7 @@ using namespace VSTGUI;
 using FairyTapes::Ui::BackContent;
 using FairyTapes::Ui::BackItemKind;
 using FairyTapes::Ui::BackView;
+using FairyTapes::Ui::LimitedTextEdit;
 using FairyTapes::Ui::MeterKind;
 using FairyTapes::Ui::NormalizedControl;
 using FairyTapes::Ui::RackCycle;
@@ -215,25 +218,8 @@ Decor rerolledDecor(Decor d, std::uint32_t newSeed) {
   return d;
 }
 
-// The text field of a typed value or of a tape (The Stripper's pattern): Escape cancels, Enter or leaving the field confirms.
-// CTextEdit itself would still report the typed text when Escape comes through the platform field.
-class ValueEdit : public CTextEdit {
-public:
-  using CTextEdit::CTextEdit;
-  bool cancelled = false;
-
-  void onKeyboardEvent(KeyboardEvent& event) override {
-    if (event.type == EventType::KeyDown && event.virt == VirtualKey::Escape) cancelled = true;
-    CTextEdit::onKeyboardEvent(event);
-  }
-
-protected:
-  ~ValueEdit() noexcept override = default;
-  void platformOnKeyboardEvent(KeyboardEvent& event) override {
-    if (event.type == EventType::KeyDown && event.virt == VirtualKey::Escape) cancelled = true;
-    CTextEdit::platformOnKeyboardEvent(event);
-  }
-};
+// A typed value has no character limit (as before); a tape's field stops at kTapeTextMaxChars while typing.
+constexpr std::size_t kNoCharLimit = std::numeric_limits<std::size_t>::max();
 
 // MATCH: an on/off face with a red LED that is lit only while pressed; the press calls onPress. It has no parameter and
 // tells the listener nothing (the action is the controller's doMatch, one host edit of LOUDNESS).
@@ -804,12 +790,12 @@ void Editor::valueChanged(CControl* control) {
   if (!control) return;
   if (control == valueEdit_) {   // a typed value: read unless Escape was pressed
     valueEditReported_ = true;
-    if (!static_cast<ValueEdit*>(valueEdit_)->cancelled) commitTypedValue(valueEditId_, valueEdit_->getText().getString());
+    if (!static_cast<LimitedTextEdit*>(valueEdit_)->cancelled()) commitTypedValue(valueEditId_, valueEdit_->getText().getString());
     return;
   }
   if (control == tapeEdit_) {   // the writing on a tape: stored unless Escape was pressed
     tapeEditReported_ = true;
-    if (!static_cast<ValueEdit*>(tapeEdit_)->cancelled) commitTapeText(tapeEditSlot_, tapeEdit_->getText().getString());
+    if (!static_cast<LimitedTextEdit*>(tapeEdit_)->cancelled()) commitTapeText(tapeEditSlot_, tapeEdit_->getText().getString());
     return;
   }
   if (control == views_) {   // editor state, not a parameter: the controller keeps it while the instance lives
@@ -877,7 +863,9 @@ void Editor::editValue(ParamID id) {
   readNorms(getController(), norm);
   CRect area = knob->valueArea();
   area.inset(-4, -2);
-  auto* edit = new ValueEdit(area, this, kValueEditTag, formatValue(static_cast<FairyTapes::HappyEnding::ParamID>(id), norm[id], norm).c_str());
+  auto* edit = new LimitedTextEdit(area, this, kValueEditTag,
+                                   formatValue(static_cast<FairyTapes::HappyEnding::ParamID>(id), norm[id], norm).c_str(),
+                                   kNoCharLimit);
   edit->setFont(makeOwned<CFontDesc>("Arial", 12, kBoldFace));
   edit->setFontColor(FairyTapes::Ui::kAmber);
   edit->setBackColor(CColor(0x05, 0x05, 0x05));
@@ -892,11 +880,11 @@ void Editor::editValue(ParamID id) {
 
 void Editor::closeValueEdit(bool confirm) {
   if (!valueEdit_) return;
-  auto* edit = static_cast<ValueEdit*>(valueEdit_);
-  if (!confirm) edit->cancelled = true;
+  auto* edit = static_cast<LimitedTextEdit*>(valueEdit_);
+  if (!confirm) edit->cancel();
   if (frame && frame->getFocusView() == edit) {
     frame->setFocusView(nullptr);   // the field reports unless cancelled
-  } else if (confirm && !valueEditReported_ && !edit->cancelled) {
+  } else if (confirm && !valueEditReported_ && !edit->cancelled()) {
     commitTypedValue(valueEditId_, edit->getText().getString());   // no focus to lose (no window): confirmed here
   }
   valueEdit_ = nullptr;
@@ -1082,7 +1070,9 @@ void Editor::editTape(TapeView* tape) {
   box = CRect(c.x - w / 2, c.y - kTapeEditHeight / 2, c.x + w / 2, c.y + kTapeEditHeight / 2);
   if (box.left < 0) box.offset(-box.left, 0);   // stays in the window
   if (box.right > kWidth) box.offset(kWidth - box.right, 0);
-  auto* edit = new ValueEdit(box, this, kTapeEditTag + tape->slot(), tape->text().c_str());
+  // The field stops at the tape's limit while typing (what is confirmed is sanitised again by withTapeText).
+  auto* edit = new LimitedTextEdit(box, this, kTapeEditTag + tape->slot(), tape->text().c_str(),
+                                   FairyTapes::Ui::kTapeTextMaxChars);
   edit->setFont(makeOwned<CFontDesc>("Arial", 13, kBoldFace));
   edit->setFontColor(CColor(0x2b, 0x26, 0x20));
   edit->setBackColor(CColor(0xd9, 0xcf, 0xa6));
@@ -1108,10 +1098,10 @@ void Editor::commitTapeText(int slot, const std::string& typed) {
 void Editor::closeTapeEdit(bool confirm) {
   if (!tapeEdit_) return;
   CTextEdit* edit = tapeEdit_;
-  if (!confirm) static_cast<ValueEdit*>(edit)->cancelled = true;
+  if (!confirm) static_cast<LimitedTextEdit*>(edit)->cancel();
   if (frame && frame->getFocusView() == edit) {
     frame->setFocusView(nullptr);   // the field reports unless cancelled
-  } else if (confirm && !tapeEditReported_ && !static_cast<ValueEdit*>(edit)->cancelled) {
+  } else if (confirm && !tapeEditReported_ && !static_cast<LimitedTextEdit*>(edit)->cancelled()) {
     commitTapeText(tapeEditSlot_, edit->getText().getString());   // no focus to lose (no window yet): confirmed here
   }
   tapeEdit_ = nullptr;
