@@ -118,6 +118,11 @@ add_custom_command(TARGET the_stripper POST_BUILD
           "${THE_STRIPPER_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(the_stripper "${THE_STRIPPER_BUNDLE}")
+
 # Link gpu_nam (GPU NAM inference with automatic CPU-stub fallback).
 # cudart is propagated as a PUBLIC dependency of gpu_nam.
 nam_drive_link(the_stripper)
@@ -176,7 +181,7 @@ add_test(NAME the_stripper_layout_tests COMMAND the_stripper_layout_tests)
 # Local model source (folder scan, filter, name helpers): header-only, no VSTGUI.
 add_executable(the_stripper_model_source_tests tests/test_model_source.cpp)
 target_include_directories(the_stripper_model_source_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(the_stripper_model_source_tests PRIVATE fairy_ui)   # truncateToWidth comes from the common tape kit
+target_link_libraries(the_stripper_model_source_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)   # truncateToWidth comes from the common tape kit
 add_test(NAME the_stripper_model_source_tests COMMAND the_stripper_model_source_tests)
 
 # User preferences file (header-only, no SDK).
@@ -194,19 +199,19 @@ add_test(NAME the_stripper_silkscreen_items_tests COMMAND the_stripper_silkscree
 # Tape fonts as vector paths (header-only, no VSTGUI).
 add_executable(the_stripper_tape_kit_tests tests/test_tape_kit.cpp)
 target_include_directories(the_stripper_tape_kit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(the_stripper_tape_kit_tests PRIVATE fairy_ui)
+target_link_libraries(the_stripper_tape_kit_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME the_stripper_tape_kit_tests COMMAND the_stripper_tape_kit_tests)
 
 # Writable tape pieces (header-only, no VSTGUI).
 add_executable(the_stripper_tape_pieces_tests tests/test_tape_pieces.cpp)
 target_include_directories(the_stripper_tape_pieces_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_PLUGINTERFACES}/base)
-target_link_libraries(the_stripper_tape_pieces_tests PRIVATE fairy_ui)
+target_link_libraries(the_stripper_tape_pieces_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME the_stripper_tape_pieces_tests COMMAND the_stripper_tape_pieces_tests)
 
 # Back of the panel: credits, button help, settings options, the content given to the common back view (header-only, no VSTGUI).
 add_executable(the_stripper_back_panel_tests tests/test_back_panel.cpp)
 target_include_directories(the_stripper_back_panel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_PLUGINTERFACES}/base)
-target_link_libraries(the_stripper_back_panel_tests PRIVATE fairy_ui)
+target_link_libraries(the_stripper_back_panel_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME the_stripper_back_panel_tests COMMAND the_stripper_back_panel_tests)
 
 # Typed values: parsing and the inverse of the display (header-only, no VSTGUI).
@@ -226,7 +231,7 @@ add_executable(the_stripper_render EXCLUDE_FROM_ALL tools/render_editor.cpp ${VS
   src/ui/model_browser.cpp
   src/ui/model_strip.cpp src/ui/tape_piece_view.cpp src/ui/buttons_tab.cpp src/ui/recall_marks_view.cpp)
 target_include_directories(the_stripper_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_BASE}/source ${VST3_SDK_PLUGINTERFACES}/base ${VST3_SDK_PLUGINTERFACES}/vst ${VST3_SDK_PUBLIC}/source ${VST3_SDK_PUBLIC}/source/vst)
-target_link_libraries(the_stripper_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(the_stripper_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # Model messages (header-only, fake message objects): no SDK libraries needed.
 add_executable(the_stripper_message_tests tests/test_messages.cpp)

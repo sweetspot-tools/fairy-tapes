@@ -28,6 +28,7 @@
 #include "fairy_ui/wear_view.h"
 #include "fairy_ui/rack_controls.h"
 #include "fairy_ui/sanitize.h"
+#include "fairy_ui/tape_draw.h"
 
 #include "public.sdk/source/vst/utility/stringconvert.h"
 #include "vstgui/lib/cframe.h"
@@ -107,6 +108,9 @@ double defaultNorm(Controller* ctl, ParamID id) {
 Editor::Editor(Controller* controller)
 : VSTGUIEditor(nullptr), ctl_(controller) {
   ctl_->addRef();
+  // The tape fonts' outlines are data files in the bundle's Resources (not in the binary): read them once, before any
+  // writing is laid out; without them the writing falls back to the system font.
+  FairyTapes::Ui::loadBundledTapeFonts();
   for (const auto& c : kControls) specs_[c.id] = &c;
   seen_.fill(std::nan(""));
   const auto px = FairyTapes::Ui::scaledSize(kWidth, kHeight, scale_);
