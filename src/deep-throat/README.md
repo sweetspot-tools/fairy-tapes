@@ -231,9 +231,9 @@ Deep Throat is free software under the GNU General Public License v3.0 ([LICENSE
 | VST 3 SDK | Steinberg Media Technologies | MIT | Plug-in format, processor and controller base classes |
 | VSTGUI | Steinberg Media Technologies | BSD-3-Clause | Editor |
 | `fairy_ui` (`shared/ui`) | Fairy Tapes | GPL-3.0 | Shared editor code: knobs, meters, tapes, screws, wear, back panel |
-| Zeyada | Kimberly Geswein | SIL OFL 1.1 | Tape handwriting font (embedded as vector outlines) |
-| Rock Salt | Font Diner (Sideshow) | Apache-2.0 | Tape handwriting font (embedded as vector outlines) |
-| Homemade Apple | Font Diner | Apache-2.0 | Tape handwriting font (embedded as vector outlines) |
+| Zeyada | Kimberly Geswein | SIL OFL 1.1 | Tape handwriting font (outlines in a separate data file in `Contents/Resources`) |
+| Rock Salt | Font Diner (Sideshow) | Apache-2.0 | Tape handwriting font (outlines in a separate data file in `Contents/Resources`) |
+| Homemade Apple | Font Diner | Apache-2.0 | Tape handwriting font (outlines in a separate data file in `Contents/Resources`) |
 
 Font sources and licence texts: [`shared/ui/assets/fonts/README.md`](../../shared/ui/assets/fonts/README.md). The whole suite: [THIRD_PARTY.md](../../THIRD_PARTY.md).
 
