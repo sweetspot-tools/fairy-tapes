@@ -10,7 +10,8 @@ src/<plugin>/CMakeLists.txt and the version string in src/<plugin>/src/version.h
 
 Commands:
   release.py info <tag>                      key=value lines for $GITHUB_OUTPUT (slug, bundle, target, version, title)
-  release.py pack <bundle.vst3> <out.zip>    zip the bundle plus the licence texts (LICENCE_FILES) from the repo root
+  release.py pack <bundle.vst3> <out.zip>    zip the bundle (which must hold BUNDLE_RESOURCES) plus the licence
+                                             texts (LICENCE_FILES) from the repo root
   release.py check <file>...                 fail if a file name breaks the asset naming rule
 """
 
@@ -39,6 +40,17 @@ LICENCE_FILES = {
     "LICENSES/RockSalt-Apache-2.0.txt": "shared/ui/assets/fonts/LICENSE-RockSalt-Apache-2.0.txt",
     "LICENSES/HomemadeApple-Apache-2.0.txt": "shared/ui/assets/fonts/LICENSE-HomemadeApple-Apache-2.0.txt",
 }
+
+# Files every bundle must hold in Contents/Resources (copied there by shared/ui/cmake/FairyUiTapeFonts.cmake): the tape
+# font outlines, kept out of the GPL-3.0 module as separate data under the fonts' own licences, and those licence texts.
+BUNDLE_RESOURCES = (
+    "tape_zeyada.glyphs",
+    "tape_rocksalt.glyphs",
+    "tape_homemade.glyphs",
+    "LICENSE-Zeyada-OFL.txt",
+    "LICENSE-RockSalt-Apache-2.0.txt",
+    "LICENSE-HomemadeApple-Apache-2.0.txt",
+)
 
 
 class ReleaseError(Exception):
@@ -105,6 +117,9 @@ def pack(root, bundle_dir, out_zip, licences=None):
         raise ReleaseError("licence texts missing: " + ", ".join(missing))
     if not bundle_dir.is_dir():
         raise ReleaseError(f"bundle {bundle_dir} not found")
+    absent = [n for n in BUNDLE_RESOURCES if not (bundle_dir / "Contents" / "Resources" / n).is_file()]
+    if absent:
+        raise ReleaseError(f"bundle {bundle_dir} lacks Contents/Resources/" + ", ".join(absent))
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(bundle_dir.rglob("*")):
             if f.is_file():

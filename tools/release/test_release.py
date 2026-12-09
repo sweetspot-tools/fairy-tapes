@@ -85,6 +85,9 @@ def test_pack_puts_bundle_and_licences_in_the_zip(tmp_path):
     so = bundle / "Contents" / "x86_64-linux" / "TheStripper.so"
     so.write_text("bin")
     so.chmod(0o755)
+    (bundle / "Contents" / "Resources").mkdir()
+    for name in r.BUNDLE_RESOURCES:
+        (bundle / "Contents" / "Resources" / name).write_text(name)
     licences = {"LICENSE": "LICENSE", "THIRD_PARTY.md": "THIRD_PARTY.md",
                 "LICENSES/Airwindows-MIT.txt": "LICENSES/Airwindows-MIT.txt"}
     out = tmp_path / "TheStripper-1.2.0-linux.zip"
@@ -92,6 +95,8 @@ def test_pack_puts_bundle_and_licences_in_the_zip(tmp_path):
     with zipfile.ZipFile(out) as z:
         names = set(z.namelist())
         assert "TheStripper.vst3/Contents/x86_64-linux/TheStripper.so" in names
+        # the tape font outlines and their licences ship inside the bundle, as separate data next to the module
+        assert {f"TheStripper.vst3/Contents/Resources/{n}" for n in r.BUNDLE_RESOURCES} <= names
         assert {"LICENSE", "THIRD_PARTY.md", "LICENSES/Airwindows-MIT.txt"} <= names
         mode = z.getinfo("TheStripper.vst3/Contents/x86_64-linux/TheStripper.so").external_attr >> 16
         assert mode & 0o111   # the executable bit survives (macOS and Linux bundles)
@@ -102,6 +107,23 @@ def test_pack_refuses_a_missing_licence(tmp_path):
     bundle.mkdir()
     with pytest.raises(r.ReleaseError, match="missing"):
         r.pack(tmp_path, bundle, tmp_path / "B-1.0.0-linux.zip", {"LICENSE": "LICENSE"})
+
+
+def test_pack_refuses_a_bundle_without_the_tape_fonts(tmp_path):
+    (tmp_path / "LICENSE").write_text("GPL")
+    bundle = tmp_path / "B.vst3"
+    (bundle / "Contents" / "Resources").mkdir(parents=True)
+    for name in r.BUNDLE_RESOURCES[1:]:
+        (bundle / "Contents" / "Resources" / name).write_text(name)
+    with pytest.raises(r.ReleaseError, match=r.BUNDLE_RESOURCES[0]):
+        r.pack(tmp_path, bundle, tmp_path / "B-1.0.0-linux.zip", {"LICENSE": "LICENSE"})
+
+
+def test_bundle_resources_are_the_tape_font_files():
+    fonts = REPO / "shared" / "ui" / "assets" / "fonts"
+    assert {"tape_zeyada.glyphs", "tape_rocksalt.glyphs", "tape_homemade.glyphs", "LICENSE-Zeyada-OFL.txt"} <= set(r.BUNDLE_RESOURCES)
+    for name in r.BUNDLE_RESOURCES:
+        assert (fonts / name).is_file(), name
 
 
 def test_licence_list_points_at_real_files():
