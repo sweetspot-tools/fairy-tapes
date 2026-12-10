@@ -51,7 +51,7 @@ void SlapComp::resetStages() {
   inputTransformer_.reset();
   outputTransformer_.reset();
   detector_.reset();
-  reductionDb_ = 0.0f;
+  envelope_ = 0.0f;
 }
 
 void SlapComp::reset() {
@@ -74,13 +74,15 @@ void SlapComp::process(float* left, float* right, int numSamples) {
     const float l = inputTransformer_.processSample(std::clamp(inL * inputGain_, -kTransformerLimit, kTransformerLimit), 0);
     const float r = inputTransformer_.processSample(std::clamp(inR * inputGain_, -kTransformerLimit, kTransformerLimit), 1);
 
-    const float level = std::max(std::fabs(detector_.process(l, 0)), std::fabs(detector_.process(r, 1)));
-    const float over = gainToDb(level) - kThresholdDb;
-    const float target = over > 0.0f ? over * slope_ : 0.0f;
-    const float coeff = target > reductionDb_ ? attackCoeff_ : releaseCoeff_;
-    reductionDb_ = flushTiny(target + coeff * (reductionDb_ - target));
+    // Peak detector with attack and release on the level itself: on a hard onset the reduction in dB gets there much
+    // sooner than by smoothing the reduction, so the overshoot stays small.
+    const float rectified = std::max(std::fabs(detector_.process(l, 0)), std::fabs(detector_.process(r, 1)));
+    const float coeff = rectified > envelope_ ? attackCoeff_ : releaseCoeff_;
+    envelope_ = flushTiny(rectified + coeff * (envelope_ - rectified));
+    const float over = gainToDb(envelope_) - kThresholdDb;
+    const float reductionDb = over > 0.0f ? over * slope_ : 0.0f;
 
-    const float gain = dbToGain(makeupDb_ - reductionDb_) * outputPush_;
+    const float gain = dbToGain(makeupDb_ - reductionDb) * outputPush_;
     left[i] = softCeiling(outputTransformer_.processSample(l * gain, 0) / outputPush_);
     right[i] = softCeiling(outputTransformer_.processSample(r * gain, 1) / outputPush_);
   }

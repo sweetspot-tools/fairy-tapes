@@ -30,6 +30,7 @@
 - Task 1: gli header erano nel namespace globale `HardwareEmulation`; `test_params.cpp` non li usa e non è cambiato. La libreria si aggiunge con `if(NOT TARGET hardware_emulation)` nel CMake di ogni plugin che la usa. Aggiornati i percorsi in `THIRD_PARTY.md` e nel README di The Stripper. Verifica: 18/18 CTest prima e dopo, uscita dei quattro modi di compressione identica bit per bit.
 - Task 3: la compensazione di Slap è l'Input gain meno la riduzione attesa a un livello di rilevamento nominale di -9 dBFS (curva statica, non una frazione fissa). Entro ±3 dB con attacco e rilascio di default per ogni Amount e ratio; con attacco/rilascio agli estremi lo scarto misurato va da -0,9 a +6,4 dB. Aggiunti: `dsp/util.h`, chiusura sul silenzio digitale (200 ms di zeri azzerano gli stadi), tetto morbido d'uscita a 3,9, ingresso del trasformatore limitato a ±32, spinta 3x del trasformatore d'uscita in All; test in più per il silenzio e per All più sporco di 20.
 - Task 4: peso del picco nel rilevatore 0,7; "stadio veloce al 40%" = 40% della riduzione sullo stadio veloce (rilascio a un quarto), 60% su quello lento, stesso attacco. Il compenso di livello sta prima della valvola; scarto misurato con tutti i tempi: da -1,5 a +3,0 dB. La valvola lavora anche ad Amount 0 (drive 0,2), quindi "armoniche trascurabili" nel test vale sotto -45 dBc e almeno 3 dB sotto Amount 1. Il test dell'attacco usa un colpo che arriva alla cresta in 10 ms: un clic che parte dal picco passa con qualunque attacco.
+- Task 5: lo smoothing di attacco/rilascio di Slap è passato dalla riduzione al livello rilevato (cambia il Task 3): con un fronte a gradino l'uscita arrivava a +11 dBFS, ora resta sotto 0 dBFS; scarto di livello con tutti i tempi da -1,2 a +5,2 dB. Il confronto dei picchi Slap/Thump usa colpi con fronte di 1 ms: un gradino più veloce dell'attacco passa in entrambi i rami (Slap circa 1 dB sopra). Test in più per fronte a gradino e blocchi più lunghi di quelli preparati.
 
 ## Review Focus
 
@@ -161,11 +162,11 @@ git commit -m "feat(doggystyle): add Thump heavy VCA compressor with tube stage"
   - `struct ParallelParams { float slapAmount; int slapRatioIndex; float slapAttackMs; float slapReleaseMs; float thumpAmount; float thumpAttackMs; float thumpReleaseMs; float detectorHpHz; float blend; float mix; };`
   - `class ParallelComp`: `void prepare(double sampleRate, int maxBlockSize)`; `void setParams(const ParallelParams&)`; `void process(float* left, float* right, int numSamples)` (in-place, 0 campioni = no-op; il dry per il Mix è l'ingresso del blocco); `void reset()`
 
-- [ ] **Step 1: Scrivere i test:** `test_mix_zero_is_dry` (uscita identica all'ingresso entro 1e-6); `test_blend_zero_equals_slap_alone` e `test_blend_one_equals_thump_alone` (entro 1e-5 con gli stessi parametri e Mix 1); `test_slap_peak_lower_than_thump_on_clicks` (clic a 120 BPM, Amount 0.7 per entrambi, attacchi di default: picco con Blend 0 < picco con Blend 1); `test_mono_input_stays_identical_on_both_channels` (entro 1e-6); `test_amounts_zero_wet_close_to_dry` (stesso ingresso, Mix 1: livello RMS entro ±3 dB dal dry); `test_zero_and_one_sample_blocks`; `test_no_nan_on_silence_and_full_scale`.
-- [ ] **Step 2: Eseguire, verificare il fallimento.**
-- [ ] **Step 3: Implementare `ParallelComp`:** copia dell'ingresso in due coppie di buffer, un motore per ramo, `wet = gSlap·slap + gThump·thump`, uscita `dry·(1 - mix) + wet·mix`. Nessuna allocazione in `process`.
-- [ ] **Step 4: Eseguire i test.** Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Scrivere i test:** `test_mix_zero_is_dry` (uscita identica all'ingresso entro 1e-6); `test_blend_zero_equals_slap_alone` e `test_blend_one_equals_thump_alone` (entro 1e-5 con gli stessi parametri e Mix 1); `test_slap_peak_lower_than_thump_on_clicks` (clic a 120 BPM, Amount 0.7 per entrambi, attacchi di default: picco con Blend 0 < picco con Blend 1); `test_mono_input_stays_identical_on_both_channels` (entro 1e-6); `test_amounts_zero_wet_close_to_dry` (stesso ingresso, Mix 1: livello RMS entro ±3 dB dal dry); `test_zero_and_one_sample_blocks`; `test_no_nan_on_silence_and_full_scale`.
+- [x] **Step 2: Eseguire, verificare il fallimento.**
+- [x] **Step 3: Implementare `ParallelComp`:** copia dell'ingresso in due coppie di buffer, un motore per ramo, `wet = gSlap·slap + gThump·thump`, uscita `dry·(1 - mix) + wet·mix`. Nessuna allocazione in `process`.
+- [x] **Step 4: Eseguire i test.** Expected: PASS.
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/doggystyle

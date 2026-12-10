@@ -36,7 +36,7 @@ private:
   float attackCoeff_ = 0.0f;
   float releaseCoeff_ = 0.0f;
   float outputPush_ = 1.0f;
-  float reductionDb_ = 0.0f;
+  float envelope_ = 0.0f;
 
   DetectorHp detector_;
   SilenceGate silence_;

@@ -7,6 +7,7 @@
 #include "dsp/detector_hp.h"
 #include "dsp/slap_comp.h"
 #include "dsp/thump_comp.h"
+#include "dsp/parallel_comp.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -40,6 +41,8 @@ using namespace FairyTapes::Doggystyle;
 using DSP::DetectorHp;
 using DSP::SlapComp;
 using DSP::ThumpComp;
+using DSP::ParallelComp;
+using DSP::ParallelParams;
 
 constexpr double kSr = 48000.0;
 constexpr double kTwoPi = 6.283185307179586;
@@ -273,6 +276,11 @@ void test_slap_faster_attack_lower_peak() {
   ASSERT_TRUE(peak(run(fast, in)) < peak(run(slow, in)));
 }
 
+void test_slap_hard_onset_does_not_overshoot_full_scale() {
+  auto c = makeSlap(1.0f, 2);
+  ASSERT_TRUE(peak(run(c, clicks(-6.0, 3.0))) < 1.0f);
+}
+
 void test_slap_level_compensation() {
   const auto in = pinkNoise(-18.0, 3.0);
   for (int ratio = 0; ratio < kNumSlapRatios; ++ratio)
@@ -386,6 +394,118 @@ void test_thump_zero_and_one_sample_blocks() {
   ASSERT_TRUE(zeroAndOneSampleBlocks(c));
 }
 
+// ---- ParallelComp ----
+
+ParallelParams parallelDefaults() {
+  ParallelParams p;
+  p.slapAmount = static_cast<float>(kDefaultSlapAmount);
+  p.slapRatioIndex = slapRatioIndexFromNorm(kDefaultSlapRatio);
+  p.slapAttackMs = static_cast<float>(slapAttackMsFromNorm(kDefaultSlapAttack));
+  p.slapReleaseMs = static_cast<float>(slapReleaseMsFromNorm(kDefaultSlapRelease));
+  p.thumpAmount = static_cast<float>(kDefaultThumpAmount);
+  p.thumpAttackMs = static_cast<float>(thumpAttackMsFromNorm(kDefaultThumpAttack));
+  p.thumpReleaseMs = static_cast<float>(thumpReleaseMsFromNorm(kDefaultThumpRelease));
+  p.detectorHpHz = static_cast<float>(detectorHpHzFromNorm(kDefaultDetectorHp));
+  p.blend = 0.5f;
+  p.mix = 1.0f;
+  return p;
+}
+
+ParallelComp makeParallel(const ParallelParams& p, int maxBlock = kBlock) {
+  ParallelComp c;
+  c.prepare(kSr, maxBlock);
+  c.setParams(p);
+  return c;
+}
+
+bool sameWithin(const std::vector<float>& a, const std::vector<float>& b, float eps) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (!(std::fabs(a[i] - b[i]) <= eps)) return false;
+  return true;
+}
+
+void test_mix_zero_is_dry() {
+  ParallelParams p = parallelDefaults();
+  p.mix = 0.0f;
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto c = makeParallel(p);
+  ASSERT_TRUE(sameWithin(run(c, in), in, 1e-6f));
+}
+
+void test_blend_zero_equals_slap_alone() {
+  ParallelParams p = parallelDefaults();
+  p.blend = 0.0f;
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto c = makeParallel(p);
+  auto s = makeSlap(p.slapAmount, p.slapRatioIndex);
+  ASSERT_TRUE(sameWithin(run(c, in), run(s, in), 1e-5f));
+}
+
+void test_blend_one_equals_thump_alone() {
+  ParallelParams p = parallelDefaults();
+  p.blend = 1.0f;
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto c = makeParallel(p);
+  auto t = makeThump(p.thumpAmount);
+  ASSERT_TRUE(sameWithin(run(c, in), run(t, in), 1e-5f));
+}
+
+void test_blocks_longer_than_prepared() {
+  const ParallelParams p = parallelDefaults();
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto whole = makeParallel(p, 64);
+  auto blocks = makeParallel(p);
+  std::vector<float> l = in, r = in;
+  whole.process(l.data(), r.data(), static_cast<int>(l.size()));
+  ASSERT_TRUE(sameWithin(l, run(blocks, in), 1e-6f));
+}
+
+void test_slap_peak_lower_than_thump_on_clicks() {
+  ParallelParams p = parallelDefaults();
+  p.slapAmount = p.thumpAmount = 0.7f;
+  // A drum-like onset of 1 ms: a step faster than the attack passes either branch.
+  const auto in = clicks(-6.0, 3.0, 8.0, 1.0);
+  p.blend = 0.0f;
+  auto slap = makeParallel(p);
+  p.blend = 1.0f;
+  auto thump = makeParallel(p);
+  ASSERT_TRUE(peak(run(slap, in)) < peak(run(thump, in)));
+}
+
+void test_mono_input_stays_identical_on_both_channels() {
+  auto c = makeParallel(parallelDefaults());
+  std::vector<float> l = pinkNoise(-12.0, 1.0), r = l;
+  for (std::size_t off = 0; off < l.size(); off += kBlock)
+    c.process(l.data() + off, r.data() + off, static_cast<int>(std::min<std::size_t>(kBlock, l.size() - off)));
+  ASSERT_TRUE(sameWithin(l, r, 1e-6f));
+}
+
+void test_amounts_zero_wet_close_to_dry() {
+  ParallelParams p = parallelDefaults();
+  p.slapAmount = p.thumpAmount = 0.0f;
+  const auto in = pinkNoise(-18.0, 3.0);
+  ASSERT_NEAR(outDb([&] { return makeParallel(p); }, in), -18.0, 3.0);
+}
+
+void test_zero_and_one_sample_blocks() {
+  auto c = makeParallel(parallelDefaults());
+  ASSERT_TRUE(zeroAndOneSampleBlocks(c));
+}
+
+void test_no_nan_on_silence_and_full_scale() {
+  ParallelParams p = parallelDefaults();
+  p.slapAmount = p.thumpAmount = 1.0f;
+  p.slapRatioIndex = 4;
+  auto c = makeParallel(p);
+  std::vector<float> in = sine(60.0, 0.0, 2.0);
+  for (std::size_t i = 0; i < in.size() / 2; ++i) in[i] = in[i] >= 0.0f ? 1.0f : -1.0f;   // full-scale square
+  in.insert(in.end(), static_cast<std::size_t>(10 * kSr), 0.0f);
+  const auto out = run(c, in);
+  for (float v : out) ASSERT_TRUE(std::isfinite(v) && std::fabs(v) < 6.0f && std::fpclassify(v) != FP_SUBNORMAL);
+  for (std::size_t i = out.size() - static_cast<std::size_t>(kSr); i < out.size(); ++i) ASSERT_TRUE(out[i] == 0.0f);
+}
+
 } // namespace
 
 int main() {
@@ -402,6 +522,7 @@ int main() {
   RUN_TEST(test_detectorHp_attenuates_below_cutoff);
   RUN_TEST(test_slap_higher_ratio_more_reduction);
   RUN_TEST(test_slap_faster_attack_lower_peak);
+  RUN_TEST(test_slap_hard_onset_does_not_overshoot_full_scale);
   RUN_TEST(test_slap_level_compensation);
   RUN_TEST(test_slap_all_mode_is_bounded);
   RUN_TEST(test_slap_all_mode_is_dirtier_than_20);
@@ -415,6 +536,15 @@ int main() {
   RUN_TEST(test_thump_detector_hp);
   RUN_TEST(test_thump_silence_stays_silent);
   RUN_TEST(test_thump_zero_and_one_sample_blocks);
+  RUN_TEST(test_mix_zero_is_dry);
+  RUN_TEST(test_blend_zero_equals_slap_alone);
+  RUN_TEST(test_blend_one_equals_thump_alone);
+  RUN_TEST(test_blocks_longer_than_prepared);
+  RUN_TEST(test_slap_peak_lower_than_thump_on_clicks);
+  RUN_TEST(test_mono_input_stays_identical_on_both_channels);
+  RUN_TEST(test_amounts_zero_wet_close_to_dry);
+  RUN_TEST(test_zero_and_one_sample_blocks);
+  RUN_TEST(test_no_nan_on_silence_and_full_scale);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;
