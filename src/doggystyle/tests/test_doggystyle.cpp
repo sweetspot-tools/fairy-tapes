@@ -4,6 +4,9 @@
  */
 
 #include "params.h"
+#include "chain.h"
+#include "model_config.h"
+#include "state.h"
 #include "dsp/detector_hp.h"
 #include "dsp/slap_comp.h"
 #include "dsp/thump_comp.h"
@@ -12,6 +15,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -506,6 +513,200 @@ void test_no_nan_on_silence_and_full_scale() {
   for (std::size_t i = out.size() - static_cast<std::size_t>(kSr); i < out.size(); ++i) ASSERT_TRUE(out[i] == 0.0f);
 }
 
+// ---- model config ----
+
+namespace fs = std::filesystem;
+
+/// A scratch folder holding "amp.nam" and, when text is given, "doggystyle.json".
+struct ConfigDir {
+  fs::path dir = fs::temp_directory_path() / "doggystyle_config_test";
+  fs::path config = dir / "doggystyle.json";
+  explicit ConfigDir(const std::string& json) {
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "amp.nam") << "{}";
+    if (!json.empty()) std::ofstream(config) << json;
+  }
+  ~ConfigDir() { fs::remove_all(dir); }
+};
+
+void test_readModelConfig_valid() {
+  const fs::path abs = fs::temp_directory_path() / "doggystyle_config_test" / "amp.nam";
+  ConfigDir d("{\"nam_model\": \"" + abs.generic_string() + "\"}");
+  const auto got = readModelConfig(d.config);
+  ASSERT_TRUE(got.has_value() && fs::equivalent(*got, abs));
+}
+
+void test_readModelConfig_relative_to_the_config() {
+  ConfigDir d("{\"nam_model\": \"amp.nam\"}");
+  const auto got = readModelConfig(d.config);
+  ASSERT_TRUE(got.has_value() && fs::equivalent(*got, d.dir / "amp.nam"));
+}
+
+void test_readModelConfig_missing_key() {
+  ConfigDir d("{\"other\": 1}");
+  ASSERT_TRUE(!readModelConfig(d.config));
+  ConfigDir notString("{\"nam_model\": 3}");
+  ASSERT_TRUE(!readModelConfig(notString.config));
+}
+
+void test_readModelConfig_malformed_json() {
+  ConfigDir d("{\"nam_model\": ");
+  ASSERT_TRUE(!readModelConfig(d.config));
+  ConfigDir array("[1, 2]");
+  ASSERT_TRUE(!readModelConfig(array.config));
+}
+
+void test_readModelConfig_missing_file() {
+  ConfigDir noConfig("");
+  ASSERT_TRUE(!readModelConfig(noConfig.config));
+  ConfigDir noModel("{\"nam_model\": \"gone.nam\"}");
+  ASSERT_TRUE(!readModelConfig(noModel.config));
+}
+
+// ---- state ----
+
+struct MemStream {
+  std::vector<unsigned char> buf;
+  std::size_t pos = 0;
+  bool writeInt32(std::int32_t v) { put(&v, sizeof v); return true; }
+  bool writeDouble(double v) { put(&v, sizeof v); return true; }
+  long long writeRaw(const void* p, std::int32_t n) { put(p, static_cast<std::size_t>(n)); return n; }
+  bool readInt32(std::int32_t& v) { return take(&v, sizeof v); }
+  bool readDouble(double& v) { return take(&v, sizeof v); }
+  long long readRaw(void* p, std::int32_t n) { return take(p, static_cast<std::size_t>(n)) ? n : 0; }
+  void put(const void* p, std::size_t n) { const auto* c = static_cast<const unsigned char*>(p); buf.insert(buf.end(), c, c + n); }
+  bool take(void* p, std::size_t n) { if (pos + n > buf.size()) return false; std::memcpy(p, buf.data() + pos, n); pos += n; return true; }
+};
+
+void test_state_roundtrip() {
+  PluginState in;
+  for (int i = 0; i < kNumParams; ++i) in.params[i] = (i + 1) / 20.0;
+  in.modelPath = "/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC/amp.nam";   // non-ASCII UTF-8
+  MemStream s;
+  ASSERT_TRUE(writeState(s, in));
+  ASSERT_TRUE(s.buf.size() == 4 + kNumParams * 8 + 4 + in.modelPath.size());
+  PluginState out;
+  ASSERT_TRUE(readState(s, out));
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(out.params[i] == in.params[i]);
+  ASSERT_TRUE(out.modelPath == in.modelPath);
+}
+
+void test_state_unknown_version_rejected() {
+  for (std::int32_t version : {0, kStateVersion + 1, -1}) {
+    MemStream s;
+    s.writeInt32(version);
+    for (int i = 0; i < kNumParams; ++i) s.writeDouble(0.5);
+    s.writeInt32(0);
+    PluginState out;
+    ASSERT_TRUE(!readState(s, out));
+  }
+}
+
+void test_state_truncated_or_corrupt_rejected() {
+  PluginState in;
+  fillDefaultParams(in.params);
+  in.modelPath = "amp.nam";
+  MemStream full;
+  ASSERT_TRUE(writeState(full, in));
+  for (std::size_t len : {std::size_t(2), std::size_t(20), full.buf.size() - 1}) {
+    MemStream s;
+    s.buf.assign(full.buf.begin(), full.buf.begin() + static_cast<std::ptrdiff_t>(len));
+    PluginState out;
+    ASSERT_TRUE(!readState(s, out));
+  }
+  MemStream huge;
+  huge.writeInt32(kStateVersion);
+  for (int i = 0; i < kNumParams; ++i) huge.writeDouble(0.5);
+  huge.writeInt32(1 << 30);
+  PluginState out;
+  ASSERT_TRUE(!readState(huge, out));
+}
+
+// ---- chain ----
+
+void test_params_to_parallel_params_mapping() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  ParallelParams d = toParallelParams(p);
+  ASSERT_NEAR(d.slapAmount, 0.5, 1e-6);
+  ASSERT_TRUE(d.slapRatioIndex == 2);
+  ASSERT_NEAR(d.slapAttackMs, slapAttackMsFromNorm(0.3), 1e-6);
+  ASSERT_NEAR(d.slapReleaseMs, slapReleaseMsFromNorm(0.35), 1e-3);
+  ASSERT_NEAR(d.thumpAmount, 0.4, 1e-6);
+  ASSERT_NEAR(d.thumpAttackMs, thumpAttackMsFromNorm(0.4), 1e-5);
+  ASSERT_NEAR(d.thumpReleaseMs, thumpReleaseMsFromNorm(0.5), 1e-3);
+  ASSERT_NEAR(d.detectorHpHz, detectorHpHzFromNorm(0.55), 1e-4);
+  ASSERT_NEAR(d.blend, 0.5, 1e-6);
+  ASSERT_NEAR(d.mix, 1.0, 1e-6);
+  for (double v : {0.0, 1.0}) {
+    for (double& x : p) x = v;
+    d = toParallelParams(p);
+    ASSERT_NEAR(d.slapAmount, v, 1e-6);
+    ASSERT_TRUE(d.slapRatioIndex == (v == 0.0 ? 0 : 4));
+    ASSERT_NEAR(d.slapAttackMs, v == 0.0 ? 0.02 : 0.8, 1e-6);
+    ASSERT_NEAR(d.slapReleaseMs, v == 0.0 ? 20.0 : 1100.0, 1e-3);
+    ASSERT_NEAR(d.thumpAttackMs, v == 0.0 ? 5.0 : 60.0, 1e-5);
+    ASSERT_NEAR(d.thumpReleaseMs, v == 0.0 ? 40.0 : 800.0, 1e-3);
+    ASSERT_NEAR(d.detectorHpHz, v == 0.0 ? 20.0 : 250.0, 1e-4);
+    ASSERT_NEAR(d.blend, v, 1e-6);
+    ASSERT_NEAR(d.mix, v, 1e-6);
+  }
+}
+
+Chain& prepared(Chain& c, const double* p) {
+  c.prepare(kSr, kBlock);
+  c.setParams(p);
+  return c;
+}
+
+void test_chain_nam_bypassed_is_transparent() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  const auto in = pinkNoise(-12.0, 1.0);
+  Chain chain;
+  auto alone = makeParallel(toParallelParams(p));
+  ASSERT_TRUE(sameWithin(run(prepared(chain, p), in), run(alone, in), 1e-6f));
+  // NAM switched on with no model loaded: still the compressor alone.
+  p[kNamBypass] = 0.0;
+  Chain noModel;
+  auto again = makeParallel(toParallelParams(p));
+  ASSERT_TRUE(sameWithin(run(prepared(noModel, p), in), run(again, in), 1e-6f));
+}
+
+void test_chain_runs_the_loaded_model_only_when_nam_is_on() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  const auto in = pinkNoise(-12.0, 1.0);
+  const fs::path model = fs::path(NAM_DRIVE_FIXTURES) / "linear_delay3.nam";
+  Chain bypassed, on;
+  prepared(bypassed, p);
+  ASSERT_TRUE(bypassed.nam().loadModel(model));
+  auto alone = makeParallel(toParallelParams(p));
+  const auto dry = run(alone, in);
+  ASSERT_TRUE(sameWithin(run(bypassed, in), dry, 1e-6f));
+  p[kNamBypass] = 0.0;
+  prepared(on, p);
+  ASSERT_TRUE(on.nam().loadModel(model));
+  ASSERT_TRUE(!sameWithin(run(on, in), dry, 1e-3f));
+}
+
+void test_chain_gains_and_bypass() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kMix] = 0.0;       // dry only: what is left is input gain and output gain
+  p[kInput] = 1.0;     // +12 dB
+  p[kOutput] = 0.25;   // -6 dB
+  const auto in = pinkNoise(-24.0, 0.5);
+  Chain c;
+  const auto out = run(prepared(c, p), in);
+  ASSERT_NEAR(db(rms(out)) - db(rms(in)), 6.0, 0.01);
+  p[kBypass] = 1.0;
+  p[kMix] = 1.0;
+  Chain bypass;
+  ASSERT_TRUE(sameWithin(run(prepared(bypass, p), in), in, 0.0f));
+}
+
 } // namespace
 
 int main() {
@@ -545,6 +746,18 @@ int main() {
   RUN_TEST(test_amounts_zero_wet_close_to_dry);
   RUN_TEST(test_zero_and_one_sample_blocks);
   RUN_TEST(test_no_nan_on_silence_and_full_scale);
+  RUN_TEST(test_readModelConfig_valid);
+  RUN_TEST(test_readModelConfig_relative_to_the_config);
+  RUN_TEST(test_readModelConfig_missing_key);
+  RUN_TEST(test_readModelConfig_malformed_json);
+  RUN_TEST(test_readModelConfig_missing_file);
+  RUN_TEST(test_state_roundtrip);
+  RUN_TEST(test_state_unknown_version_rejected);
+  RUN_TEST(test_state_truncated_or_corrupt_rejected);
+  RUN_TEST(test_params_to_parallel_params_mapping);
+  RUN_TEST(test_chain_nam_bypassed_is_transparent);
+  RUN_TEST(test_chain_runs_the_loaded_model_only_when_nam_is_on);
+  RUN_TEST(test_chain_gains_and_bypass);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;

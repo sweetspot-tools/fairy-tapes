@@ -1,0 +1,357 @@
+/**
+ * Fairy Tapes · Doggystyle — the real module: factory, parameters, buses, process(), state and doggystyle.json.
+ * The built binary is copied into a scratch folder and loaded from there, so the config file written next to it never
+ * touches dist/. Exits 77 (skipped) when the module has not been built.
+ */
+
+#include "cids.h"
+#include "params.h"
+#include "state.h"
+#include "version.h"
+#include "base/source/fstreamer.h"
+#include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/vstspeaker.h"
+#include "public.sdk/source/common/memorystream.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <new>
+#include <string>
+#include <vector>
+#include <dlfcn.h>
+#include <unistd.h>
+
+#if !defined(DOGGYSTYLE_MODULE) || !defined(NAM_DRIVE_FIXTURES)
+#error DOGGYSTYLE_MODULE and NAM_DRIVE_FIXTURES must be defined
+#endif
+
+// Counts heap allocations while g_countAllocs is set. The executable exports it (ENABLE_EXPORTS) so the module binds to it.
+static std::atomic<bool> g_countAllocs{false};
+static std::atomic<int> g_allocs{0};
+void* operator new(std::size_t n) {
+  if (g_countAllocs) ++g_allocs;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+using namespace FairyTapes::Doggystyle;
+namespace fs = std::filesystem;
+
+namespace {
+constexpr int kSkip = 77;
+constexpr int kBlock = 256;
+int g_failed = 0;
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
+
+struct Queue : IParamValueQueue {
+  Steinberg::Vst::ParamID id = 0;
+  ParamValue value = 0;
+  tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  Steinberg::Vst::ParamID PLUGIN_API getParameterId() override { return id; }
+  int32 PLUGIN_API getPointCount() override { return 1; }
+  tresult PLUGIN_API getPoint(int32, int32& off, ParamValue& v) override { off = 0; v = value; return kResultOk; }
+  tresult PLUGIN_API addPoint(int32, ParamValue, int32&) override { return kResultFalse; }
+};
+struct Changes : IParameterChanges {
+  Queue q;
+  tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  int32 PLUGIN_API getParameterCount() override { return 1; }
+  IParamValueQueue* PLUGIN_API getParameterData(int32) override { return &q; }
+  IParamValueQueue* PLUGIN_API addParameterData(const Steinberg::Vst::ParamID&, int32&) override { return nullptr; }
+};
+
+using EntryFn = bool (*)(void*);
+using ExitFn = bool (*)();
+using FactoryFn = IPluginFactory* (*)();
+
+/// A component of the module, set up and active at 48 kHz.
+struct Plug {
+  IComponent* comp = nullptr;
+  IAudioProcessor* proc = nullptr;
+  explicit Plug(IPluginFactory* f) {
+    TUID cid;
+    kProcessorUID.toTUID(cid);
+    f->createInstance(cid, IComponent::iid, (void**)&comp);
+    if (comp) comp->queryInterface(IAudioProcessor::iid, (void**)&proc);
+    CHECK(comp && proc);
+    if (comp) CHECK(comp->initialize(nullptr) == kResultOk);
+  }
+  void start() {
+    ProcessSetup setup{kRealtime, kSample32, kBlock, 48000.0};
+    CHECK(proc->setupProcessing(setup) == kResultOk);
+    CHECK(comp->setActive(true) == kResultOk);
+  }
+  ~Plug() {
+    if (comp) { comp->setActive(false); comp->terminate(); comp->release(); }
+    if (proc) proc->release();
+  }
+  /// Processes `in` (both channels) in place into `out`; `changes` is applied with the block.
+  std::vector<float> run(const std::vector<float>& in, IParameterChanges* changes = nullptr) {
+    std::vector<float> l = in, r = in, ol(in.size()), orr(in.size());
+    float* ins[2] = {l.data(), r.data()};
+    float* outs[2] = {ol.data(), orr.data()};
+    AudioBusBuffers ib, ob;
+    ib.numChannels = ob.numChannels = 2;
+    ib.channelBuffers32 = ins;
+    ob.channelBuffers32 = outs;
+    ProcessData d;
+    d.numSamples = static_cast<int32>(in.size());
+    d.numInputs = d.numOutputs = 1;
+    d.inputs = &ib;
+    d.outputs = &ob;
+    d.inputParameterChanges = changes;
+    CHECK(proc->process(d) == kResultOk);
+    return ol;
+  }
+  PluginState state() {
+    MemoryStream s;
+    CHECK(comp->getState(&s) == kResultOk);
+    s.seek(0, IBStream::kIBSeekSet, nullptr);
+    IBStreamer streamer(&s, kLittleEndian);
+    PluginState st{};
+    CHECK(readState(streamer, st));
+    return st;
+  }
+  tresult load(const PluginState& st) {
+    MemoryStream s;
+    IBStreamer streamer(&s, kLittleEndian);
+    CHECK(writeState(streamer, st));
+    s.seek(0, IBStream::kIBSeekSet, nullptr);
+    return comp->setState(&s);
+  }
+};
+
+std::vector<float> tone(std::size_t n, float amp) {
+  std::vector<float> x(n);
+  for (std::size_t i = 0; i < n; ++i) x[i] = amp * static_cast<float>(std::sin(6.283185307 * 200.0 * double(i) / 48000.0));
+  return x;
+}
+
+bool differs(const std::vector<float>& a, const std::vector<float>& b) {
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (std::fabs(a[i] - b[i]) > 1e-3f) return true;
+  return false;
+}
+
+std::string text(IEditController* ctl, Steinberg::Vst::ParamID id, double value) {
+  String128 s{};
+  CHECK(ctl->getParamStringByValue(id, value, s) == kResultOk);
+  std::string out;
+  for (int i = 0; i < 127 && s[i]; ++i) out.push_back(static_cast<char>(s[i]));
+  return out;
+}
+
+void checkFactory(IPluginFactory* f) {
+  PFactoryInfo fi{};
+  CHECK(f->getFactoryInfo(&fi) == kResultOk);
+  CHECK(std::strcmp(fi.vendor, "Sweetspot Tools") == 0);
+  CHECK(f->countClasses() == 2);
+  for (int32 i = 0; i < f->countClasses(); ++i) {
+    PClassInfo ci{};
+    CHECK(f->getClassInfo(i, &ci) == kResultOk);
+    CHECK(std::strcmp(ci.name, "Doggystyle") == 0);
+  }
+}
+
+void checkController(IPluginFactory* f) {
+  TUID cid;
+  kControllerUID.toTUID(cid);
+  IEditController* ctl = nullptr;
+  CHECK(f->createInstance(cid, IEditController::iid, (void**)&ctl) == kResultOk);
+  if (!ctl) return;
+  CHECK(ctl->initialize(nullptr) == kResultOk);
+  CHECK(ctl->getParameterCount() == kNumParams);
+  double d[kNumParams];
+  fillDefaultParams(d);
+  for (int32 i = 0; i < ctl->getParameterCount(); ++i) {
+    ParameterInfo info{};
+    CHECK(ctl->getParameterInfo(i, info) == kResultOk);
+    CHECK(info.id == static_cast<Steinberg::Vst::ParamID>(i));
+    CHECK(std::fabs(info.defaultNormalizedValue - d[i]) < 1e-9);
+    CHECK(std::fabs(ctl->getParamNormalized(info.id) - d[i]) < 1e-9);
+    CHECK(((info.flags & ParameterInfo::kIsBypass) != 0) == (i == kBypass));
+    if (i == kSlapRatio) CHECK(info.stepCount == 4 && (info.flags & ParameterInfo::kIsList));
+    if (i == kBypass || i == kNamBypass) CHECK(info.stepCount == 1);
+  }
+  const char* ratios[] = {"4", "8", "12", "20", "All"};
+  for (int i = 0; i < 5; ++i) CHECK(text(ctl, kSlapRatio, i / 4.0) == ratios[i]);
+  CHECK(text(ctl, FairyTapes::Doggystyle::kInput, 0.5) == "0.0");
+  CHECK(text(ctl, FairyTapes::Doggystyle::kOutput, 1.0) == "12.0");
+  CHECK(text(ctl, kSlapAttack, 0.0) == "0.02");
+  CHECK(text(ctl, kSlapRelease, 1.0) == "1100");
+  CHECK(text(ctl, kThumpAttack, 1.0) == "60.0");
+  CHECK(text(ctl, kThumpRelease, 0.0) == "40");
+  CHECK(text(ctl, kDetectorHp, 1.0) == "250");
+  CHECK(text(ctl, kMix, 1.0) == "100");
+  // Typed values come back to the same place.
+  TChar typed[8] = {'3', '0', 0};
+  ParamValue v = 0;
+  CHECK(ctl->getParamValueByString(kThumpAttack, typed, v) == kResultOk);
+  CHECK(std::fabs(ctl->normalizedParamToPlain(kThumpAttack, v) - 30.0) < 1e-6);
+  CHECK(std::fabs(ctl->plainParamToNormalized(FairyTapes::Doggystyle::kInput, -12.0)) < 1e-9);
+  CHECK(ctl->createView(ViewType::kEditor) == nullptr);   // no editor: the host's parameter list
+
+  PluginState st{};
+  fillDefaultParams(st.params);
+  st.params[kBlend] = 0.9;
+  MemoryStream s;
+  IBStreamer streamer(&s, kLittleEndian);
+  CHECK(writeState(streamer, st));
+  s.seek(0, IBStream::kIBSeekSet, nullptr);
+  CHECK(ctl->setComponentState(&s) == kResultOk);
+  CHECK(std::fabs(ctl->getParamNormalized(kBlend) - 0.9) < 1e-9);
+  CHECK(ctl->terminate() == kResultOk);
+  ctl->release();
+}
+
+void checkProcessor(IPluginFactory* f) {
+  Plug p(f);
+  if (!p.comp || !p.proc) return;
+  CHECK(p.comp->getBusCount(kAudio, Steinberg::Vst::kInput) == 1);
+  CHECK(p.comp->getBusCount(kAudio, Steinberg::Vst::kOutput) == 1);
+  SpeakerArrangement stereo = SpeakerArr::kStereo, mono = SpeakerArr::kMono;
+  CHECK(p.proc->setBusArrangements(&stereo, 1, &stereo, 1) == kResultTrue);
+  CHECK(p.proc->setBusArrangements(&mono, 1, &mono, 1) == kResultFalse);
+  CHECK(p.proc->canProcessSampleSize(kSample64) == kResultFalse);
+  p.start();
+  CHECK(p.proc->getLatencySamples() == 0);
+
+  const auto in = tone(kBlock, 0.5f);
+  CHECK(differs(p.run(in), in));
+  p.run({});                       // empty block
+  p.run(std::vector<float>(1, 0.5f));
+
+  p.run(in);
+  Changes changes;
+  changes.q.id = kThumpAmount;
+  changes.q.value = 0.9;
+  std::vector<float> l = in, r = in;
+  float* io[2] = {l.data(), r.data()};   // in-place host buffers
+  AudioBusBuffers bus;
+  bus.numChannels = 2;
+  bus.channelBuffers32 = io;
+  ProcessData d;
+  d.numSamples = kBlock;
+  d.numInputs = d.numOutputs = 1;
+  d.inputs = d.outputs = &bus;
+  d.inputParameterChanges = &changes;
+  g_allocs = 0;
+  g_countAllocs = true;   // only process() is counted
+  p.proc->process(d);
+  g_countAllocs = false;
+  CHECK(g_allocs == 0);
+  CHECK(std::fabs(p.state().params[kThumpAmount] - 0.9) < 1e-12);
+
+  changes.q.id = kBypass;
+  changes.q.value = 1.0;
+  CHECK(!differs(p.run(in, &changes), in));
+
+  PluginState st{};
+  fillDefaultParams(st.params);
+  st.params[kBlend] = 0.2;
+  st.modelPath = "/nowhere/\xC3\xA8.nam";
+  CHECK(p.load(st) == kResultOk);
+  CHECK(std::fabs(p.state().params[kBlend] - 0.2) < 1e-12);
+  CHECK(p.state().modelPath == st.modelPath);
+  MemoryStream bad;
+  IBStreamer badStreamer(&bad, kLittleEndian);
+  badStreamer.writeInt32(99);
+  bad.seek(0, IBStream::kIBSeekSet, nullptr);
+  CHECK(p.comp->setState(&bad) != kResultOk);
+}
+
+/// doggystyle.json next to the binary: loaded at initialize, kept unless the project has its own model.
+void checkModelConfig(IPluginFactory* f, const fs::path& moduleDir) {
+  const fs::path model = fs::path(NAM_DRIVE_FIXTURES) / "linear_delay3.nam";
+  const fs::path config = moduleDir / "doggystyle.json";
+  std::ofstream(config) << "{\"nam_model\": \"" << model.generic_string() << "\"}";
+  {
+    Plug p(f);
+    if (!p.comp || !p.proc) return;
+    p.start();
+    PluginState st = p.state();
+    CHECK(!st.modelPath.empty() && fs::equivalent(st.modelPath, model));
+
+    const auto in = tone(kBlock, 0.25f);
+    const auto without = p.run(in);
+    Changes changes;
+    changes.q.id = kNamBypass;
+    changes.q.value = 0.0;
+    bool changed = false;
+    for (int i = 0; i < 200 && !changed; ++i) {   // the model loads on a worker thread
+      Plug fresh(f);
+      fresh.start();
+      usleep(10000);
+      changed = differs(fresh.run(in, &changes), without);
+    }
+    CHECK(changed);
+
+    // A project without a model keeps the one of the config file; a project with its own model wins.
+    st.modelPath.clear();
+    CHECK(p.load(st) == kResultOk);
+    CHECK(!p.state().modelPath.empty());
+    st.modelPath = (fs::path(NAM_DRIVE_FIXTURES) / "linear_unity.nam").string();
+    CHECK(p.load(st) == kResultOk);
+    CHECK(p.state().modelPath == st.modelPath);
+  }
+  fs::remove(config);
+}
+} // namespace
+
+int main() {
+  std::error_code ec;
+  if (!fs::exists(DOGGYSTYLE_MODULE, ec)) {
+    std::printf("SKIP: module not built: %s\n", DOGGYSTYLE_MODULE);
+    return kSkip;
+  }
+  char scratch[] = "/tmp/doggystyle_module_XXXXXX";
+  if (!mkdtemp(scratch)) return 1;
+  const fs::path copy = fs::path(scratch) / fs::path(DOGGYSTYLE_MODULE).filename();
+  fs::copy_file(DOGGYSTYLE_MODULE, copy);
+  void* h = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (!h) {
+    std::fprintf(stderr, "dlopen failed: %s\n", dlerror());
+    fs::remove_all(scratch);
+    return 1;
+  }
+  auto entry = (EntryFn)dlsym(h, "ModuleEntry");
+  auto exitFn = (ExitFn)dlsym(h, "ModuleExit");
+  auto getFactory = (FactoryFn)dlsym(h, "GetPluginFactory");
+  CHECK(entry && exitFn && getFactory);
+  if (entry && exitFn && getFactory) {
+    CHECK(entry(h));
+    IPluginFactory* f = getFactory();
+    CHECK(f != nullptr);
+    if (f) {
+      checkFactory(f);
+      checkController(f);
+      checkProcessor(f);
+      checkModelConfig(f, scratch);
+      f->release();
+    }
+    CHECK(exitFn());
+  }
+  dlclose(h);
+  fs::remove_all(scratch);
+  std::printf("%s\n", g_failed ? "Module test FAILED" : "Module test OK");
+  return g_failed ? 1 : 0;
+}

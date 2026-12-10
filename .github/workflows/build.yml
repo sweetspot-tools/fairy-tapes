@@ -166,3 +166,24 @@ jobs:
         with:
           name: happy-ending-macos
           path: dist/HappyEnding.vst3
+
+      - name: Upload Doggystyle (Linux)
+        if: matrix.os == 'ubuntu-24.04' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doggystyle-linux
+          path: dist/Doggystyle.vst3
+
+      - name: Upload Doggystyle (Windows)
+        if: matrix.os == 'windows-latest' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doggystyle-windows
+          path: dist/Doggystyle.vst3
+
+      - name: Upload Doggystyle (macOS)
+        if: matrix.os == 'macos-latest' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doggystyle-macos
+          path: dist/Doggystyle.vst3

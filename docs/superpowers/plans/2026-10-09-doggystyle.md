@@ -31,6 +31,7 @@
 - Task 3: la compensazione di Slap è l'Input gain meno la riduzione attesa a un livello di rilevamento nominale di -9 dBFS (curva statica, non una frazione fissa). Entro ±3 dB con attacco e rilascio di default per ogni Amount e ratio; con attacco/rilascio agli estremi lo scarto misurato va da -0,9 a +6,4 dB. Aggiunti: `dsp/util.h`, chiusura sul silenzio digitale (200 ms di zeri azzerano gli stadi), tetto morbido d'uscita a 3,9, ingresso del trasformatore limitato a ±32, spinta 3x del trasformatore d'uscita in All; test in più per il silenzio e per All più sporco di 20.
 - Task 4: peso del picco nel rilevatore 0,7; "stadio veloce al 40%" = 40% della riduzione sullo stadio veloce (rilascio a un quarto), 60% su quello lento, stesso attacco. Il compenso di livello sta prima della valvola; scarto misurato con tutti i tempi: da -1,5 a +3,0 dB. La valvola lavora anche ad Amount 0 (drive 0,2), quindi "armoniche trascurabili" nel test vale sotto -45 dBc e almeno 3 dB sotto Amount 1. Il test dell'attacco usa un colpo che arriva alla cresta in 10 ms: un clic che parte dal picco passa con qualunque attacco.
 - Task 5: lo smoothing di attacco/rilascio di Slap è passato dalla riduzione al livello rilevato (cambia il Task 3): con un fronte a gradino l'uscita arrivava a +11 dBFS, ora resta sotto 0 dBFS; scarto di livello con tutti i tempi da -1,2 a +5,2 dB. Il confronto dei picchi Slap/Thump usa colpi con fronte di 1 ms: un gradino più veloce dell'attacco passa in entrambi i rami (Slap circa 1 dB sopra). Test in più per fronte a gradino e blocchi più lunghi di quelli preparati.
+- Task 6: aggiunti `src/state.h` (schema a template come The Stripper), `src/chain.{h,cpp}` (catena completa e `toParallelParams`, così i test eseguono ciò che esegue il processore), `src/version.h`, `tests/test_module.cpp` (`doggystyle_module_test`: factory, parametri, bus, process senza allocazioni, stato, `doggystyle.json`) e le voci Doggystyle in `build.yml` e `THIRD_PARTY.md`. Il target è `MODULE`, non `SHARED`. Latenza dichiarata 0: `NamDrive` non ne ha. Niente `docs/images/routing.png` né `panel.png` (non c'è preview HTML): lo schema del segnale nel README è testuale.
 
 ## Review Focus
 
@@ -191,17 +192,17 @@ git commit -m "feat(doggystyle): add parallel Slap/Thump chain with constant-pow
   - `struct PluginState { double params[kNumParams]; std::string modelPath; }` con `readState`/`writeState` su `IBStream` (stesso schema del Task 3 dello Stripper)
   - Classi `Processor` e `Controller` con bus Main Input stereo e Main Output stereo (nessun sidechain)
 
-- [ ] **Step 1: Scrivere i test:** `test_readModelConfig_valid` / `_missing_key` / `_malformed_json` / `_missing_file` (file temporanei); `test_state_roundtrip` (parametri e percorso non ASCII); `test_state_unknown_version_rejected`; `test_chain_nam_bypassed_is_transparent` (catena `ParallelComp` + `NamDrive` con `kNamBypass = 1` e nessun modello: uscita uguale a quella del solo `ParallelComp`); `test_params_to_parallel_params_mapping` (funzione libera `toParallelParams(const double* params)` con valori di default e agli estremi).
-- [ ] **Step 2: Eseguire, verificare il fallimento.**
-- [ ] **Step 3: Implementare `model_config`, lo stato e `toParallelParams`.**
-- [ ] **Step 4: Implementare `Processor`.** Catena: input gain → `ParallelComp` → (se `kNamBypass < 0.5`) `NamDrive` → output gain; `kBypass` passa il segnale. All'inizializzazione legge `doggystyle.json` in `pluginDirectory()` e, se la chiave c'è e lo stato non ha già un percorso, chiama `NamDrive::requestLoad`. `getLatencySamples()` riporta la latenza del NAM quando attivo.
-- [ ] **Step 5: Implementare `Controller` e `plug.cpp`** (parametri con unità, `StringListParameter` per Slap Ratio con "4", "8", "12", "20", "All", nessuna GUI; factory come in `the-stripper/src/plug.cpp`, nome `"Doggystyle"`).
-- [ ] **Step 6: Completare `CMakeLists.txt` e scrivere i docs:** `CONTROLS.md` (ogni parametro con range e default, esempio di `doggystyle.json`), `README.md` del plugin, `CONCEPT.md` aggiornato, riga di stato nel `README.md` radice.
-- [ ] **Step 7: Build e test**
+- [x] **Step 1: Scrivere i test:** `test_readModelConfig_valid` / `_missing_key` / `_malformed_json` / `_missing_file` (file temporanei); `test_state_roundtrip` (parametri e percorso non ASCII); `test_state_unknown_version_rejected`; `test_chain_nam_bypassed_is_transparent` (catena `ParallelComp` + `NamDrive` con `kNamBypass = 1` e nessun modello: uscita uguale a quella del solo `ParallelComp`); `test_params_to_parallel_params_mapping` (funzione libera `toParallelParams(const double* params)` con valori di default e agli estremi).
+- [x] **Step 2: Eseguire, verificare il fallimento.**
+- [x] **Step 3: Implementare `model_config`, lo stato e `toParallelParams`.**
+- [x] **Step 4: Implementare `Processor`.** Catena: input gain → `ParallelComp` → (se `kNamBypass < 0.5`) `NamDrive` → output gain; `kBypass` passa il segnale. All'inizializzazione legge `doggystyle.json` in `pluginDirectory()` e, se la chiave c'è e lo stato non ha già un percorso, chiama `NamDrive::requestLoad`. `getLatencySamples()` riporta la latenza del NAM quando attivo.
+- [x] **Step 5: Implementare `Controller` e `plug.cpp`** (parametri con unità, `StringListParameter` per Slap Ratio con "4", "8", "12", "20", "All", nessuna GUI; factory come in `the-stripper/src/plug.cpp`, nome `"Doggystyle"`).
+- [x] **Step 6: Completare `CMakeLists.txt` e scrivere i docs:** `CONTROLS.md` (ogni parametro con range e default, esempio di `doggystyle.json`), `README.md` del plugin, `CONCEPT.md` aggiornato, riga di stato nel `README.md` radice.
+- [x] **Step 7: Build e test**
   Run: `cmake --build build --target doggystyle doggystyle_tests && ctest --test-dir build --output-on-failure && ls dist/Doggystyle.vst3`
   Expected: build senza errori, test PASS (anche quelli dello Stripper), bundle presente.
 - [ ] **Step 8: Verifica manuale in Reaper e Cubase** (a cura dell'utente): inserire su un gruppo batteria; provare Slap Ratio "All" con Blend 0, poi Blend verso Thump; regolare Detector HP; con un `.nam` indicato in `doggystyle.json` attivare e disattivare il NAM.
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add src/doggystyle README.md

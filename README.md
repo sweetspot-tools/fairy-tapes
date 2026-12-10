@@ -21,9 +21,9 @@ their licences: [THIRD_PARTY.md](THIRD_PARTY.md).
 | <img src="src/hotline/docs/images/panel.png" width="240" alt="Hotline"> | [Hotline](src/hotline/) | vocals, intros, any track | Makes the sound come out of a megaphone, phone, walkie-talkie, AM radio, station PA or cheap speaker. One Morph knob goes from clean to device. | Done; manual check in hosts pending |
 | <img src="src/deep-throat/docs/images/panel.png" width="240" alt="Deep Throat"> | [Deep Throat](src/deep-throat/) | vocals: speech, singing, screams | Vocal channel strip with three modes: level rider, breath reduction, corrective EQ, de-esser, compressor and tone. | DSP and editor done; manual check in hosts pending |
 | <img src="src/happy-ending/docs/images/panel.png" width="240" alt="Happy Ending"> | [Happy Ending](src/happy-ending/) | the master bus | Mastering chain: fine EQ, vibe EQ, glue compressor, clipper, limiter and final loudness, with LUFS metering and a fixed ceiling. | Audio engine and editor done; by-ear tuning and host check pending |
-|  | [Doggystyle](src/doggystyle/) | drum groups, bass and guitar groups | Aggressive parallel compression with two opposite characters. | Designed, not implemented |
+|  | [Doggystyle](src/doggystyle/) | drum groups, bass and guitar groups | Aggressive parallel compression with two opposite characters. | DSP done, no editor yet; host and by-ear checks pending |
 
-Each README has a picture of the panel, the signal flow diagram (the ROUTING page of the panel), the controls and the
+Each README (Doggystyle has no panel yet) has a picture of the panel, the signal flow diagram (the ROUTING page of the panel), the controls and the
 build commands. The pictures are rendered from the HTML previews by
 [docs/mockups/render_previews.js](docs/mockups/render_previews.js).
 
@@ -89,8 +89,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON
 cmake --build build --config Release -j2 --target hotline
 ```
 
-Targets: `the_stripper`, `pillow_talk`, `hotline`, `deep_throat`, `happy_ending`. Each bundle is written to `dist/`
-(`TheStripper.vst3`, `PillowTalk.vst3`, `Hotline.vst3`, `DeepThroat.vst3`, `HappyEnding.vst3`). Building every target
+Targets: `the_stripper`, `pillow_talk`, `hotline`, `deep_throat`, `happy_ending`, `doggystyle`. Each bundle is written to `dist/`
+(`TheStripper.vst3`, `PillowTalk.vst3`, `Hotline.vst3`, `DeepThroat.vst3`, `HappyEnding.vst3`, `Doggystyle.vst3`). Building every target
 at once needs a lot of memory: build the ones you need.
 
 The scripts in the root wrap the same steps and run the tests first:
@@ -114,7 +114,7 @@ green before and after every change, and new code comes with a test.
 A push or pull request to `master` builds the suite on Linux, Windows and macOS
 ([.github/workflows/build.yml](.github/workflows/build.yml)). The workflow checks out the submodules, builds, and
 uploads one artifact per plug-in and system: `the-stripper-<os>`, `pillow-talk-<os>`, `deep-throat-<os>`,
-`hotline-<os>`, `happy-ending-<os>` with `<os>` = `linux`, `windows` or `macos`. The CI does not run `ctest`.
+`hotline-<os>`, `happy-ending-<os>`, `doggystyle-<os>` with `<os>` = `linux`, `windows` or `macos`. The CI does not run `ctest`.
 
 To use a build: open the run, **Summary**, **Artifacts**, download the one for your system, unzip it and copy the
 `.vst3` folder into your host's VST3 folder.

@@ -15,7 +15,7 @@ the three tape fonts. The table lists the rest.
 | Hotline | none (the Room uses the public-domain Freeverb tuning numbers, see below) |
 | Deep Throat | none |
 | Happy Ending | Multi-Comp `BusCompressor` and Multi-Q (Dusk Audio, GPL-3.0); ClipSoftly and ClipOnly2 (Airwindows, MIT); ZLInflator (ZL Audio, GPL-3.0); K-weighting constants from libebur128 (MIT); the matched filters follow Vicanek's published method (no code). The editor adds VSTGUI and the three tape fonts, as for every plug-in with an editor. |
-| Doggystyle | not implemented |
+| Doggystyle | Multi-Comp hardware emulation: transformer and tube stages (Dusk Audio, GPL-3.0); NeuralAmpModelerCore with Eigen and nlohmann/json (MIT, MPL-2.0) |
 
 ## Build dependencies (submodules, fetched by a recursive clone)
 
@@ -23,7 +23,7 @@ the three tape fonts. The table lists the rest.
 |---|---|---|---|---|
 | `vendors/vst3sdk` | [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) | Steinberg Media Technologies | MIT (`LICENSE.txt`) | plug-in format, every plug-in |
 | `vendors/vst3sdk/vstgui4` | VSTGUI | Steinberg Media Technologies | BSD-3-Clause (`LICENSE`) | editors |
-| `vendors/NeuralAmpModelerCore` | [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) | Steven Atkinson | MIT | NAM models (`shared/nam_drive`, `shared/gpu_nam`, The Stripper) |
+| `vendors/NeuralAmpModelerCore` | [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) | Steven Atkinson | MIT | NAM models (`shared/nam_drive`, `shared/gpu_nam`, The Stripper, Doggystyle) |
 | `vendors/NeuralAmpModelerCore/Dependencies/AudioDSPTools` | AudioDSPTools | Steven Atkinson | MIT | NAM core dependency |
 | `vendors/NeuralAmpModelerCore/Dependencies/eigen` | [Eigen](https://gitlab.com/libeigen/eigen) | Eigen contributors | MPL-2.0 | NAM core dependency |
 | `vendors/NeuralAmpModelerCore/Dependencies/nlohmann` | [nlohmann/json](https://github.com/nlohmann/json) | Niels Lohmann | MIT | reading `.nam` files |
