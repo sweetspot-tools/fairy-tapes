@@ -29,6 +29,7 @@
 - Build in una cartella scratch fuori dal repo con `-DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON -j2` e solo i target necessari, al posto dei comandi `cmake -B build` dei passi.
 - Task 1: gli header erano nel namespace globale `HardwareEmulation`; `test_params.cpp` non li usa e non è cambiato. La libreria si aggiunge con `if(NOT TARGET hardware_emulation)` nel CMake di ogni plugin che la usa. Aggiornati i percorsi in `THIRD_PARTY.md` e nel README di The Stripper. Verifica: 18/18 CTest prima e dopo, uscita dei quattro modi di compressione identica bit per bit.
 - Task 3: la compensazione di Slap è l'Input gain meno la riduzione attesa a un livello di rilevamento nominale di -9 dBFS (curva statica, non una frazione fissa). Entro ±3 dB con attacco e rilascio di default per ogni Amount e ratio; con attacco/rilascio agli estremi lo scarto misurato va da -0,9 a +6,4 dB. Aggiunti: `dsp/util.h`, chiusura sul silenzio digitale (200 ms di zeri azzerano gli stadi), tetto morbido d'uscita a 3,9, ingresso del trasformatore limitato a ±32, spinta 3x del trasformatore d'uscita in All; test in più per il silenzio e per All più sporco di 20.
+- Task 4: peso del picco nel rilevatore 0,7; "stadio veloce al 40%" = 40% della riduzione sullo stadio veloce (rilascio a un quarto), 60% su quello lento, stesso attacco. Il compenso di livello sta prima della valvola; scarto misurato con tutti i tempi: da -1,5 a +3,0 dB. La valvola lavora anche ad Amount 0 (drive 0,2), quindi "armoniche trascurabili" nel test vale sotto -45 dBc e almeno 3 dB sotto Amount 1. Il test dell'attacco usa un colpo che arriva alla cresta in 10 ms: un clic che parte dal picco passa con qualunque attacco.
 
 ## Review Focus
 
@@ -135,11 +136,11 @@ git commit -m "feat(doggystyle): add Slap FET-style compressor and detector high
 - Consumes: `DetectorHp` (Task 3); `TubeEmulation` con `TubeType::Triode_12BH7` (Task 1).
 - Produces: `class ThumpComp` in `thump_comp.h`: `void prepare(double sampleRate)`; `void setParams(float amount, float attackMs, float releaseMs)`; `void setDetectorHpHz(float hz)`; `void process(float* left, float* right, int numSamples)` (in-place, 0 campioni = no-op); `void reset()`
 
-- [ ] **Step 1: Scrivere i test** (48 kHz): `test_thump_slow_attack_lets_transient_through` (clic ripetuti a 120 BPM: rapporto picco_uscita/picco_ingresso con attacco 60 ms maggiore che con 5 ms di almeno 1.5 dB); `test_thump_more_amount_more_reduction` (rumore a -12 dBFS: la riduzione relativa cresce con Amount 0.2 → 0.8); `test_thump_level_compensation` (rumore rosa a -18 dBFS RMS, Amount 0, 0.5, 1: RMS in uscita entro ±3 dB dall'ingresso); `test_thump_adds_harmonics` (sinusoide a 100 Hz a -12 dBFS con Amount 1: energia di seconda e terza armonica > -60 dBc, con Amount 0 trascurabile); `test_thump_detector_hp`; `test_thump_silence_stays_silent` (60 s di zeri → uscita esattamente 0); `test_thump_zero_and_one_sample_blocks`.
-- [ ] **Step 2: Eseguire, verificare il fallimento.**
-- [ ] **Step 3: Implementare `ThumpComp`.** Feedforward; rilevatore RMS (finestra 10 ms) combinato al picco (max pesato) sul segnale filtrato; soglia `-6 - 24·amount` dB; ratio 8:1 con ginocchio morbido di 6 dB; attacco e rilascio a due stadi (stadio veloce al 40%); stadio a valvola 12BH7 con drive `0.2 + 0.4·amount` dopo la compressione; compensazione di livello come per Slap.
-- [ ] **Step 4: Eseguire i test.** Expected: PASS.
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Scrivere i test** (48 kHz): `test_thump_slow_attack_lets_transient_through` (clic ripetuti a 120 BPM: rapporto picco_uscita/picco_ingresso con attacco 60 ms maggiore che con 5 ms di almeno 1.5 dB); `test_thump_more_amount_more_reduction` (rumore a -12 dBFS: la riduzione relativa cresce con Amount 0.2 → 0.8); `test_thump_level_compensation` (rumore rosa a -18 dBFS RMS, Amount 0, 0.5, 1: RMS in uscita entro ±3 dB dall'ingresso); `test_thump_adds_harmonics` (sinusoide a 100 Hz a -12 dBFS con Amount 1: energia di seconda e terza armonica > -60 dBc, con Amount 0 trascurabile); `test_thump_detector_hp`; `test_thump_silence_stays_silent` (60 s di zeri → uscita esattamente 0); `test_thump_zero_and_one_sample_blocks`.
+- [x] **Step 2: Eseguire, verificare il fallimento.**
+- [x] **Step 3: Implementare `ThumpComp`.** Feedforward; rilevatore RMS (finestra 10 ms) combinato al picco (max pesato) sul segnale filtrato; soglia `-6 - 24·amount` dB; ratio 8:1 con ginocchio morbido di 6 dB; attacco e rilascio a due stadi (stadio veloce al 40%); stadio a valvola 12BH7 con drive `0.2 + 0.4·amount` dopo la compressione; compensazione di livello come per Slap.
+- [x] **Step 4: Eseguire i test.** Expected: PASS.
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/doggystyle

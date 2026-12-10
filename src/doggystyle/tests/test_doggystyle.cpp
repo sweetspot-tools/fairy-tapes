@@ -6,6 +6,7 @@
 #include "params.h"
 #include "dsp/detector_hp.h"
 #include "dsp/slap_comp.h"
+#include "dsp/thump_comp.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -38,6 +39,7 @@ int g_run = 0;
 using namespace FairyTapes::Doggystyle;
 using DSP::DetectorHp;
 using DSP::SlapComp;
+using DSP::ThumpComp;
 
 constexpr double kSr = 48000.0;
 constexpr double kTwoPi = 6.283185307179586;
@@ -86,14 +88,15 @@ std::vector<float> pinkNoise(double rmsDb, double seconds) {
   return x;
 }
 
-/// Drum-like hits at 120 BPM: a short decaying burst that starts at its peak.
-std::vector<float> clicks(double peakDb, double seconds, double decayMs = 8.0) {
+/// Drum-like hits at 120 BPM: a short decaying burst, starting at its peak unless a rise time is given.
+std::vector<float> clicks(double peakDb, double seconds, double decayMs = 8.0, double riseMs = 0.0) {
   std::vector<float> x(static_cast<std::size_t>(seconds * kSr), 0.0f);
   const std::size_t period = static_cast<std::size_t>(0.5 * kSr);
   for (std::size_t i = 0; i < x.size(); ++i) {
     const double t = double(i % period) / kSr;
+    const double rise = riseMs > 0.0 ? std::min(1.0, t * 1000.0 / riseMs) : 1.0;
     if (t < 0.06)
-      x[i] = lin(peakDb) * static_cast<float>(std::cos(kTwoPi * 180.0 * t) * std::exp(-t * 1000.0 / decayMs));
+      x[i] = lin(peakDb) * static_cast<float>(rise * std::cos(kTwoPi * 180.0 * t) * std::exp(-t * 1000.0 / decayMs));
   }
   return x;
 }
@@ -313,6 +316,76 @@ void test_slap_zero_and_one_sample_blocks() {
   ASSERT_TRUE(zeroAndOneSampleBlocks(c));
 }
 
+// ---- Thump ----
+
+ThumpComp makeThump(float amount, double attackNorm = kDefaultThumpAttack, double releaseNorm = kDefaultThumpRelease,
+                    double hpNorm = kDefaultDetectorHp) {
+  ThumpComp c;
+  c.prepare(kSr);
+  c.setParams(amount, static_cast<float>(thumpAttackMsFromNorm(attackNorm)),
+              static_cast<float>(thumpReleaseMsFromNorm(releaseNorm)));
+  c.setDetectorHpHz(static_cast<float>(detectorHpHzFromNorm(hpNorm)));
+  return c;
+}
+
+void test_thump_slow_attack_lets_transient_through() {
+  // A kick-like onset (10 ms to the crest): a peak on the very first sample would pass at any attack time.
+  const auto in = clicks(-9.0, 3.0, 80.0, 10.0);
+  auto slow = makeThump(0.7f, 1.0);
+  auto fast = makeThump(0.7f, 0.0);
+  const double slowDb = db(peak(run(slow, in)) / peak(in)), fastDb = db(peak(run(fast, in)) / peak(in));
+  ASSERT_TRUE(slowDb >= fastDb + 1.5);
+}
+
+void test_thump_more_amount_more_reduction() {
+  // As for Slap: how much of a 12 dB input difference is left at the output.
+  const auto loud = pinkNoise(-12.0, 3.0), quiet = pinkNoise(-24.0, 3.0);
+  auto range = [&](float amount) {
+    auto make = [&] { return makeThump(amount); };
+    return outDb(make, loud) - outDb(make, quiet);
+  };
+  ASSERT_TRUE(range(0.8f) < range(0.2f) - 1.0);
+}
+
+void test_thump_level_compensation() {
+  const auto in = pinkNoise(-18.0, 3.0);
+  for (float amount : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+    const double out = outDb([&] { return makeThump(amount); }, in);
+    if (std::fabs(out + 18.0) > 3.0)
+      std::fprintf(stderr, "  thump amount %.2f: %.2f dB\n", amount, out);
+    ASSERT_NEAR(out, -18.0, 3.0);
+  }
+}
+
+void test_thump_adds_harmonics() {
+  // The tube always runs (drive 0.2 at Amount 0), so "negligible" means below -45 dBc and clearly under Amount 1.
+  const auto in = sine(100.0, -12.0, 3.0);
+  auto none = makeThump(0.0f);
+  auto full = makeThump(1.0f);
+  const double clean = harmonicsDbc(run(none, in), 100.0), dirty = harmonicsDbc(run(full, in), 100.0);
+  ASSERT_TRUE(dirty > -60.0);
+  ASSERT_TRUE(clean < -45.0);
+  ASSERT_TRUE(dirty > clean + 3.0);
+}
+
+void test_thump_detector_hp() {
+  const auto in = sine(40.0, -12.0, 3.0);
+  const double low = outDb([] { return makeThump(0.7f, kDefaultThumpAttack, kDefaultThumpRelease, 0.0); }, in);
+  const double high = outDb([] { return makeThump(0.7f, kDefaultThumpAttack, kDefaultThumpRelease, 1.0); }, in);
+  ASSERT_TRUE(high >= low + 2.0);
+}
+
+void test_thump_silence_stays_silent() {
+  auto c = makeThump(1.0f);
+  const std::vector<float> zeros(static_cast<std::size_t>(60 * kSr), 0.0f);
+  for (float v : run(c, zeros)) ASSERT_TRUE(v == 0.0f);
+}
+
+void test_thump_zero_and_one_sample_blocks() {
+  auto c = makeThump(1.0f);
+  ASSERT_TRUE(zeroAndOneSampleBlocks(c));
+}
+
 } // namespace
 
 int main() {
@@ -335,6 +408,13 @@ int main() {
   RUN_TEST(test_slap_detector_hp_reduces_lf_pumping);
   RUN_TEST(test_slap_silence_stays_silent);
   RUN_TEST(test_slap_zero_and_one_sample_blocks);
+  RUN_TEST(test_thump_slow_attack_lets_transient_through);
+  RUN_TEST(test_thump_more_amount_more_reduction);
+  RUN_TEST(test_thump_level_compensation);
+  RUN_TEST(test_thump_adds_harmonics);
+  RUN_TEST(test_thump_detector_hp);
+  RUN_TEST(test_thump_silence_stays_silent);
+  RUN_TEST(test_thump_zero_and_one_sample_blocks);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;

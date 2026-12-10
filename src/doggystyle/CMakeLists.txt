@@ -23,6 +23,7 @@ endif()
 add_executable(doggystyle_tests
   tests/test_doggystyle.cpp
   src/dsp/slap_comp.cpp
+  src/dsp/thump_comp.cpp
 )
 target_include_directories(doggystyle_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
