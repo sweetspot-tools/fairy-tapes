@@ -139,7 +139,8 @@ private:
 
   float applyPlateTransferFunction(float gridVoltage) {
     float normalized = (gridVoltage + 2.0f) * 0.25f;
-    normalized = std::clamp(normalized, 0.0f, 0.9999f);
+    // std::clamp lets a NaN through, and a NaN index reads outside the table.
+    normalized = std::isnan(normalized) ? 0.5f : std::clamp(normalized, 0.0f, 0.9999f);
     float idx = normalized * (TRANSFER_TABLE_SIZE - 1);
     int i0 = static_cast<int>(idx);
     int i1 = std::min(i0 + 1, TRANSFER_TABLE_SIZE - 1);

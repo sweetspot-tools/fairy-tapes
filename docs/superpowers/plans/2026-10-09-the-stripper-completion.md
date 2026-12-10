@@ -401,3 +401,9 @@ Decisione del 2026-10-24 (spec §11, voce "Drive: NAM → TAPE"). Preview approv
 - [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `aab4080`.
 - [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
 - [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.
+
+---
+
+### Correzione (2026-12-10): crash su campioni non finiti
+
+- [x] Un NaN dall'host (ingresso o sidechain) mandava in segfault i compressori Opto, FET e Bus: `std::clamp` lascia passare il NaN, che diventava un indice fuori dalle tabelle di trasformatore e valvola. Test nel modulo vero (`test_non_finite_input_does_not_crash_or_stick`, visto andare in segfault), poi: tabelle protette in `shared/hardware_emulation`; NaN e infiniti diventano silenzio all'ingresso e sul sidechain, per non restare nei filtri. Sotto Bypass il segnale passa invariato. 20 test CTest di Stripper, `nam_drive` e Doggystyle verdi.

@@ -22,6 +22,9 @@
 namespace FairyTapes::TheStripper {
 
 namespace {
+/// NaN and infinities become silence: one of them would stay in the filters and detectors until the plug-in is reloaded.
+float finiteOrZero(float x) { return std::isfinite(x) ? x : 0.0f; }
+
 constexpr Steinberg::int32 kMaxBlockSize = 8192;
 }
 
@@ -55,6 +58,8 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
   if (state) {
     scratch_[0].resize(kMaxBlockSize);
     scratch_[1].resize(kMaxBlockSize);
+    sidechainScratch_[0].resize(kMaxBlockSize);
+    sidechainScratch_[1].resize(kMaxBlockSize);
     compressionStub_.markBusIdle();
     // A new rate resets the NAM model (it allocates): do it here, not on the audio thread (process() repeats the call,
     // which is free while the rate is unchanged).
@@ -63,6 +68,8 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
   } else {
     scratch_[0].clear();
     scratch_[1].clear();
+    sidechainScratch_[0].clear();
+    sidechainScratch_[1].clear();
   }
   return AudioEffect::setActive(state);
 }
@@ -152,8 +159,8 @@ void Processor::processChain(float* const* out, const float* const* in,
 
   // Copy in -> scratch and apply input gain
   for (Steinberg::int32 i = 0; i < numSamples; ++i) {
-    L[i] = inL[i] * input_lin;
-    R[i] = inR[i] * input_lin;
+    L[i] = finiteOrZero(inL[i]) * input_lin;
+    R[i] = finiteOrZero(inR[i]) * input_lin;
   }
 
   clip_[0].process(L, R, numSamples);   // Input: output of the input gain stage
@@ -235,7 +242,20 @@ void Processor::processChain(float* const* out, const float* const* in,
     const float mix = static_cast<float>(param_value_[kCompressMix]);
     const float transient = static_cast<float>(param_value_[kCompressTransient]);
     compressionStub_.setParams(amount, mix, transient);
-    compressionStub_.process(L, R, numSamples, sidechainL, sidechainR);
+    // The sidechain is cleaned like the input: a NaN would stay in the detector for good.
+    const float* const sidechain[2] = {sidechainL, sidechainR};
+    const float* clean[2] = {nullptr, nullptr};
+    for (int c = 0; c < 2; ++c) {
+      if (!sidechain[c])
+        continue;
+      std::vector<float>& buffer = sidechainScratch_[c];
+      if (buffer.size() < static_cast<size_t>(numSamples))
+        continue;
+      for (Steinberg::int32 i = 0; i < numSamples; ++i)
+        buffer[i] = finiteOrZero(sidechain[c][i]);
+      clean[c] = buffer.data();
+    }
+    compressionStub_.process(L, R, numSamples, clean[0], clean[1]);
     grComp_.updateDb(compressionStub_.currentGainReductionDb(), numSamples);
     clip_[2].process(L, R, numSamples);
   } else {

@@ -25,7 +25,8 @@ public:
 
   float process(float input, CurveType curve) const {
     float normalized = (input + TABLE_RANGE / 2.0f) / TABLE_RANGE;
-    normalized = std::clamp(normalized, 0.0f, 0.9999f);
+    // std::clamp lets a NaN through, and a NaN index reads outside the table.
+    normalized = std::isnan(normalized) ? 0.5f : std::clamp(normalized, 0.0f, 0.9999f);
     float indexFloat = normalized * (TABLE_SIZE - 1);
     int index0 = static_cast<int>(indexFloat);
     int index1 = std::min(index0 + 1, TABLE_SIZE - 1);

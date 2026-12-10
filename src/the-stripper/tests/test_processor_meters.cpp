@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <vector>
@@ -69,6 +70,7 @@ struct Host {
   ProcessContext ctx{};
   std::vector<float> inL, inR, outL, outR;
   int blocks = 0;
+  std::vector<float> side;                          // non-empty: sent as the sidechain bus (mono)
   std::map<PID, std::vector<double>> published;   // every value written per meter id
   std::vector<int> publishBlocks;                      // block index of each kMeterInL write
 
@@ -111,12 +113,15 @@ struct Host {
   void run(MockChanges* inChanges, bool withContext = true) {
     float* ib[2] = {inL.data(), inR.data()};
     float* ob[2] = {outL.data(), outR.data()};
-    AudioBusBuffers in{}, out{};
+    AudioBusBuffers ins[2] = {}, out{};
+    AudioBusBuffers& in = ins[0];
+    float* sb[1] = {side.data()};
+    ins[1].numChannels = 1; ins[1].channelBuffers32 = sb;
     in.numChannels = 2; in.channelBuffers32 = ib; out.numChannels = 2; out.channelBuffers32 = ob;
     MockChanges outChanges;
     ProcessData d{};
     d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = static_cast<int32>(inL.size());
-    d.numInputs = 1; d.numOutputs = 1; d.inputs = &in; d.outputs = &out;
+    d.numInputs = side.empty() ? 1 : 2; d.numOutputs = 1; d.inputs = ins; d.outputs = &out;
     d.inputParameterChanges = inChanges; d.outputParameterChanges = &outChanges;
     d.processContext = withContext ? &ctx : nullptr;
     proc->process(d);
@@ -388,6 +393,37 @@ void test_eq_clip_led_follows_filters_or_eq() {
   CHECK(filterRun(1000.0, 1.5f, {{kBypassEQ, 0.0}, {kBypassLPHP, 1.0}}).clipEq == 1.0);
 }
 
+// A NaN or infinite sample from the host (main input or sidechain) must neither crash the strip nor stay in its state: the
+// compressors' transformer and tube lookup tables were indexed with the NaN (segfault in Opto, FET and Bus).
+void test_non_finite_input_does_not_crash_or_stick() {
+  const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                       -std::numeric_limits<float>::infinity()};
+  for (const bool onSidechain : {false, true})
+    for (const double strip : {0.0, 1.0})
+      for (const double mode : {0.0, 0.5, 1.0})
+        for (const float x : bad) {
+          Host h; CHECK(h.open());
+          MockChanges c;
+          c.set(kStripMode, strip); c.set(kCompressorMode, mode); c.set(kBypassCompression, 0.0); c.set(kCompressAmount, 0.7);
+          if (onSidechain) h.side.assign(64, x);
+          h.block(0.25f, &c);
+          if (!onSidechain) { h.inL.assign(64, x); h.inR.assign(64, x); h.run(nullptr); }
+          if (onSidechain) h.side.assign(64, 0.25f);
+          double energy = 0.0; bool finite = true;
+          for (int b = 0; b < 200; ++b) {
+            h.sine(0.25f, 1000.0);
+            for (int i = 0; i < 64; ++i) {
+              finite = finite && std::isfinite(h.outL[i]) && std::isfinite(h.outR[i]);
+              if (b >= 150) energy += static_cast<double>(h.outL[i]) * h.outL[i];
+            }
+          }
+          if (!finite || !(energy > 1e-4))
+            std::fprintf(stderr, "  %s %g, strip %g, mode %g: finite %d, energy %g\n", onSidechain ? "sidechain" : "input", x, strip, mode, finite, energy);
+          CHECK(finite && energy > 1e-4);
+          h.close();
+        }
+}
+
 void test_clear_clips_request() {
   Host h; CHECK(h.open());
   for (int i = 0; i < 40; ++i) h.block(1.5f);
@@ -417,6 +453,7 @@ int main() {
   test_filters_work_with_the_eq_out();
   test_eq_clip_led_follows_filters_or_eq();
   test_clear_clips_request();
+  test_non_finite_input_does_not_crash_or_stick();
   std::printf(g_failed ? "Processor meter tests FAILED\n" : "Processor meter tests OK\n");
   return g_failed ? 1 : 0;
 }

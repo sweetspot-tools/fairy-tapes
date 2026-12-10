@@ -54,6 +54,7 @@ private:
   Steinberg::Vst::ParamValue param_value_[kNumParams];
   std::string modelPath_;  // NAM model path restored from / saved to the state (loaded in a later step)
   std::vector<float> scratch_[2];
+  std::vector<float> sidechainScratch_[2];
   DSP::CompressionStub compressionStub_;
   DSP::FourKEQ fourkEq_;
   Shared::DSP::NamDrive namDrive_;
