@@ -64,7 +64,7 @@ git submodule update --init --checkout vendors/airwindows vendors/dusk-audio-plu
 | ClipSoftly, ClipOnly2 | Chris Johnson (Airwindows) | MIT | `src/happy-ending/src/dsp/clip_softly.h`, `clip_only2.h` |
 | [ZLInflator](https://github.com/ZL-Audio/ZLInflator) (shaper curves, mixer) | zsliu98 (ZL Audio) | GPL-3.0 | `shared/inflator/inflator.h` |
 | [libebur128](https://github.com/jiixyj/libebur128) (K-weighting prototype constants only) | Jan Kokemüller | MIT ([LICENSES/libebur128-MIT.txt](LICENSES/libebur128-MIT.txt)) | `src/happy-ending/src/dsp/loudness_meter.*` |
-| "Matched Second Order Digital Filters" (published method, own implementation) | Martin Vicanek | — | `src/happy-ending/src/dsp/matched_biquad.h` |
+| "Matched Second Order Digital Filters" (published method, own implementation) | Martin Vicanek | — | `src/happy-ending/src/dsp/matched_biquad.h`, reused for the Brown high shelf in `src/the-stripper/src/dsp/fourk_eq.cpp` |
 | Audio EQ Cookbook (published formulas, own implementation) | Robert Bristow-Johnson | — | `biquad.h` of Pillow Talk, Hotline and Deep Throat |
 | Freeverb tuning values: comb and allpass lengths, stereo spread (numbers only, own Schroeder implementation) | Jezar at Dreampoint | public domain | `src/hotline/src/dsp/room.h` |
 

@@ -333,6 +333,15 @@ Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligator
 
 ---
 
+### Correzioni comuni (2026-12-09 / 10)
+
+- [x] Rotellina del mouse sulle manopole (uno scatto per tacca sulle manopole a scatti): kit comune `b6408b0`, plugin `a2e435c`.
+- [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `13da79a`.
+- [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
+- [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.
+
+---
+
 ## Self-review
 
 - **Copertura della spec:** §3 riga di servizio → Task 4, 9, 10; §4 schermo → Task 2, 6, 11; §5 stadi e comandi → Task 4, 9; §5.1 LISTEN e §5.5 SET (non salvati, spenti alla chiusura) → Task 9; §6 MATCH → Task 9; §7 grafica (sigle, layout, usura, viti, retro con SIZE e OVERSAMPLING, BUTTONS, ROUTING) → Task 1, 4, 8, 12-14; §8 licenze nei CREDITS → Task 14; §9 stato (LISTEN/SET fuori dallo stato, display) → Task 2, 3; §11 editor → Task 16; §13 scelte tecniche dell'editor → Task 1-3, 6, 9, 13; minori rimandati del registro (LISTEN e via dissolti, setter solo al cambio, `add_dependencies`, numero digitato su HI PASS SIDE) → Task 15, vincoli globali, Task 5.

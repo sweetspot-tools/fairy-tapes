@@ -80,10 +80,10 @@
 - Produces: manopole e pulsanti con l'aspetto in alluminio nero della preview (corpo `#232427`, anello, indice crema `#d4d1c5`, pulsanti grigi `#9a9ca1`), usabili dai due plugin; usura dei controlli seguita dal livello Wear.
 
 - [x] **Step 1: Verificare cosa c'è già** in `origin/pre-release` (`git log --oneline -- shared/ui`, e leggere `controls.cpp`): se la chat dello Stripper ha già pubblicato l'aspetto in alluminio, riusarlo e chiudere il task annotandolo nel registro; altrimenti continuare.
-- [ ] **Step 2: Test** dei soli calcoli puri (angoli, raggi, colori dall'usura) in `shared/ui/tests`.
-- [ ] **Step 3: Eseguire, verificare il fallimento; implementare** il disegno in alluminio in `AnalogKnob`/`ToggleButton` mantenendo l'API (nessun cambio per The Stripper).
-- [ ] **Step 4: Eseguire i test di `shared/ui` e `pillow_talk_tests`.** Expected: PASS. Controllo visivo con un render offscreen non committato.
-- [ ] **Step 5: Commit** `feat(ui): aluminium look for shared knobs and buttons`.
+- ~~**Step 2: Test** dei soli calcoli puri (angoli, raggi, colori dall'usura) in `shared/ui/tests`.~~ (non eseguito: task chiuso per riuso)
+- ~~**Step 3: Eseguire, verificare il fallimento; implementare** il disegno in alluminio in `AnalogKnob`/`ToggleButton` mantenendo l'API (nessun cambio per The Stripper).~~ (non eseguito: task chiuso per riuso)
+- ~~**Step 4: Eseguire i test di `shared/ui` e `pillow_talk_tests`.** Expected: PASS. Controllo visivo con un render offscreen non committato.~~ (non eseguito: task chiuso per riuso)
+- ~~**Step 5: Commit** `feat(ui): aluminium look for shared knobs and buttons`.~~ (non eseguito: task chiuso per riuso)
 
 ---
 
@@ -238,3 +238,12 @@ Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligator
 - [x] **Step 2: Implementare** `fairy_ui/recall_marks.h`, `RecallMarksView`; stato v4 (`Decor::recall`, `Behaviour::recallMode`, `applyRecallOnLoad` in processor e controller); editor (vista sopra l'usura, MARK NOW, RECALL MARKS, NOTES LAYER, `altDoubleClickTarget`, manopole nascoste); `ui/back_layout.h` (righe ogni 36 px da 138, colonne 254, NOTES a 364) e suggerimenti accorciati.
 - [x] **Step 3:** `pillow_talk_render recall moved recall-mode= notes=`; preview (segni sulle manopole, MARK NOW, NOTES LAYER, nuova geometria del retro); README, spec.
 - [ ] **Step 4:** prova in Reaper e Cubase (segni dopo il caricamento di un progetto, Alt/Ctrl + doppio clic, MARK NOW che segna il progetto modificato).
+
+---
+
+### Correzioni comuni (2026-12-09 / 10)
+
+- [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `2da2ee3`.
+- [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `36c4a77`.
+- [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
+- [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.

@@ -292,6 +292,15 @@ Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligator
 
 ---
 
+### Correzioni comuni (2026-12-09 / 10)
+
+- [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `6ef8fa6`.
+- [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `0d075d8`.
+- [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
+- [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.
+
+---
+
 ## Self-review
 
 - **Copertura della spec del GUI:** §2-3 struttura e decisioni → Task 1-12; §4 pannello e controlli → Task 4, 5, 8; §5 dati di visualizzazione → Task 2, 9; §6 stato v2 e preferenze → Task 3, 6, 10, 11; §7 tabella unica → Task 1, 5, 12; §8 retro → Task 11, 12; §9 test e render → in ogni task e Task 7, 13; §10 rischi (VSTGUI pesante, parametri nascosti) → vincoli globali e Task 2, 7; §11 decisioni aperte (finestra scope fissa, confronto manuale) → Task 9 e 13.

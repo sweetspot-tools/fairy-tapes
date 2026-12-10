@@ -392,3 +392,12 @@ Decisione del 2026-10-24 (spec §11, voce "Drive: NAM → TAPE"). Preview approv
 ### Correzione (2026-11-02): 4K-EQ e cambio di sample rate
 
 - [x] `FourKEQ::prepare` cambiava `sampleRate_` ma i coefficienti si ricalcolavano solo al cambio di un parametro: dopo un cambio di frequenza a sessione aperta HPF, LPF e bande restavano progettati alla frequenza vecchia (angoli spostati del rapporto tra le frequenze). Ora `prepare` segna i coefficienti come vecchi quando la frequenza cambia e il blocco successivo li riprogetta; lo stesso vale per il primo blocco. Test `test_fourkeq_new_sample_rate_redesigns_the_filters` (impulso dopo 44,1 → 96 kHz uguale a un'istanza nuova a 96 kHz), prima rosso poi verde; test di The Stripper 15/15.
+
+---
+
+### Correzioni comuni (2026-12-09 / 10)
+
+- [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `66e3454`.
+- [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `aab4080`.
+- [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
+- [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.
