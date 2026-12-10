@@ -63,6 +63,9 @@ macOS) and is skipped if it is missing.
 - One stereo input and one stereo output. No latency, NAM stage included: inference runs inside the block.
 - The two branches are stereo linked in their detectors. Both always run, whatever the Blend.
 - After 200 ms of digital silence the colour stages are reset and the output is exactly zero.
+- Input, Output, Mix, Blend and Bypass glide over 10 ms; the other controls apply at the next block.
+- Non-finite input samples (NaN, infinity) are treated as silence.
+- A NAM model is loaded when the host activates the plug-in, and rebuilt if the sample rate changes.
 - Saved state (version 1): the 15 normalized parameters, then the NAM model path (length and UTF-8 bytes).
 - NAM stage: `shared/nam_drive`, the same as The Stripper (CUDA with CPU fallback). The model is loaded on a worker
   thread.

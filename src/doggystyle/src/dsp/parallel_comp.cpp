@@ -11,6 +11,8 @@ void ParallelComp::prepare(double sampleRate, int maxBlockSize) {
   }
   slap_.prepare(sampleRate);
   thump_.prepare(sampleRate);
+  for (Ramp* ramp : {&slapGain_, &thumpGain_, &mix_})
+    ramp->prepare(sampleRate);
 }
 
 void ParallelComp::setParams(const ParallelParams& p) {
@@ -19,9 +21,9 @@ void ParallelComp::setParams(const ParallelParams& p) {
   thump_.setParams(p.thumpAmount, p.thumpAttackMs, p.thumpReleaseMs);
   thump_.setDetectorHpHz(p.detectorHpHz);
   const BlendGains g = blendGains(p.blend);
-  slapGain_ = g.slap;
-  thumpGain_ = g.thump;
-  mix_ = std::clamp(p.mix, 0.0f, 1.0f);
+  slapGain_.set(g.slap);
+  thumpGain_.set(g.thump);
+  mix_.set(std::clamp(p.mix, 0.0f, 1.0f));
 }
 
 void ParallelComp::process(float* left, float* right, int numSamples) {
@@ -38,17 +40,23 @@ void ParallelComp::process(float* left, float* right, int numSamples) {
     }
     slap_.process(slapBuf_[0].data(), slapBuf_[1].data(), n);
     thump_.process(thumpBuf_[0].data(), thumpBuf_[1].data(), n);
-    for (int c = 0; c < 2; ++c)
-      for (int i = 0; i < n; ++i) {
-        const float wet = slapGain_ * slapBuf_[c][i] + thumpGain_ * thumpBuf_[c][i];
-        io[c][i] = io[c][i] * (1.0f - mix_) + wet * mix_;
+    for (int i = 0; i < n; ++i) {
+      const float slapGain = slapGain_.next();
+      const float thumpGain = thumpGain_.next();
+      const float mix = mix_.next();
+      for (int c = 0; c < 2; ++c) {
+        const float wet = slapGain * slapBuf_[c][i] + thumpGain * thumpBuf_[c][i];
+        io[c][i] = io[c][i] * (1.0f - mix) + wet * mix;
       }
+    }
   }
 }
 
 void ParallelComp::reset() {
   slap_.reset();
   thump_.reset();
+  for (Ramp* ramp : {&slapGain_, &thumpGain_, &mix_})
+    ramp->reset();
 }
 
 } // namespace FairyTapes::Doggystyle::DSP

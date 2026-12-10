@@ -29,11 +29,13 @@ public:
 private:
   void updateParamsFromChanges(Steinberg::Vst::IParameterChanges* changes);
   void requestModel(const std::string& path);   // message thread; UTF-8, empty = no model
+  void loadModel();                             // asks NamDrive for modelPath_ at the current rate
 
   double params_[kNumParams];
   Chain chain_;
   std::string configModel_;   // from doggystyle.json, used while the project has no model of its own
   std::string modelPath_;     // saved in the state
+  double modelRate_ = 0.0;    // rate set by setActive; 0 until then, and no model is requested before it
   bool prepared_ = false;
 };
 

@@ -36,13 +36,25 @@ void Processor::requestModel(const std::string& path) {
   if (path == modelPath_)
     return;
   modelPath_ = path;
+  // NamDrive builds the model for the rate it knows at the time of the request: before the first setActive it would
+  // build at its default and reset it later on the audio thread. So the load waits for setActive.
+  if (modelRate_ > 0.0)
+    loadModel();
+}
+
+void Processor::loadModel() {
   // An empty path fails to load, which unloads the current model.
-  chain_.nam().requestLoad(std::filesystem::path(std::u8string(path.begin(), path.end())));
+  chain_.nam().requestLoad(std::filesystem::path(std::u8string(modelPath_.begin(), modelPath_.end())));
 }
 
 Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
   if (state) {
     chain_.prepare(processSetup.sampleRate, processSetup.maxSamplesPerBlock);
+    if (modelRate_ != processSetup.sampleRate) {   // first activation, or a new rate: (re)build the model for it
+      modelRate_ = processSetup.sampleRate;
+      if (!modelPath_.empty())
+        loadModel();
+    }
     prepared_ = true;
   } else {
     prepared_ = false;

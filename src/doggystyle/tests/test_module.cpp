@@ -263,7 +263,10 @@ void checkProcessor(IPluginFactory* f) {
 
   changes.q.id = kBypass;
   changes.q.value = 1.0;
-  CHECK(!differs(p.run(in, &changes), in));
+  p.run(in, &changes);   // 10 ms crossfade into bypass
+  p.run(in);
+  p.run(in);
+  CHECK(!differs(p.run(in), in));
 
   PluginState st{};
   fillDefaultParams(st.params);
@@ -304,6 +307,30 @@ void checkModelConfig(IPluginFactory* f, const fs::path& moduleDir) {
       changed = differs(fresh.run(in, &changes), without);
     }
     CHECK(changed);
+
+    // At another rate the model is built for that rate: process() never resets it (which allocates).
+    {
+      Plug other(f);
+      ProcessSetup setup{kRealtime, kSample32, kBlock, 44100.0};
+      CHECK(other.proc->setupProcessing(setup) == kResultOk);
+      CHECK(other.comp->setActive(true) == kResultOk);
+      usleep(300000);
+      std::vector<float> l = in, r = in;
+      float* io[2] = {l.data(), r.data()};
+      AudioBusBuffers bus;
+      bus.numChannels = 2;
+      bus.channelBuffers32 = io;
+      ProcessData d;
+      d.numSamples = kBlock;
+      d.numInputs = d.numOutputs = 1;
+      d.inputs = d.outputs = &bus;
+      d.inputParameterChanges = &changes;
+      g_allocs = 0;
+      g_countAllocs = true;
+      for (int i = 0; i < 4; ++i) other.proc->process(d);
+      g_countAllocs = false;
+      CHECK(g_allocs == 0);
+    }
 
     // A project without a model keeps the one of the config file; a project with its own model wins.
     st.modelPath.clear();

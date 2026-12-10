@@ -35,9 +35,7 @@ private:
   SlapComp slap_;
   ThumpComp thump_;
   std::vector<float> slapBuf_[2], thumpBuf_[2];
-  float slapGain_ = 0.7071f;
-  float thumpGain_ = 0.7071f;
-  float mix_ = 1.0f;
+  Ramp slapGain_, thumpGain_, mix_;
 };
 
 } // namespace FairyTapes::Doggystyle::DSP

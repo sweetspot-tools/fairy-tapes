@@ -29,6 +29,39 @@ inline float softCeiling(float x, float knee = 2.0f, float ceiling = 3.9f) {
   return std::copysign(knee + room * std::tanh((a - knee) / room), x);
 }
 
+/// 10 ms linear glide for gains that would click if they jumped. The first value after reset() is taken at once.
+class Ramp {
+public:
+  void prepare(double sampleRate) { length_ = std::max(1, static_cast<int>(0.01 * sampleRate)); reset(); }
+  void reset() { primed_ = false; left_ = 0; }
+
+  void set(float target) {
+    if (!primed_) {
+      value_ = target_ = target;
+      left_ = 0;
+      primed_ = true;
+    } else if (target != target_) {
+      target_ = target;
+      left_ = length_;
+      step_ = (target_ - value_) / static_cast<float>(length_);
+    }
+  }
+
+  float next() {
+    if (left_ > 0)
+      value_ = --left_ == 0 ? target_ : value_ + step_;
+    return value_;
+  }
+
+  /// Not moving and at `v`.
+  bool restsAt(float v) const { return left_ == 0 && value_ == v; }
+
+private:
+  float value_ = 0.0f, target_ = 0.0f, step_ = 0.0f;
+  int length_ = 480, left_ = 0;
+  bool primed_ = false;
+};
+
 /**
  * Digital silence at the input. The colour stages have DC blockers that keep a tiny residue (and end up in denormals):
  * after 200 ms of exact zeros the owner resets them and writes zeros until signal returns.

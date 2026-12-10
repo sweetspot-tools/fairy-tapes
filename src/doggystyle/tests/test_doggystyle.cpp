@@ -707,6 +707,63 @@ void test_chain_gains_and_bypass() {
   ASSERT_TRUE(sameWithin(run(prepared(bypass, p), in), in, 0.0f));
 }
 
+// ---- review fixes: bad input and parameter jumps ----
+
+void test_chain_survives_non_finite_and_absurd_input() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 1.0;
+  Chain c;
+  prepared(c, p);
+  for (float bad : {std::nanf(""), INFINITY, -INFINITY, 1e38f, -1e38f}) {
+    std::vector<float> in = sine(200.0, -12.0, 0.1);
+    in[5] = bad;
+    for (float v : run(c, in)) ASSERT_TRUE(std::isfinite(v) && std::fabs(v) < 16.0f);
+  }
+  // And it still works afterwards.
+  ASSERT_TRUE(rms(run(c, sine(200.0, -12.0, 1.0)), static_cast<std::size_t>(kSr / 2)) > 0.01);
+}
+
+/// Largest sample-to-sample step when `param` jumps from `from` to `to` in the middle of a 1 kHz tone, relative to the
+/// largest step of the two settled signals.
+double stepRatio(int param, double from, double to) {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[param] = from;
+  // Input also changes how much the compressors reduce (they overshoot until the attack catches up): look at its gain alone.
+  if (param == kInput) p[kMix] = 0.0;
+  Chain c;
+  prepared(c, p);
+  std::vector<float> l = sine(1000.0, -18.0, 2.0), r = l;
+  const std::size_t half = (l.size() / 2 / kBlock) * kBlock + 12;   // away from a zero crossing of the tone
+  for (std::size_t off = 0; off < l.size();) {
+    if (off == half) { p[param] = to; c.setParams(p); }
+    const std::size_t limit = off < half ? half : l.size();
+    const int n = static_cast<int>(std::min<std::size_t>(kBlock, limit - off));
+    c.process(l.data() + off, r.data() + off, n);
+    off += static_cast<std::size_t>(n);
+  }
+  auto maxStep = [&](std::size_t a, std::size_t b) {
+    float m = 0.0f;
+    for (std::size_t i = a + 1; i < b; ++i) m = std::max(m, std::fabs(l[i] - l[i - 1]));
+    return double(m);
+  };
+  const std::size_t ms100 = static_cast<std::size_t>(0.1 * kSr);
+  const double settled = std::max(maxStep(half - ms100, half), maxStep(l.size() - ms100, l.size()));
+  return maxStep(half - 1, half + ms100) / settled;
+}
+
+void test_parameter_jumps_do_not_click() {
+  struct Jump { int param; double from, to; };
+  for (const Jump j : {Jump{kInput, 0.5, 1.0}, Jump{kOutput, 0.5, 1.0}, Jump{kOutput, 1.0, 0.0}, Jump{kMix, 0.0, 1.0},
+                       Jump{kBlend, 0.0, 1.0}, Jump{kBypass, 0.0, 1.0}, Jump{kBypass, 1.0, 0.0}}) {
+    const double ratio = stepRatio(j.param, j.from, j.to);
+    if (!(ratio < 1.3))
+      std::fprintf(stderr, "  param %d %.1f -> %.1f: step ratio %.2f\n", j.param, j.from, j.to, ratio);
+    ASSERT_TRUE(ratio < 1.3);
+  }
+}
+
 } // namespace
 
 int main() {
@@ -758,6 +815,8 @@ int main() {
   RUN_TEST(test_chain_nam_bypassed_is_transparent);
   RUN_TEST(test_chain_runs_the_loaded_model_only_when_nam_is_on);
   RUN_TEST(test_chain_gains_and_bypass);
+  RUN_TEST(test_parameter_jumps_do_not_click);
+  RUN_TEST(test_chain_survives_non_finite_and_absurd_input);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;

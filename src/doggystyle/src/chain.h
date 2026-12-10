@@ -8,6 +8,7 @@
 #include "params.h"
 #include "dsp/parallel_comp.h"
 #include "nam_drive.h"
+#include <vector>
 
 namespace FairyTapes::Doggystyle {
 
@@ -23,13 +24,15 @@ public:
   Shared::DSP::NamDrive& nam() { return nam_; }
 
 private:
+  void processChunk(float* left, float* right, int numSamples);
+
   DSP::ParallelComp parallel_;
   Shared::DSP::NamDrive nam_;
   double sampleRate_ = 48000.0;
-  float inputGain_ = 1.0f;
-  float outputGain_ = 1.0f;
+  DSP::Ramp inputGain_, outputGain_;
+  DSP::Ramp active_;                 // 1 = processing, 0 = bypassed
+  std::vector<float> dry_[2];        // the untouched input while crossfading into or out of bypass
   float namDrive_ = 0.0f;
-  bool bypass_ = false;
   bool namOn_ = false;
 };
 
