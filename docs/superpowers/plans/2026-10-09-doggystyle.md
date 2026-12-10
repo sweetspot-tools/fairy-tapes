@@ -28,6 +28,7 @@
 
 - Build in una cartella scratch fuori dal repo con `-DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON -j2` e solo i target necessari, al posto dei comandi `cmake -B build` dei passi.
 - Task 1: gli header erano nel namespace globale `HardwareEmulation`; `test_params.cpp` non li usa e non è cambiato. La libreria si aggiunge con `if(NOT TARGET hardware_emulation)` nel CMake di ogni plugin che la usa. Aggiornati i percorsi in `THIRD_PARTY.md` e nel README di The Stripper. Verifica: 18/18 CTest prima e dopo, uscita dei quattro modi di compressione identica bit per bit.
+- Task 3: la compensazione di Slap è l'Input gain meno la riduzione attesa a un livello di rilevamento nominale di -9 dBFS (curva statica, non una frazione fissa). Entro ±3 dB con attacco e rilascio di default per ogni Amount e ratio; con attacco/rilascio agli estremi lo scarto misurato va da -0,9 a +6,4 dB. Aggiunti: `dsp/util.h`, chiusura sul silenzio digitale (200 ms di zeri azzerano gli stadi), tetto morbido d'uscita a 3,9, ingresso del trasformatore limitato a ±32, spinta 3x del trasformatore d'uscita in All; test in più per il silenzio e per All più sporco di 20.
 
 ## Review Focus
 
@@ -110,12 +111,12 @@ git commit -m "feat(doggystyle): add params, class IDs, mappings and blend law"
   - `class DetectorHp` in `detector_hp.h`: `void prepare(double sampleRate)`, `void setCutoffHz(float hz)`, `float process(float x, int channel)`, `void reset()` — biquad passa-alto a 12 dB/ott per canale
   - `class SlapComp` in `slap_comp.h`: `void prepare(double sampleRate)`; `void setParams(float amount, int ratioIndex, float attackMs, float releaseMs)`; `void setDetectorHpHz(float hz)`; `void process(float* left, float* right, int numSamples)` (in-place, 0 campioni = no-op); `void reset()`
 
-- [ ] **Step 1: Scrivere i test** (48 kHz): `test_detectorHp_attenuates_below_cutoff` (sinusoide a 40 Hz con HP 250 Hz: ampiezza < 0.2 dell'ingresso; a 1 kHz > 0.95); `test_slap_higher_ratio_more_reduction` (rumore a -12 dBFS RMS: livello RMS in uscita con ratio indice 3 < indice 0, con compensazione di livello disattivata via parametro di test o confrontando la riduzione relativa); `test_slap_faster_attack_lower_peak` (clic ripetuti a 120 BPM: picco massimo con attacco 0.02 ms < picco con 0.8 ms); `test_slap_level_compensation` (rumore rosa a -18 dBFS RMS, Amount 0, 0.5, 1: RMS in uscita entro ±3 dB dall'ingresso); `test_slap_all_mode_is_bounded` (indice 4, Amount 1, attacco minimo, sinusoide a fondo scala per 5 s: |uscita| < 4.0, nessun NaN); `test_slap_detector_hp_reduces_lf_pumping` (sinusoide 40 Hz a -12 dBFS: con HP 250 Hz il livello in uscita è almeno 2 dB più alto che con HP 20 Hz); `test_slap_zero_and_one_sample_blocks`.
-- [ ] **Step 2: Eseguire, verificare il fallimento.**
-- [ ] **Step 3: Implementare `DetectorHp`** (biquad Butterworth a 12 dB/ott, coefficienti ricalcolati in `setCutoffHz`).
-- [ ] **Step 4: Implementare `SlapComp`.** Input gain 0..+30 dB secondo Amount in un `TransformerEmulation` (profilo FET); rilevatore di picco sul segnale filtrato da `DetectorHp` (somma massima dei due canali); soglia fissa -12 dBFS; riduzione `over·(1 - 1/ratio)`; modalità All: ratio 20, attacco e rilascio dimezzati e drive del trasformatore d'uscita aumentato; smoothing attacco/rilascio esponenziale; compensazione di livello pari a una frazione dell'input gain, regolata fino a rispettare ±3 dB nel test.
-- [ ] **Step 5: Eseguire i test.** Expected: PASS.
-- [ ] **Step 6: Commit**
+- [x] **Step 1: Scrivere i test** (48 kHz): `test_detectorHp_attenuates_below_cutoff` (sinusoide a 40 Hz con HP 250 Hz: ampiezza < 0.2 dell'ingresso; a 1 kHz > 0.95); `test_slap_higher_ratio_more_reduction` (rumore a -12 dBFS RMS: livello RMS in uscita con ratio indice 3 < indice 0, con compensazione di livello disattivata via parametro di test o confrontando la riduzione relativa); `test_slap_faster_attack_lower_peak` (clic ripetuti a 120 BPM: picco massimo con attacco 0.02 ms < picco con 0.8 ms); `test_slap_level_compensation` (rumore rosa a -18 dBFS RMS, Amount 0, 0.5, 1: RMS in uscita entro ±3 dB dall'ingresso); `test_slap_all_mode_is_bounded` (indice 4, Amount 1, attacco minimo, sinusoide a fondo scala per 5 s: |uscita| < 4.0, nessun NaN); `test_slap_detector_hp_reduces_lf_pumping` (sinusoide 40 Hz a -12 dBFS: con HP 250 Hz il livello in uscita è almeno 2 dB più alto che con HP 20 Hz); `test_slap_zero_and_one_sample_blocks`.
+- [x] **Step 2: Eseguire, verificare il fallimento.**
+- [x] **Step 3: Implementare `DetectorHp`** (biquad Butterworth a 12 dB/ott, coefficienti ricalcolati in `setCutoffHz`).
+- [x] **Step 4: Implementare `SlapComp`.** Input gain 0..+30 dB secondo Amount in un `TransformerEmulation` (profilo FET); rilevatore di picco sul segnale filtrato da `DetectorHp` (somma massima dei due canali); soglia fissa -12 dBFS; riduzione `over·(1 - 1/ratio)`; modalità All: ratio 20, attacco e rilascio dimezzati e drive del trasformatore d'uscita aumentato; smoothing attacco/rilascio esponenziale; compensazione di livello pari a una frazione dell'input gain, regolata fino a rispettare ±3 dB nel test.
+- [x] **Step 5: Eseguire i test.** Expected: PASS.
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/doggystyle

@@ -4,8 +4,14 @@
  */
 
 #include "params.h"
+#include "dsp/detector_hp.h"
+#include "dsp/slap_comp.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <tuple>
+#include <vector>
 
 namespace {
 
@@ -30,6 +36,117 @@ int g_run = 0;
 #define RUN_TEST(fn) do { fn(); ++g_run; } while(0)
 
 using namespace FairyTapes::Doggystyle;
+using DSP::DetectorHp;
+using DSP::SlapComp;
+
+constexpr double kSr = 48000.0;
+constexpr double kTwoPi = 6.283185307179586;
+constexpr int kBlock = 256;
+
+// ---- signals ----
+
+float lin(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)); }
+
+double rms(const std::vector<float>& x, std::size_t from = 0) {
+  double sum = 0.0;
+  for (std::size_t i = from; i < x.size(); ++i) sum += double(x[i]) * x[i];
+  return std::sqrt(sum / double(x.size() - from));
+}
+
+double db(double v) { return 20.0 * std::log10(std::max(v, 1e-12)); }
+
+float peak(const std::vector<float>& x) {
+  float p = 0.0f;
+  for (float v : x) p = std::max(p, std::fabs(v));
+  return p;
+}
+
+std::vector<float> sine(double hz, double peakDb, double seconds) {
+  std::vector<float> x(static_cast<std::size_t>(seconds * kSr));
+  for (std::size_t i = 0; i < x.size(); ++i)
+    x[i] = lin(peakDb) * static_cast<float>(std::sin(kTwoPi * hz * double(i) / kSr));
+  return x;
+}
+
+/// Deterministic pink noise (filtered white noise) scaled to the given RMS level.
+std::vector<float> pinkNoise(double rmsDb, double seconds) {
+  std::vector<float> x(static_cast<std::size_t>(seconds * kSr));
+  std::uint32_t seed = 22222;
+  double b0 = 0, b1 = 0, b2 = 0;
+  for (float& v : x) {
+    seed = seed * 1664525u + 1013904223u;
+    const double white = double(seed >> 8) / 8388608.0 - 1.0;
+    b0 = 0.99765 * b0 + white * 0.0990460;
+    b1 = 0.96300 * b1 + white * 0.2965164;
+    b2 = 0.57000 * b2 + white * 1.0526913;
+    v = static_cast<float>(b0 + b1 + b2 + white * 0.1848);
+  }
+  const float g = lin(rmsDb) / static_cast<float>(rms(x));
+  for (float& v : x) v *= g;
+  return x;
+}
+
+/// Drum-like hits at 120 BPM: a short decaying burst that starts at its peak.
+std::vector<float> clicks(double peakDb, double seconds, double decayMs = 8.0) {
+  std::vector<float> x(static_cast<std::size_t>(seconds * kSr), 0.0f);
+  const std::size_t period = static_cast<std::size_t>(0.5 * kSr);
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    const double t = double(i % period) / kSr;
+    if (t < 0.06)
+      x[i] = lin(peakDb) * static_cast<float>(std::cos(kTwoPi * 180.0 * t) * std::exp(-t * 1000.0 / decayMs));
+  }
+  return x;
+}
+
+/// Amplitude of the component at `hz` over [from, end): the window must hold whole periods.
+double amplitudeAt(const std::vector<float>& x, double hz, std::size_t from) {
+  double re = 0.0, im = 0.0;
+  for (std::size_t i = from; i < x.size(); ++i) {
+    const double a = kTwoPi * hz * double(i - from) / kSr;
+    re += x[i] * std::cos(a);
+    im += x[i] * std::sin(a);
+  }
+  return 2.0 * std::sqrt(re * re + im * im) / double(x.size() - from);
+}
+
+/// Second and third harmonic together, relative to the fundamental (dBc), over the last second.
+double harmonicsDbc(const std::vector<float>& x, double f0) {
+  const std::size_t from = x.size() - static_cast<std::size_t>(kSr);
+  const double h2 = amplitudeAt(x, 2.0 * f0, from), h3 = amplitudeAt(x, 3.0 * f0, from);
+  return db(std::sqrt(h2 * h2 + h3 * h3) / amplitudeAt(x, f0, from));
+}
+
+/// Runs a stereo processor over a mono signal (L = R) in blocks; returns the left output.
+template <class P>
+std::vector<float> run(P& proc, const std::vector<float>& in) {
+  std::vector<float> l = in, r = in;
+  for (std::size_t off = 0; off < l.size(); off += kBlock) {
+    const int n = static_cast<int>(std::min<std::size_t>(kBlock, l.size() - off));
+    proc.process(l.data() + off, r.data() + off, n);
+  }
+  return l;
+}
+
+/// Output level (dB, after one second of settling) of a processor made by `make`.
+template <class Make>
+double outDb(Make make, const std::vector<float>& in) {
+  auto p = make();
+  return db(rms(run(p, in), static_cast<std::size_t>(kSr)));
+}
+
+template <class P>
+bool zeroAndOneSampleBlocks(P& p) {
+  p.process(nullptr, nullptr, 0);
+  float l = 0.5f, r = 0.5f;
+  p.process(&l, &r, 0);
+  if (l != 0.5f || r != 0.5f) return false;
+  for (int i = 0; i < 2000; ++i) {
+    l = r = 0.5f * static_cast<float>(std::sin(kTwoPi * 100.0 * i / kSr));
+    p.process(&l, &r, 1);
+    if (!std::isfinite(l) || !std::isfinite(r) || std::fabs(l) > 4.0f) return false;
+  }
+  return true;
+}
 
 // ---- params ----
 
@@ -110,6 +227,92 @@ void test_defaults_in_range() {
   ASSERT_NEAR(p[kBypass], 0.0, 1e-12);
 }
 
+// ---- detector high-pass ----
+
+void test_detectorHp_attenuates_below_cutoff() {
+  for (auto [hz, lo, hi] : {std::tuple{40.0, 0.0, 0.2}, std::tuple{1000.0, 0.95, 1.01}}) {
+    DetectorHp f;
+    f.prepare(kSr);
+    f.setCutoffHz(250.0f);
+    std::vector<float> x = sine(hz, 0.0, 1.0);
+    for (float& v : x) v = f.process(v, 0);
+    std::vector<float> tail(x.begin() + x.size() / 2, x.end());
+    ASSERT_TRUE(peak(tail) >= lo && peak(tail) <= hi);
+  }
+}
+
+// ---- Slap ----
+
+SlapComp makeSlap(float amount, int ratio, double attackNorm = kDefaultSlapAttack,
+                  double releaseNorm = kDefaultSlapRelease, double hpNorm = kDefaultDetectorHp) {
+  SlapComp c;
+  c.prepare(kSr);
+  c.setParams(amount, ratio, static_cast<float>(slapAttackMsFromNorm(attackNorm)),
+              static_cast<float>(slapReleaseMsFromNorm(releaseNorm)));
+  c.setDetectorHpHz(static_cast<float>(detectorHpHzFromNorm(hpNorm)));
+  return c;
+}
+
+void test_slap_higher_ratio_more_reduction() {
+  // Level compensation cancels out: compare how much 12 dB of input difference is left at the output.
+  const auto loud = pinkNoise(-12.0, 3.0), quiet = pinkNoise(-24.0, 3.0);
+  auto range = [&](int ratio) {
+    auto make = [&] { return makeSlap(0.5f, ratio); };
+    return outDb(make, loud) - outDb(make, quiet);
+  };
+  ASSERT_TRUE(range(3) < range(0) - 0.5);
+}
+
+void test_slap_faster_attack_lower_peak() {
+  const auto in = clicks(-6.0, 3.0);
+  auto fast = makeSlap(0.7f, 2, 0.0);
+  auto slow = makeSlap(0.7f, 2, 1.0);
+  ASSERT_TRUE(peak(run(fast, in)) < peak(run(slow, in)));
+}
+
+void test_slap_level_compensation() {
+  const auto in = pinkNoise(-18.0, 3.0);
+  for (int ratio = 0; ratio < kNumSlapRatios; ++ratio)
+    for (float amount : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+      const double out = outDb([&] { return makeSlap(amount, ratio); }, in);
+      if (std::fabs(out + 18.0) > 3.0)
+        std::fprintf(stderr, "  slap ratio %d amount %.2f: %.2f dB\n", ratio, amount, out);
+      ASSERT_NEAR(out, -18.0, 3.0);
+    }
+}
+
+void test_slap_all_mode_is_bounded() {
+  auto c = makeSlap(1.0f, 4, 0.0, 0.0, 0.0);
+  const auto out = run(c, sine(60.0, 0.0, 5.0));
+  for (float v : out) ASSERT_TRUE(std::isfinite(v) && std::fabs(v) < 4.0f);
+}
+
+void test_slap_all_mode_is_dirtier_than_20() {
+  const auto in = sine(100.0, -12.0, 3.0);
+  auto twenty = makeSlap(0.7f, 3);
+  auto all = makeSlap(0.7f, 4);
+  ASSERT_TRUE(harmonicsDbc(run(all, in), 100.0) > harmonicsDbc(run(twenty, in), 100.0) + 1.0);
+}
+
+void test_slap_detector_hp_reduces_lf_pumping() {
+  const auto in = sine(40.0, -12.0, 3.0);
+  const double low = outDb([] { return makeSlap(0.5f, 2, kDefaultSlapAttack, kDefaultSlapRelease, 0.0); }, in);
+  const double high = outDb([] { return makeSlap(0.5f, 2, kDefaultSlapAttack, kDefaultSlapRelease, 1.0); }, in);
+  ASSERT_TRUE(high >= low + 2.0);
+}
+
+void test_slap_silence_stays_silent() {
+  auto c = makeSlap(1.0f, 4);
+  run(c, pinkNoise(-6.0, 0.5));
+  const auto out = run(c, std::vector<float>(static_cast<std::size_t>(10 * kSr), 0.0f));
+  for (std::size_t i = static_cast<std::size_t>(2 * kSr); i < out.size(); ++i) ASSERT_TRUE(out[i] == 0.0f);
+}
+
+void test_slap_zero_and_one_sample_blocks() {
+  auto c = makeSlap(1.0f, 4);
+  ASSERT_TRUE(zeroAndOneSampleBlocks(c));
+}
+
 } // namespace
 
 int main() {
@@ -121,6 +324,17 @@ int main() {
   RUN_TEST(test_default_detector_hp_about_80hz);
   RUN_TEST(test_param_enum_count);
   RUN_TEST(test_defaults_in_range);
+
+
+  RUN_TEST(test_detectorHp_attenuates_below_cutoff);
+  RUN_TEST(test_slap_higher_ratio_more_reduction);
+  RUN_TEST(test_slap_faster_attack_lower_peak);
+  RUN_TEST(test_slap_level_compensation);
+  RUN_TEST(test_slap_all_mode_is_bounded);
+  RUN_TEST(test_slap_all_mode_is_dirtier_than_20);
+  RUN_TEST(test_slap_detector_hp_reduces_lf_pumping);
+  RUN_TEST(test_slap_silence_stays_silent);
+  RUN_TEST(test_slap_zero_and_one_sample_blocks);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;
