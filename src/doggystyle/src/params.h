@@ -1,0 +1,101 @@
+/**
+ * Fairy Tapes · Doggystyle — Parameter IDs, defaults and mappings (normalised 0..1 -> units).
+ */
+
+#pragma once
+
+#include "pluginterfaces/vst/vsttypes.h"
+#include <algorithm>
+#include <cmath>
+
+namespace FairyTapes::Doggystyle {
+
+enum ParamID : Steinberg::Vst::ParamID {
+  kBypass = 0,
+  kInput,
+  kSlapAmount,
+  kSlapRatio,
+  kSlapAttack,
+  kSlapRelease,
+  kThumpAmount,
+  kThumpAttack,
+  kThumpRelease,
+  kDetectorHp,
+  kBlend,         // 0 = Slap only, 1 = Thump only
+  kMix,           // 0 = dry, 1 = compressed
+  kNamBypass,
+  kNamDrive,
+  kOutput,
+  kNumParams
+};
+
+// Defaults (normalised)
+constexpr double kDefaultBypass = 0.0;
+constexpr double kDefaultInput = 0.5;          // 0 dB
+constexpr double kDefaultSlapAmount = 0.5;
+constexpr double kDefaultSlapRatio = 0.5;      // 12:1
+constexpr double kDefaultSlapAttack = 0.3;
+constexpr double kDefaultSlapRelease = 0.35;
+constexpr double kDefaultThumpAmount = 0.4;
+constexpr double kDefaultThumpAttack = 0.4;
+constexpr double kDefaultThumpRelease = 0.5;
+constexpr double kDefaultDetectorHp = 0.55;    // about 80 Hz
+constexpr double kDefaultBlend = 0.5;
+constexpr double kDefaultMix = 1.0;
+constexpr double kDefaultNamBypass = 1.0;
+constexpr double kDefaultNamDrive = 0.3;
+constexpr double kDefaultOutput = 0.5;         // 0 dB
+
+inline void fillDefaultParams(double* p) {
+  p[kBypass] = kDefaultBypass;
+  p[kInput] = kDefaultInput;
+  p[kSlapAmount] = kDefaultSlapAmount;
+  p[kSlapRatio] = kDefaultSlapRatio;
+  p[kSlapAttack] = kDefaultSlapAttack;
+  p[kSlapRelease] = kDefaultSlapRelease;
+  p[kThumpAmount] = kDefaultThumpAmount;
+  p[kThumpAttack] = kDefaultThumpAttack;
+  p[kThumpRelease] = kDefaultThumpRelease;
+  p[kDetectorHp] = kDefaultDetectorHp;
+  p[kBlend] = kDefaultBlend;
+  p[kMix] = kDefaultMix;
+  p[kNamBypass] = kDefaultNamBypass;
+  p[kNamDrive] = kDefaultNamDrive;
+  p[kOutput] = kDefaultOutput;
+}
+
+// Input / Output gain: -12..+12 dB
+constexpr double kGainRangeDb = 12.0;
+inline double gainDbFromNorm(double n) { return -kGainRangeDb + std::clamp(n, 0.0, 1.0) * 2.0 * kGainRangeDb; }
+inline double dbToLinear(double db) { return std::pow(10.0, db / 20.0); }
+
+// Slap ratio: 5 steps (4, 8, 12, 20, All)
+constexpr int kNumSlapRatios = 5;
+inline int slapRatioIndexFromNorm(double n) {
+  return std::min(kNumSlapRatios - 1, static_cast<int>(std::clamp(n, 0.0, 1.0) * kNumSlapRatios));
+}
+inline double slapRatioFromIndex(int i) {
+  constexpr double ratios[kNumSlapRatios] = {4.0, 8.0, 12.0, 20.0, 20.0};
+  return ratios[std::clamp(i, 0, kNumSlapRatios - 1)];
+}
+inline bool slapRatioIsAll(int i) { return i == kNumSlapRatios - 1; }
+
+// Logarithmic ranges
+inline double logFromNorm(double n, double min, double max) { return min * std::pow(max / min, std::clamp(n, 0.0, 1.0)); }
+inline double slapAttackMsFromNorm(double n) { return logFromNorm(n, 0.02, 0.8); }
+inline double slapReleaseMsFromNorm(double n) { return logFromNorm(n, 20.0, 1100.0); }
+inline double thumpAttackMsFromNorm(double n) { return logFromNorm(n, 5.0, 60.0); }
+inline double thumpReleaseMsFromNorm(double n) { return logFromNorm(n, 40.0, 800.0); }
+inline double detectorHpHzFromNorm(double n) { return logFromNorm(n, 20.0, 250.0); }
+
+// Constant-power crossfade between the two branches
+struct BlendGains {
+  float slap;
+  float thump;
+};
+inline BlendGains blendGains(float blend) {
+  const float a = std::clamp(blend, 0.0f, 1.0f) * 1.57079632679f;
+  return {std::cos(a), std::sin(a)};
+}
+
+} // namespace FairyTapes::Doggystyle

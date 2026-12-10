@@ -80,16 +80,16 @@ git commit -m "refactor: extract hardware emulation to shared/hardware_emulation
   - Default come da spec §5 (norm.): Input 0.5, SlapAmount 0.5, SlapRatio 0.5, SlapAttack 0.3, SlapRelease 0.35, ThumpAmount 0.4, ThumpAttack 0.4, ThumpRelease 0.5, DetectorHp 0.55, Blend 0.5, Mix 1.0, NamBypass 1.0, NamDrive 0.3, Output 0.5.
 - `cids.h`: `kProcessorUID`, `kControllerUID` con FUID nuovi, diversi da quelli delle altre due.
 
-- [ ] **Step 1: Scrivere i test** (macro di `the-stripper/tests/test_params.cpp`): `test_blendGains_endpoints` (0 → slap 1, thump 0; 1 → slap 0, thump 1); `test_blendGains_constant_power` (per 0, 0.25, 0.5, 0.75, 1: `slap² + thump²` = 1 entro 0.012); `test_gainDb_range`; `test_slap_ratio_steps` (indici 0..4 → 4, 8, 12, 20, 20; `slapRatioIsAll` vero solo per l'ultimo); `test_time_ranges_boundaries` (estremi di tutti i mapping a 0 e 1); `test_default_detector_hp_about_80hz` (`detectorHpHzFromNorm(default)` entro 78..82 Hz); `test_param_enum_count` (`kNumParams == 15`); `test_defaults_in_range`.
-- [ ] **Step 2: Creare il CMake del plugin** (solo target di test), modellato su `the-stripper/CMakeLists.txt`.
-- [ ] **Step 3: Eseguire, verificare il fallimento.**
+- [x] **Step 1: Scrivere i test** (macro di `the-stripper/tests/test_params.cpp`): `test_blendGains_endpoints` (0 → slap 1, thump 0; 1 → slap 0, thump 1); `test_blendGains_constant_power` (per 0, 0.25, 0.5, 0.75, 1: `slap² + thump²` = 1 entro 0.012); `test_gainDb_range`; `test_slap_ratio_steps` (indici 0..4 → 4, 8, 12, 20, 20; `slapRatioIsAll` vero solo per l'ultimo); `test_time_ranges_boundaries` (estremi di tutti i mapping a 0 e 1); `test_default_detector_hp_about_80hz` (`detectorHpHzFromNorm(default)` entro 78..82 Hz); `test_param_enum_count` (`kNumParams == 15`); `test_defaults_in_range`.
+- [x] **Step 2: Creare il CMake del plugin** (solo target di test), modellato su `the-stripper/CMakeLists.txt`.
+- [x] **Step 3: Eseguire, verificare il fallimento.**
   Run: `cmake -S . -B build && cmake --build build --target doggystyle_tests`
   Expected: errore di compilazione (`params.h` mancante).
-- [ ] **Step 4: Implementare `params.h` e `cids.h`.** Mapping logaritmico: `min * pow(max/min, n)`.
-- [ ] **Step 5: Eseguire i test.**
+- [x] **Step 4: Implementare `params.h` e `cids.h`.** Mapping logaritmico: `min * pow(max/min, n)`.
+- [x] **Step 5: Eseguire i test.**
   Run: `cmake --build build --target doggystyle_tests && ctest --test-dir build -R doggystyle --output-on-failure`
   Expected: PASS.
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add CMakeLists.txt src/doggystyle
