@@ -1,6 +1,6 @@
 /*
  * Waveshaper curves (Transformer) — from Dusk Audio Multi-Comp (GPL-3.0).
- * Fairy Tapes · The Stripper. Original: HardwareEmulation/WaveshaperCurves.h
+ * Fairy Tapes · shared. Original: HardwareEmulation/WaveshaperCurves.h
  */
 
 #pragma once
@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace HardwareEmulation {
+namespace FairyTapes::Shared::HardwareEmulation {
 
 class WaveshaperCurves {
 public:
@@ -74,4 +74,4 @@ inline WaveshaperCurves& getWaveshaperCurves() {
   return instance;
 }
 
-}  // namespace HardwareEmulation
+}  // namespace FairyTapes::Shared::HardwareEmulation

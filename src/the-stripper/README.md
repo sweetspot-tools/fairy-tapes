@@ -156,7 +156,7 @@ The Stripper is released under the GNU GPL v3.0, like the whole suite. Each port
 | Component | Author | Licence | Used for | In this repository |
 |---|---|---|---|---|
 | 4K-EQ (filters, bands, `SSLSaturation`) | Dusk Audio (formerly Luna Co. Audio) | GPL-3.0 | filters, EQ, SATURATE | `src/dsp/fourk_eq.*`, `src/dsp/biquad.h`, `src/dsp/ssl_saturation.h` |
-| Multi-Comp (Opto, FET, VCA and Bus engines, hardware emulation) | Dusk Audio | GPL-3.0 | compression | `src/dsp/multicomp_engines.*`, `src/dsp/hardware_emulation/`, `src/dsp/compression_stub.*` |
+| Multi-Comp (Opto, FET, VCA and Bus engines, hardware emulation) | Dusk Audio | GPL-3.0 | compression | `src/dsp/multicomp_engines.*`, `shared/hardware_emulation/` (from the repository root), `src/dsp/compression_stub.*` |
 | Tape | Chris Johnson (Airwindows) | MIT | TAPE in the Drive block | `src/dsp/tape_saturation.*` |
 | BlockParty | Chris Johnson (Airwindows) | MIT | limiter | `src/dsp/blockparty.*` |
 | DeNoise | Chris Johnson (Airwindows) | MIT | gate | `src/dsp/denoise.*` |

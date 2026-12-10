@@ -55,9 +55,9 @@ private:
   float holdCounter_{0.f};
   float prevInputL_{0.f};
   float prevInputR_{0.f};
-  HardwareEmulation::TransformerEmulation inputTransformer_;
-  HardwareEmulation::TransformerEmulation outputTransformer_;
-  HardwareEmulation::TubeEmulation tube_;
+  Shared::HardwareEmulation::TransformerEmulation inputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation outputTransformer_;
+  Shared::HardwareEmulation::TubeEmulation tube_;
 };
 
 // FET (1176 style): fixed threshold, input gain from amount, fast attack/release + transformer
@@ -83,8 +83,8 @@ private:
   float previousLevelL_{0.f};
   float previousLevelR_{0.f};
   float previousGR_{0.f};
-  HardwareEmulation::TransformerEmulation inputTransformer_;
-  HardwareEmulation::TransformerEmulation outputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation inputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation outputTransformer_;
 };
 
 // VCA (dbx 160 style): RMS detection, OverEasy soft knee, feedforward
@@ -158,8 +158,8 @@ private:
   float transientSlowRelease_{0.f};
   float transientBlendAttack_{0.f};
   float transientBlendRelease_{0.f};
-  HardwareEmulation::TransformerEmulation inputTransformer_;
-  HardwareEmulation::TransformerEmulation outputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation inputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation outputTransformer_;
 };
 
 }  // namespace FairyTapes::TheStripper::DSP

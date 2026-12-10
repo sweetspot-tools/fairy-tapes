@@ -1,6 +1,6 @@
 /*
  * Hardware emulation profiles — from Dusk Audio Multi-Comp (GPL-3.0).
- * Fairy Tapes · The Stripper — compressor hardware profiles.
+ * Fairy Tapes · shared — compressor hardware profiles.
  * Original: vendors/dusk-audio-plugins/plugins/multi-comp/HardwareEmulation/HardwareMeasurements.h
  */
 
@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace HardwareEmulation {
+namespace FairyTapes::Shared::HardwareEmulation {
 
 struct HarmonicProfile {
   float h2 = 0.0f;
@@ -190,4 +190,4 @@ public:
   }
 };
 
-}  // namespace HardwareEmulation
+}  // namespace FairyTapes::Shared::HardwareEmulation

@@ -1,6 +1,6 @@
 /*
  * Tube emulation — from Dusk Audio Multi-Comp (GPL-3.0).
- * Fairy Tapes · The Stripper. Original: HardwareEmulation/TubeEmulation.h
+ * Fairy Tapes · shared. Original: HardwareEmulation/TubeEmulation.h
  */
 
 #pragma once
@@ -9,7 +9,7 @@
 #include <cmath>
 #include <algorithm>
 
-namespace HardwareEmulation {
+namespace FairyTapes::Shared::HardwareEmulation {
 
 class TubeEmulation {
 public:
@@ -214,4 +214,4 @@ private:
   }
 };
 
-}  // namespace HardwareEmulation
+}  // namespace FairyTapes::Shared::HardwareEmulation

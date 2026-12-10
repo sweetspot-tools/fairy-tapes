@@ -57,7 +57,7 @@ git submodule update --init --checkout vendors/airwindows vendors/dusk-audio-plu
 | Original | Author | Licence | Ported to |
 |---|---|---|---|
 | 4K-EQ (filters, `SSLSaturation.h`) | Dusk Audio | GPL-3.0 | `src/the-stripper/src/dsp/fourk_eq.*`, `ssl_saturation.h`, `biquad.h` |
-| Multi-Comp (engines, hardware emulation) | Dusk Audio | GPL-3.0 | `src/the-stripper/src/dsp/multicomp_engines.*`, `hardware_emulation/`, `compression_stub.*` |
+| Multi-Comp (engines, hardware emulation) | Dusk Audio | GPL-3.0 | `src/the-stripper/src/dsp/multicomp_engines.*`, `compression_stub.*`; `shared/hardware_emulation/` |
 | Multi-Comp `BusCompressor` | Dusk Audio | GPL-3.0 | `src/happy-ending/src/dsp/glue.*` |
 | Multi-Q (`AnalogMatchedBiquad`, Tube EQ, `ADAASaturation`) | Dusk Audio | GPL-3.0 | `src/happy-ending/src/dsp/matched_biquad.h`, `vibe_eq.*` |
 | BlockParty, DeNoise, Tape | Chris Johnson (Airwindows) | MIT | `src/the-stripper/src/dsp/blockparty.*`, `denoise.*`, `tape_saturation.*` |

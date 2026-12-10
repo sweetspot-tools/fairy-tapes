@@ -24,6 +24,11 @@
 - `kStateVersion = 1`: versione, `kNumParams` valori `double`, percorso del modello (stringa UTF-8 con lunghezza).
 - Licenza GPL-3.0.
 
+## Scostamenti in esecuzione (2026-12-10)
+
+- Build in una cartella scratch fuori dal repo con `-DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON -j2` e solo i target necessari, al posto dei comandi `cmake -B build` dei passi.
+- Task 1: gli header erano nel namespace globale `HardwareEmulation`; `test_params.cpp` non li usa e non è cambiato. La libreria si aggiunge con `if(NOT TARGET hardware_emulation)` nel CMake di ogni plugin che la usa. Aggiornati i percorsi in `THIRD_PARTY.md` e nel README di The Stripper. Verifica: 18/18 CTest prima e dopo, uscita dei quattro modi di compressione identica bit per bit.
+
 ## Review Focus
 
 - Blocchi da 0 e da 1 campione: nessun crash né uscita corrotta.
@@ -44,13 +49,13 @@
 **Interfaces:**
 - Produces: libreria `INTERFACE` `hardware_emulation` (include `PUBLIC` in `include/`); header `hardware_emulation/TransformerEmulation.h`, `TubeEmulation.h`, `HardwareProfiles.h`, `WaveshaperCurves.h` in `FairyTapes::Shared::HardwareEmulation`, con le API di oggi (`prepare(double sampleRate, int numChannels = 2)`, `setProfile`, `setEnabled`, `processSample(float input, int channel)`, `TubeEmulation::setTubeType/setDrive`, `HardwareProfiles::getFET1176()`).
 
-- [ ] **Step 1: Verificare la baseline**
+- [x] **Step 1: Verificare la baseline**
   Run: `cmake -S . -B build && cmake --build build --target the_stripper_tests && ctest --test-dir build -R the_stripper --output-on-failure`
   Expected: PASS.
-- [ ] **Step 2: Spostare i file con `git mv`**, cambiare il namespace e creare la libreria `INTERFACE`.
-- [ ] **Step 3: Aggiornare lo Stripper:** collegare `hardware_emulation` (plugin e test), correggere include e namespace in `multicomp_engines.{h,cpp}`, rimuovere la cartella dagli include locali.
-- [ ] **Step 4: Rieseguire i test dello Stripper.** Expected: PASS identico alla baseline.
-- [ ] **Step 5: Commit**
+- [x] **Step 2: Spostare i file con `git mv`**, cambiare il namespace e creare la libreria `INTERFACE`.
+- [x] **Step 3: Aggiornare lo Stripper:** collegare `hardware_emulation` (plugin e test), correggere include e namespace in `multicomp_engines.{h,cpp}`, rimuovere la cartella dagli include locali.
+- [x] **Step 4: Rieseguire i test dello Stripper.** Expected: PASS identico alla baseline.
+- [x] **Step 5: Commit**
 
 ```bash
 git add shared/hardware_emulation src/the-stripper

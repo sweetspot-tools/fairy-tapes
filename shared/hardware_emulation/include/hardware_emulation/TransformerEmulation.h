@@ -1,6 +1,6 @@
 /*
  * Transformer emulation — from Dusk Audio Multi-Comp (GPL-3.0).
- * Fairy Tapes · The Stripper. Original: HardwareEmulation/TransformerEmulation.h
+ * Fairy Tapes · shared. Original: HardwareEmulation/TransformerEmulation.h
  */
 
 #pragma once
@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace HardwareEmulation {
+namespace FairyTapes::Shared::HardwareEmulation {
 
 class TransformerEmulation {
 public:
@@ -116,4 +116,4 @@ private:
   }
 };
 
-}  // namespace HardwareEmulation
+}  // namespace FairyTapes::Shared::HardwareEmulation

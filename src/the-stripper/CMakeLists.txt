@@ -30,6 +30,11 @@ add_subdirectory(${GPU_NAM_DIR} ${CMAKE_CURRENT_BINARY_DIR}/gpu_nam)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/nam_drive ${CMAKE_CURRENT_BINARY_DIR}/nam_drive)
 
 
+# Transformer and tube colour of the compressors (header-only, shared with other plugins).
+if(NOT TARGET hardware_emulation)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/hardware_emulation ${CMAKE_CURRENT_BINARY_DIR}/hardware_emulation)
+endif()
+
 # Platform module entry point from the VST3 SDK (ModuleEntry / bundleEntry / InitDll).
 if(WIN32)
   set(PLUGIN_MAIN_SOURCE ${VST3_SDK_PATH}/public.sdk/source/main/dllmain.cpp)
@@ -64,7 +69,6 @@ add_library(the_stripper MODULE
 target_include_directories(the_stripper PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/hardware_emulation
   ${VST3_SDK_PATH}
   ${VST3_SDK_BASE}/source
   ${VST3_SDK_PLUGINTERFACES}/base
@@ -126,7 +130,7 @@ fairy_ui_add_tape_fonts(the_stripper "${THE_STRIPPER_BUNDLE}")
 # Link gpu_nam (GPU NAM inference with automatic CPU-stub fallback).
 # cudart is propagated as a PUBLIC dependency of gpu_nam.
 nam_drive_link(the_stripper)
-target_link_libraries(the_stripper PRIVATE gpu_nam sdk fairy_ui fairy_ui_widgets)   # shared code-drawn VSTGUI controls (shared/ui)
+target_link_libraries(the_stripper PRIVATE gpu_nam hardware_emulation sdk fairy_ui fairy_ui_widgets)   # shared code-drawn VSTGUI controls (shared/ui)
 if(APPLE)
   target_link_libraries(the_stripper PRIVATE "-framework CoreFoundation")
   target_link_options(the_stripper PRIVATE
@@ -154,13 +158,12 @@ add_executable(the_stripper_tests
 target_include_directories(the_stripper_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/hardware_emulation
   ${VST3_SDK_PATH}
   ${VST3_SDK_PLUGINTERFACES}/base
   ${VST3_SDK_PLUGINTERFACES}/vst
 )
 nam_drive_link(the_stripper_tests)
-target_link_libraries(the_stripper_tests PRIVATE gpu_nam)
+target_link_libraries(the_stripper_tests PRIVATE gpu_nam hardware_emulation)
 add_test(NAME the_stripper_tests COMMAND the_stripper_tests)
 
 # State and frozen-parameter-table tests: header-only, no SDK libraries needed.

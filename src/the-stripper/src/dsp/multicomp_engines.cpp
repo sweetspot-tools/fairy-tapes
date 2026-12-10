@@ -74,14 +74,14 @@ void MultiCompOpto::prepare(double sampleRate) {
   maxReduction_ = 0.f;
   holdCounter_ = 0.f;
   prevInputL_ = prevInputR_ = 0.f;
-  const auto& la2a = HardwareEmulation::HardwareProfiles::getLA2A();
+  const auto& la2a = Shared::HardwareEmulation::HardwareProfiles::getLA2A();
   inputTransformer_.setProfile(la2a.inputTransformer);
   inputTransformer_.setEnabled(true);
   inputTransformer_.prepare(sampleRate_, 2);
   outputTransformer_.setProfile(la2a.outputTransformer);
   outputTransformer_.setEnabled(true);
   outputTransformer_.prepare(sampleRate_, 2);
-  tube_.setTubeType(HardwareEmulation::TubeEmulation::TubeType::Triode_12BH7);
+  tube_.setTubeType(Shared::HardwareEmulation::TubeEmulation::TubeType::Triode_12BH7);
   tube_.setDrive(0.3f);
   tube_.prepare(sampleRate_, 2);
 }
@@ -201,7 +201,7 @@ void MultiCompFET::prepare(double sampleRate) {
   envelopeL_ = envelopeR_ = 1.f;
   previousLevelL_ = previousLevelR_ = 0.f;
   previousGR_ = 0.f;
-  const auto& fet = HardwareEmulation::HardwareProfiles::getFET1176();
+  const auto& fet = Shared::HardwareEmulation::HardwareProfiles::getFET1176();
   inputTransformer_.setProfile(fet.inputTransformer);
   inputTransformer_.setEnabled(true);
   inputTransformer_.prepare(sampleRate_, 2);
@@ -387,7 +387,7 @@ void MultiCompBus::prepare(double sampleRate) {
   transientSlowRelease_ = coefficient(65.f);
   transientBlendAttack_ = coefficient(0.5f);
   transientBlendRelease_ = coefficient(6.f);
-  const auto& ssl = HardwareEmulation::HardwareProfiles::getSSLBus();
+  const auto& ssl = Shared::HardwareEmulation::HardwareProfiles::getSSLBus();
   inputTransformer_.setProfile(ssl.inputTransformer);
   inputTransformer_.setEnabled(true);
   inputTransformer_.prepare(sampleRate_, 2);
