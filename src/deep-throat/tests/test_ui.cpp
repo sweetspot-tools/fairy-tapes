@@ -1587,7 +1587,7 @@ void test_credits_entries() {
   const auto b = backCredits();
   ASSERT_TRUE(b.title == "DEEP THROAT");
   ASSERT_TRUE(b.versionLine.find(std::string("Version ") + kPluginVersion) == 0);
-  ASSERT_TRUE(std::string(kPluginVersion) == "1.0.0");
+  ASSERT_TRUE(std::string(kPluginVersion) == "0.1.0");
   ASSERT_TRUE(b.entries.size() == 5 && b.entries[4].name == c[4].name);
   ASSERT_TRUE(!b.licenseLines.empty() && b.licenseLines[0].find("GPL-3.0") != std::string::npos);
   ASSERT_TRUE(b.notices.size() == 2);

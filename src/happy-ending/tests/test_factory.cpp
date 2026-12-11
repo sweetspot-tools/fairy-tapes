@@ -286,7 +286,7 @@ void exerciseFactory(FactoryFn getFactory) {
       Steinberg::PClassInfo2 c2{};
       CHECK(f2->getClassInfo2(i, &c2) == Steinberg::kResultOk);
       if (std::strcmp(ci.category, "Audio Module Class") == 0) CHECK(std::strcmp(c2.subCategories, "Fx|Mastering") == 0);
-      CHECK(std::strcmp(c2.version, "1.0.0") == 0);
+      CHECK(std::strcmp(c2.version, "0.1.0") == 0);
     }
     Steinberg::FUnknown* obj = nullptr;
     CHECK(f->createInstance(ci.cid, Steinberg::FUnknown::iid, (void**)&obj) == Steinberg::kResultOk);

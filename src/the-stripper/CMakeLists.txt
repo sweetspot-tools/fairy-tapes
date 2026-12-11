@@ -2,7 +2,7 @@
 # Requires VST3 SDK at ${VST3_SDK_PATH} (default: ../../../vendors/vst3sdk from repo root)
 
 cmake_minimum_required(VERSION 3.25)
-project(TheStripper VERSION 1.0.0 LANGUAGES CXX)
+project(TheStripper VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 

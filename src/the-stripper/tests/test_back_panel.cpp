@@ -43,7 +43,7 @@ void test_credits_list_every_component_with_its_license() {
 }
 
 void test_notices_and_license_text() {
-  CHECK(std::string(kPluginVersion) == "1.0.0" || *kPluginVersion != '\0');
+  CHECK(std::string(kPluginVersion) == "0.1.0" || *kPluginVersion != '\0');
   std::string notices;
   for (const char* n : kNotices) notices += n;
   CHECK(contains(notices, "trademark") && contains(notices, "Steinberg"));   // the VST trademark notice

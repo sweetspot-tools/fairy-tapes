@@ -2,7 +2,7 @@
 # Requires VST3 SDK at ${VST3_SDK_PATH} (defined by the suite root CMakeLists.txt)
 
 cmake_minimum_required(VERSION 3.25)
-project(HappyEnding VERSION 1.0.0 LANGUAGES CXX)
+project(HappyEnding VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 
