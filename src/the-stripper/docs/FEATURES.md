@@ -37,6 +37,8 @@ Gain staging (optional, **Channel mode only**, not implemented) would sit at one
 
 The Brown high shelf uses a first-order pole–zero filter derived from a small-signal circuit model. The transition moves down as boost or cut increases and follows the HF frequency control proportionally. At 48 kHz with the knob at 16 kHz and gain at +12 dB, the response reaches about +6 dB near 4.3 kHz.
 
+The Brown low shelf uses the same pole–zero design with its own circuit tuning. The transition moves upwards as boost or cut increases. With LF set to 100 Hz, the half-gain point is about 127 Hz at ±6 dB and 163 Hz at ±12 dB.
+
 The low-pass in FILTERS tracks the frequency control continuously in both modes. It progressively opens from 18 to 20 kHz, with an earlier transition at low sample rates. At the 20 kHz default, the low-pass is fully open.
 
 ### 1.2a Taking “pieces” and simplifying (rock n roll, easy to use)

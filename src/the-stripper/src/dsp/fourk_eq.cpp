@@ -136,13 +136,31 @@ float FourKEQ::preWarpFrequency(float freq, double sampleRate) const {
   return std::min(warpedFreq, nyquist * 0.99f);
 }
 
+void FourKEQ::setCoeffsBrownShelf(double pivot, float gain, bool isHighShelf, FilterBand& band) {
+  float b0 = 1.f, b1 = 0.f, a1 = 0.f;
+  if (gain != 0.f) {
+    const double amplitude = std::pow(10.0, gain / 40.0);
+    const double exponent = -kTwoPi * pivot / sampleRate_;
+    const double pole = isHighShelf ? exponent * amplitude : exponent / amplitude;
+    const double zero = isHighShelf ? exponent / amplitude : exponent * amplitude;
+    // Match the analog pole and zero in z and normalize to the desired DC gain.
+    const double dcGain = isHighShelf ? 1.0 : amplitude * amplitude;
+    const double normalization = dcGain * (std::expm1(pole) / std::expm1(zero));
+    b0 = static_cast<float>(normalization);
+    b1 = static_cast<float>(-normalization * std::exp(zero));
+    a1 = static_cast<float>(-std::exp(pole));
+  }
+  band.filterL.setCoefficients(b0, b1, 0.f, a1, 0.f);
+  band.filterR.setCoefficients(b0, b1, 0.f, a1, 0.f);
+}
+
 void FourKEQ::setCoeffsSSLShelf(double sampleRate, float freq, float q, float gainDB,
-                                bool isHighShelf, bool isBlack, Biquad& bqL, Biquad& bqR) {
+                                bool isHighShelf, Biquad& bqL, Biquad& bqR) {
   float A = std::pow(10.0f, gainDB / 40.0f);
   float w0 = kTwoPi * freq / static_cast<float>(sampleRate);
   float cosw0 = std::cos(w0);
   float sinw0 = std::sin(w0);
-  float sslQ = isBlack ? (q * 1.4f) : (q * 0.65f);
+  float sslQ = q * 1.4f;
   float alpha = sinw0 / (2.0f * sslQ);
 
   float b0, b1, b2, a0, a1, a2;
@@ -242,10 +260,18 @@ void FourKEQ::updateLPF(float lpfFreq, bool isBlack) {
 void FourKEQ::updateLFBand(float gain, float freq, bool isBlack, bool isBell) {
   if (sampleRate_ <= 0.0f)
     return;
-  if (isBlack && isBell)
-    setCoeffsSSLPeak(sampleRate_, freq, 0.7f, gain, isBlack, lfFilter_.filterL, lfFilter_.filterR);
+  if (!isBlack) {
+    constexpr double lowShelfPivotScale = 0.99;
+    constexpr double lowShelfShiftDecadesPerDb = 0.018;
+    // The circuit sweep expands the shelf upwards as boost or cut increases.
+    const double pivot = freq * lowShelfPivotScale * std::pow(10.0, lowShelfShiftDecadesPerDb * std::abs(gain));
+    setCoeffsBrownShelf(pivot, gain, false, lfFilter_);
+    return;
+  }
+  if (isBell)
+    setCoeffsSSLPeak(sampleRate_, freq, 0.7f, gain, true, lfFilter_.filterL, lfFilter_.filterR);
   else
-    setCoeffsSSLShelf(sampleRate_, freq, 0.7f, gain, false, isBlack, lfFilter_.filterL, lfFilter_.filterR);
+    setCoeffsSSLShelf(sampleRate_, freq, 0.7f, gain, false, lfFilter_.filterL, lfFilter_.filterR);
 }
 
 void FourKEQ::updateLMBand(float gain, float freq, float q, bool isBlack) {
@@ -271,27 +297,14 @@ void FourKEQ::updateHFBand(float gain, float freq, bool isBlack, bool isBell) {
   if (sampleRate_ <= 0.0f)
     return;
   if (!isBlack) {
-    float b0 = 1.f, b1 = 0.f, a1 = 0.f;
-    if (gain != 0.f) {
-      constexpr double referenceKnobHz = 16000.0;
-      constexpr double referenceGainDb = 12.0;
-      constexpr double referencePivotHz = 4375.0;
-      constexpr double gainShiftDbPerDecade = 65.0;
-      // The circuit sweep shifts the transition down as boost or cut increases.
-      const double pivot = referencePivotHz * (freq / referenceKnobHz) *
-                           std::pow(10.0, (referenceGainDb - std::abs(gain)) / gainShiftDbPerDecade);
-      const double amplitude = std::pow(10.0, gain / 40.0);
-      const double exponent = -kTwoPi * pivot / sampleRate_;
-      const double pole = exponent * amplitude;
-      const double zero = exponent / amplitude;
-      // Match the analog pole and zero in z and normalize the DC response to unity.
-      const double normalization = std::expm1(pole) / std::expm1(zero);
-      b0 = static_cast<float>(normalization);
-      b1 = static_cast<float>(-normalization * std::exp(zero));
-      a1 = static_cast<float>(-std::exp(pole));
-    }
-    hfFilter_.filterL.setCoefficients(b0, b1, 0.f, a1, 0.f);
-    hfFilter_.filterR.setCoefficients(b0, b1, 0.f, a1, 0.f);
+    constexpr double referenceKnobHz = 16000.0;
+    constexpr double referenceGainDb = 12.0;
+    constexpr double referencePivotHz = 4375.0;
+    constexpr double gainShiftDbPerDecade = 65.0;
+    // The circuit sweep shifts the transition down as boost or cut increases.
+    const double pivot = referencePivotHz * (freq / referenceKnobHz) *
+                         std::pow(10.0, (referenceGainDb - std::abs(gain)) / gainShiftDbPerDecade);
+    setCoeffsBrownShelf(pivot, gain, true, hfFilter_);
     return;
   }
 
@@ -299,7 +312,7 @@ void FourKEQ::updateHFBand(float gain, float freq, bool isBlack, bool isBell) {
   if (isBell)
     setCoeffsSSLPeak(sampleRate_, warpedFreq, 0.7f, gain, true, hfFilter_.filterL, hfFilter_.filterR);
   else
-    setCoeffsSSLShelf(sampleRate_, warpedFreq, 0.7f, gain, true, true, hfFilter_.filterL, hfFilter_.filterR);
+    setCoeffsSSLShelf(sampleRate_, warpedFreq, 0.7f, gain, true, hfFilter_.filterL, hfFilter_.filterR);
 }
 
 void FourKEQ::updateFilters(const FourKEQParams& p) {

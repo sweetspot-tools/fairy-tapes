@@ -13,6 +13,7 @@
 #include "dsp/tape_saturation.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -257,7 +258,7 @@ void test_fourkeq_passthrough_flat() {
   ASSERT_APPROX_EPS(right[0], 1.0f, 0.05f);
 }
 
-double fourkImpulseGainDb(double sampleRate, const DSP::FourKEQParams& params, double frequency) {
+std::complex<double> fourkImpulseResponse(double sampleRate, const DSP::FourKEQParams& params, double frequency) {
   // The nearly open LPF has a long, low-level tail close to Nyquist.
   constexpr int length = 65536;
   DSP::FourKEQ eq;
@@ -271,9 +272,13 @@ double fourkImpulseGainDb(double sampleRate, const DSP::FourKEQParams& params, d
   for (int i = 0; i < length; ++i) {
     const double phase = twoPi * frequency * i / sampleRate;
     real += left[i] * std::cos(phase);
-    imag += left[i] * std::sin(phase);
+    imag -= left[i] * std::sin(phase);
   }
-  return 20.0 * std::log10(std::hypot(real, imag));
+  return {real, imag};
+}
+
+double fourkImpulseGainDb(double sampleRate, const DSP::FourKEQParams& params, double frequency) {
+  return 20.0 * std::log10(std::abs(fourkImpulseResponse(sampleRate, params, frequency)));
 }
 
 double fourkHighShelfGainDb(double sampleRate, float corner, float gain, double frequency) {
@@ -380,6 +385,37 @@ void test_brown_high_shelf_transition_moves_with_gain_and_frequency() {
   // With less boost the shelf crosses its half-gain level at a higher frequency.
   ASSERT_TRUE(fourkHighShelfGainDb(48000, 16000.f, 6.f, 4328) < 2.7);
   ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 6.f, 5400), 3.0, 0.10);
+}
+
+void test_brown_low_shelf_tracks_approved_gain_and_phase() {
+  constexpr double radiansToDegrees = 57.29577951308232;
+  DSP::FourKEQParams params;
+  params.lfFreq = 100.f;
+  for (const double sampleRate : {44100.0, 48000.0, 96000.0}) {
+    params.lfGain = 0.f;
+    const auto flat = fourkImpulseResponse(sampleRate, params, 200);
+    for (const float sign : {-1.f, 1.f}) {
+      params.lfGain = 3.f * sign;
+      const auto small = fourkImpulseResponse(sampleRate, params, 200) / flat;
+      ASSERT_APPROX_EPS(20.0 * std::log10(std::abs(small)), 0.72 * sign, 0.05);
+
+      params.lfGain = 6.f * sign;
+      const auto moderate = fourkImpulseResponse(sampleRate, params, 200) / flat;
+      ASSERT_APPROX_EPS(20.0 * std::log10(std::abs(moderate)), 1.76 * sign, 0.05);
+      ASSERT_APPROX_EPS(std::arg(moderate) * radiansToDegrees, -17.68 * sign, 0.50);
+    }
+  }
+}
+
+void test_brown_low_shelf_transition_moves_with_gain_and_frequency() {
+  DSP::FourKEQParams params;
+  params.lfFreq = 100.f;
+  params.lfGain = 6.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(48000, params, 127), 3.0, 0.05);
+  params.lfGain = 12.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(48000, params, 163), 6.0, 0.07);
+  params.lfFreq = 200.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(48000, params, 326), 6.0, 0.07);
 }
 
 // A sample-rate change re-designs every filter at the new rate on the next block, with the same parameters (the host can
@@ -1326,6 +1362,8 @@ int main() {
   RUN_TEST(test_brown_high_shelf_frequency_is_continuous);
   RUN_TEST(test_brown_high_shelf_tracks_approved_curve_across_sample_rates);
   RUN_TEST(test_brown_high_shelf_transition_moves_with_gain_and_frequency);
+  RUN_TEST(test_brown_low_shelf_tracks_approved_gain_and_phase);
+  RUN_TEST(test_brown_low_shelf_transition_moves_with_gain_and_frequency);
   RUN_TEST(test_fourkeq_new_sample_rate_redesigns_the_filters);
   RUN_TEST(test_fourkeq_hpf_attenuates_dc);
   RUN_TEST(test_fourkeq_hpf_passband_is_flat);

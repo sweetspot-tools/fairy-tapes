@@ -93,7 +93,8 @@ private:
 
   void setCoeffsFirstOrderHP(double sampleRate, float freq, Biquad& bq);
   void setCoeffsHighPass(double sampleRate, float freq, float q, Biquad& bqL, Biquad& bqR);
-  void setCoeffsSSLShelf(double sampleRate, float freq, float q, float gainDB, bool isHighShelf, bool isBlack,
+  void setCoeffsBrownShelf(double pivot, float gain, bool isHighShelf, FilterBand& band);
+  void setCoeffsSSLShelf(double sampleRate, float freq, float q, float gainDB, bool isHighShelf,
                          Biquad& bqL, Biquad& bqR);
   void setCoeffsSSLPeak(double sampleRate, float freq, float q, float gainDB, bool isBlack,
                         Biquad& bqL, Biquad& bqR);
