@@ -4,6 +4,18 @@
 cmake_minimum_required(VERSION 3.25)
 project(FairyTapes VERSION 1.0.0 LANGUAGES CXX)
 
+# VSTGUI enables Objective-C++ only inside its own directory; the plugin targets
+# that compile its .mm sources live elsewhere, so enable it for the whole tree.
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
+
+# Sources are UTF-8 (char32_t literals such as U'…', UI strings with '·'):
+# MSVC would otherwise read them in the local code page.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
+
 # VST3 SDK: default path when building from suite root
 set(VST3_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/vendors/vst3sdk" CACHE PATH "Path to Steinberg VST3 SDK")
 
