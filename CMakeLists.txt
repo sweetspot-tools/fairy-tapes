@@ -27,6 +27,12 @@ set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SMTG_ENABLE_VSTGUI_SUPPORT ON CACHE BOOL "" FORCE)
 add_subdirectory(${VST3_SDK_PATH} vst3sdk EXCLUDE_FROM_ALL)
 
+# FUID::generate() in pluginterfaces calls CFUUIDCreate on macOS: test executables
+# that link pluginterfaces without the plugin bundle setup need CoreFoundation too.
+if(APPLE)
+  target_link_libraries(pluginterfaces INTERFACE "-framework CoreFoundation")
+endif()
+
 enable_testing()
 add_subdirectory(src/the-stripper)
 add_subdirectory(src/pillow-talk)
