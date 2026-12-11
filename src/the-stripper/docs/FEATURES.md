@@ -35,7 +35,7 @@ Gain staging (optional, **Channel mode only**, not implemented) would sit at one
 
 **EQ stage: which controls are active per mode.** **4K-EQ** controls (bands + HPF/LPF) are **active in both modes**. The EQ **type** (Brown = E-series / Black = G-series) is **derived automatically** from Strip Mode — no user-facing selector (kEqType parameter removed). **Channel** = Black (G-series, tighter Q, more precise for channel work). **Mix bus** = Brown (E-series, wider curves, musical, better for bus glue). LP/HP active in both modes.
 
-The Brown high shelf uses the analog-matched filter design from Happy Ending to keep the curve more consistent across sample rates and make the frequency control continuous.
+The Brown high shelf uses a first-order pole–zero filter derived from a small-signal circuit model. The transition moves down as boost or cut increases and follows the HF frequency control proportionally. At 48 kHz with the knob at 16 kHz and gain at +12 dB, the response reaches about +6 dB near 4.3 kHz.
 
 The low-pass in FILTERS tracks the frequency control continuously in both modes. It progressively opens from 18 to 20 kHz, with an earlier transition at low sample rates. At the 20 kHz default, the low-pass is fully open.
 

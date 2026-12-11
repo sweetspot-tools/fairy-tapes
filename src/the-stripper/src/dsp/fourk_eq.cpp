@@ -4,7 +4,6 @@
  */
 
 #include "fourk_eq.h"
-#include "../../../happy-ending/src/dsp/matched_biquad.h"
 #include <algorithm>
 #include <cmath>
 
@@ -272,14 +271,27 @@ void FourKEQ::updateHFBand(float gain, float freq, bool isBlack, bool isBell) {
   if (sampleRate_ <= 0.0f)
     return;
   if (!isBlack) {
-    // Express the Brown shelf's Q in the matched design's slope parameter.
-    constexpr double brownQ = 0.7 * 0.65;
-    const double amplitude = std::pow(10.0, std::abs(gain) / 40.0);
-    const double slope = 1.0 / (1.0 + (1.0 / (brownQ * brownQ) - 2.0) / (amplitude + 1.0 / amplitude));
-    HappyEnding::DSP::BiquadCoeffs coeffs;
-    HappyEnding::DSP::matched::computeHighShelfMatched(coeffs, freq, sampleRate_, gain, slope);
-    hfFilter_.filterL.setCoefficients(coeffs.b0, coeffs.b1, coeffs.b2, coeffs.a1, coeffs.a2);
-    hfFilter_.filterR.setCoefficients(coeffs.b0, coeffs.b1, coeffs.b2, coeffs.a1, coeffs.a2);
+    float b0 = 1.f, b1 = 0.f, a1 = 0.f;
+    if (gain != 0.f) {
+      constexpr double referenceKnobHz = 16000.0;
+      constexpr double referenceGainDb = 12.0;
+      constexpr double referencePivotHz = 4375.0;
+      constexpr double gainShiftDbPerDecade = 65.0;
+      // The circuit sweep shifts the transition down as boost or cut increases.
+      const double pivot = referencePivotHz * (freq / referenceKnobHz) *
+                           std::pow(10.0, (referenceGainDb - std::abs(gain)) / gainShiftDbPerDecade);
+      const double amplitude = std::pow(10.0, gain / 40.0);
+      const double exponent = -kTwoPi * pivot / sampleRate_;
+      const double pole = exponent * amplitude;
+      const double zero = exponent / amplitude;
+      // Match the analog pole and zero in z and normalize the DC response to unity.
+      const double normalization = std::expm1(pole) / std::expm1(zero);
+      b0 = static_cast<float>(normalization);
+      b1 = static_cast<float>(-normalization * std::exp(zero));
+      a1 = static_cast<float>(-std::exp(pole));
+    }
+    hfFilter_.filterL.setCoefficients(b0, b1, 0.f, a1, 0.f);
+    hfFilter_.filterR.setCoefficients(b0, b1, 0.f, a1, 0.f);
     return;
   }
 

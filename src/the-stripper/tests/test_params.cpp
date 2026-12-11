@@ -360,15 +360,26 @@ void test_brown_high_shelf_frequency_is_continuous() {
   // The old piecewise warping moved the shelf back by 958 Hz across these adjacent settings.
   const double below = fourkHighShelfGainDb(48000, 11999.f, 12.f, 12000);
   const double above = fourkHighShelfGainDb(48000, 12001.f, 12.f, 12000);
-  ASSERT_APPROX_EPS(below, 6.0, 0.01);
-  ASSERT_APPROX_EPS(above, 6.0, 0.01);
+  ASSERT_APPROX_EPS(below, above, 0.01);
 }
 
 void test_brown_high_shelf_tracks_approved_curve_across_sample_rates() {
-  ASSERT_APPROX_EPS(fourkHighShelfGainDb(44100, 16000.f, 12.f, 16000), 6.44, 0.05);
-  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 12.f, 16000), 6.31, 0.05);
-  ASSERT_APPROX_EPS(fourkHighShelfGainDb(96000, 16000.f, 12.f, 16000), 6.00, 0.05);
-  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, -12.f, 16000), -6.31, 0.05);
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 12.f, 2000), 2.32, 0.12);
+  for (const double sampleRate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+    ASSERT_APPROX_EPS(fourkHighShelfGainDb(sampleRate, 16000.f, 12.f, 4328), 6.0, 0.10);
+    ASSERT_APPROX_EPS(fourkHighShelfGainDb(sampleRate, 16000.f, 12.f, 16000), 10.91, 0.15);
+  }
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, -12.f, 16000), -10.91, 0.10);
+}
+
+void test_brown_high_shelf_transition_moves_with_gain_and_frequency() {
+  const double halfBoostAtTop = fourkHighShelfGainDb(48000, 16000.f, 12.f, 4328);
+  const double halfBoostAtEightK = fourkHighShelfGainDb(48000, 8000.f, 12.f, 2164);
+  ASSERT_APPROX_EPS(halfBoostAtEightK, halfBoostAtTop, 0.05);
+
+  // With less boost the shelf crosses its half-gain level at a higher frequency.
+  ASSERT_TRUE(fourkHighShelfGainDb(48000, 16000.f, 6.f, 4328) < 2.7);
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 6.f, 5400), 3.0, 0.10);
 }
 
 // A sample-rate change re-designs every filter at the new rate on the next block, with the same parameters (the host can
@@ -1314,6 +1325,7 @@ int main() {
   RUN_TEST(test_fourkeq_lpf_at_max_is_transparent_and_leaves_no_tail);
   RUN_TEST(test_brown_high_shelf_frequency_is_continuous);
   RUN_TEST(test_brown_high_shelf_tracks_approved_curve_across_sample_rates);
+  RUN_TEST(test_brown_high_shelf_transition_moves_with_gain_and_frequency);
   RUN_TEST(test_fourkeq_new_sample_rate_redesigns_the_filters);
   RUN_TEST(test_fourkeq_hpf_attenuates_dc);
   RUN_TEST(test_fourkeq_hpf_passband_is_flat);
