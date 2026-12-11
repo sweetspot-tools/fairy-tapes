@@ -27,6 +27,7 @@
 #include <fstream>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <dlfcn.h>
 
 #ifndef HAPPY_ENDING_MODULE
