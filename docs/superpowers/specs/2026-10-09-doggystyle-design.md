@@ -1,7 +1,7 @@
 # Doggystyle — Design
 
 **Data:** 2026-10-09 (rivisto lo stesso giorno: motori dedicati al posto di FET+Opto dello Stripper)
-**Stato:** realizzata il 2026-12-10 (senza GUI); ascolto e prova in host da fare
+**Stato:** realizzata il 2026-12-10; l'editor è stato aggiunto il 2026-12-12 (spec `2026-12-12-doggystyle-gui-design.md`); ascolto e prova in host da fare
 **Suite:** Fairy Tapes (secondo plugin; sviluppato dopo Pillow Talk e il completamento dello Stripper)
 **Concept originale:** `src/doggystyle/docs/CONCEPT.md` (nome non definitivo; qui si usa Doggystyle)
 
@@ -16,7 +16,7 @@ Decisioni (2026-10-09):
 - **Solo parallelo** (niente switch seriale).
 - **Motori dedicati** scritti per Doggystyle. I motori di The Stripper non vanno bene qui: il suo FET ha ratio fissa a 4:1 e attacco/rilascio bloccati a metà corsa, e l'Opto è morbido per definizione. Dell'emulazione hardware di Dusk Audio (GPL-3.0: trasformatore e valvola) si riusa solo il colore.
 - **NAM su GPU in coda**, opzionale e bypassabile.
-- Nessuna GUI custom: lista parametri dell'host.
+- GUI: inizialmente nessuna (lista parametri dell'host); l'editor VSTGUI è stato aggiunto il 2026-12-12, vedi `docs/superpowers/specs/2026-12-12-doggystyle-gui-design.md` (pannello, retro, scelta del modello NAM, stato v2).
 
 Successo: sul gruppo batteria si regola il carattere con pochi controlli (quanto Slap, quanto Thump, bilanciamento, mix col segnale originale) e il risultato è denso e aggressivo senza perdere i transienti.
 
@@ -66,11 +66,11 @@ I rami non introducono latenza, quindi dry e wet restano allineati. Il NAM sta d
 | NAM Drive | 0..1 | 0.3 |
 | Output | -12..+12 dB | 0 dB |
 
-Il modello NAM si carica come nello Stripper (spec dello Stripper §3), ma senza editor. Finché la GUI non esiste, il percorso si imposta con un file `doggystyle.json` accanto al binario del plugin, dentro il bundle (`Contents/<piattaforma>/`; chiave `nam_model`, percorso relativo risolto da quella cartella); il percorso scelto si salva comunque nello stato del progetto.
+Il modello NAM si carica come nello Stripper (spec dello Stripper §3) e dal 2026-12-12 si sceglie dal pannello (striscia del modello e browser, spec dell'editor §3). Il percorso si può anche impostare, come ripiego, con un file `doggystyle.json` accanto al binario del plugin, dentro il bundle (`Contents/<piattaforma>/`; chiave `nam_model`, percorso relativo risolto da quella cartella); il percorso scelto si salva nello stato del progetto (che vince sul file).
 
 ## 6. Stato
 
-`kStateVersion = 1`: versione, `kNumParams` valori `double`, percorso del modello (stringa UTF-8 con lunghezza).
+`kStateVersion = 1`: versione, `kNumParams` valori `double`, percorso del modello (stringa UTF-8 con lunghezza). Dal 2026-12-12 `kStateVersion = 2`: dopo questo blocco il decor dell'editor (seme, angoli delle viti, testi dei nastri) e i segni di richiamo; il v1 si carica con i default (spec dell'editor §3).
 
 ## 7. Casi limite
 
@@ -95,13 +95,13 @@ Il modello NAM si carica come nello Stripper (spec dello Stripper §3), ma senza
 ## 9. Fuori scopo
 
 - Modalità seriale e switch serie/parallelo.
-- GUI custom.
+- GUI custom (rimossa dal fuori scopo il 2026-12-12: vedi la spec dell'editor).
 - Sidechain esterno.
 - Motori Opto, VCA e Bus dello Stripper.
 
 ## 10. Decisioni aperte
 
-- **Pacchetto di release (da decidere, 2026-12-10):** `tools/release/release.py pack` pretende in `Contents/Resources` i font del nastro, che un plugin senza editor non ha: così com'è rifiuta Doggystyle. Da decidere prima del primo tag `doggystyle-v*`.
+- **Pacchetto di release (risolta il 2026-12-12):** `tools/release/release.py pack` pretende in `Contents/Resources` i font del nastro, che ora il bundle di Doggystyle contiene (editor, `fairy_ui_add_tape_fonts`): il pacchetto `Doggystyle-0.1.0-linux.zip` (bundle, `LICENSE`, `THIRD_PARTY.md`, `LICENSES/`) si costruisce e i test di `tools/release` lo pretendono (accettato con font e licenze, rifiutato senza). Il primo tag `doggystyle-v*` resta all'utente, dopo le prove in host.
 - **Livello con tempi non di default (da valutare a orecchio, 2026-12-10):** la compensazione di Slap è statica; entro ±3 dB con attacco e rilascio di default, agli estremi dei tempi lo scarto misurato va da -1,2 a +5,2 dB (Thump: da -1,5 a +3,0 dB).
 - **OVERSAMPLING (proposto 2026-10-24, da decidere):** come in Happy Ending, impostazione OVERSAMPLING in BEHAVIOUR (Off / 2× / 4×, default 2×, filtri a fase lineare, latenza dichiarata e costante durante la riproduzione), applicata solo agli stadi non lineari di questo plugin: il ramo Slap (stile FET, fino a 20:1, attacchi da 0,02 ms); non lo stadio NAM.
 - **SET per la release (proposto 2026-10-24, da decidere):** lo schema comune di `docs/DESIGN_SYSTEM.md` ("Taratura guidata della release") applicato ai due rami: SET fa sentire solo il ramo che si sta tarando (Slap o Thump), lo schiaccia e blocca tutto tranne la sua Release. Da decidere se un SET per ramo o uno solo con la scelta del ramo.

@@ -1,6 +1,6 @@
 # Doggystyle: controls
 
-Doggystyle has no editor yet: these 15 parameters show up in the host's generic parameter list and can be automated.
+These are the 15 parameters of Doggystyle. The editor shows them as knobs, buttons and the Ratio faces (see the [README](../README.md#editor)); they also show up in the host's generic parameter list and can be automated.
 
 | Parameter | Range | Default | What it does |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Doggystyle has no editor yet: these 15 parameters show up in the host's generic 
 | Detector HP | 20 to 250 Hz | 80 Hz | High-pass (12 dB/oct) on the detectors of both branches only, never on the audio: keeps the kick or bass from pumping the whole group. |
 | Blend (Slap-Thump) | 0 to 100 % | 50 % | 0 % = Slap only, 100 % = Thump only, constant power. |
 | Mix | 0 to 100 % | 100 % | 0 % = dry (after Input), 100 % = compressed. |
-| NAM Bypass | Off / On | On | On = the NAM stage is skipped. |
+| NAM Bypass | Off / On | On | On = the NAM stage is skipped. On the panel it is the **IN** button of the NAM box, inverted (IN lit = Off). |
 | NAM Drive | 0 to 100 % | 30 % | How hard the signal is pushed into the model (0 to +20 dB), level compensated. |
 | Output | -12.0 to +12.0 dB | 0.0 dB | Last in the chain. |
 
@@ -25,7 +25,15 @@ default attack and release. Other time settings change how much gets through, an
 
 ## Loading a NAM model
 
-There is no file browser yet. Put a file called `doggystyle.json` **next to the plug-in binary**, inside the bundle:
+**From the panel.** Click the paper-tape strip in the NAM box: the model browser opens over the panel, with the folders
+you added (**FOLDERS...** on the back, under SETTINGS, NAM MODELS, adds, removes and lists them; they are kept for you in
+`Doggystyle.prefs`, not in the project). Pick a `.nam` file and press LOAD, then turn the **IN** button of the NAM box
+on. The strip shows the model name; `Loading...` while it loads; `No model`; or the error (for example a file that is not
+a NAM model). With an error or no model the NAM stage passes the signal through. The model path is saved with the
+project.
+
+**`doggystyle.json` (fallback, for hosts or setups without the editor).** Put a file called `doggystyle.json` **next to
+the plug-in binary**, inside the bundle:
 
 | System | Folder |
 |---|---|
@@ -39,7 +47,7 @@ There is no file browser yet. Put a file called `doggystyle.json` **next to the 
 
 - A relative path starts from the folder of `doggystyle.json`. On Windows write `/` or `\\` in the path.
 - The file is read when the plug-in is inserted. A missing or invalid file, or a model that does not exist, is ignored.
-- Then set **NAM Bypass** to Off.
+- Then set **NAM Bypass** to Off (the IN button of the NAM box on).
 - The model path is saved with the project and wins over `doggystyle.json` when the project is reopened. A project saved
-  without a model takes the one of `doggystyle.json`.
+  without a model takes the one of `doggystyle.json`. A model chosen on the panel replaces it for that project.
 - Replacing the bundle with a new build or download may remove the file: keep a copy.

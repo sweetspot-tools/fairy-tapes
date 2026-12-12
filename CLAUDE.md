@@ -58,6 +58,7 @@ Le regole visive condivise sono in **`docs/DESIGN_SYSTEM.md`** (pannello rack, l
 
 - Stato e decisioni di The Stripper: `docs/superpowers/specs/2026-10-09-the-stripper-completion-design.md` e `.../plans/2026-10-09-the-stripper-completion.md`.
 - Pillow Talk: `docs/superpowers/specs/2026-10-08-pillow-talk-design.md`; Doggystyle: `2026-10-09-doggystyle-design.md`.
+- Doggystyle, editor: spec `docs/superpowers/specs/2026-12-12-doggystyle-gui-design.md` (decisioni nel §12), piano `docs/superpowers/plans/2026-12-12-doggystyle-gui.md`, README `src/doggystyle/README.md`, preview `src/doggystyle/docs/mockups/doggystyle_rack.html`.
 - Deep Throat: spec `docs/superpowers/specs/2026-10-10-deep-throat-design.md`, piano `docs/superpowers/plans/2026-10-10-deep-throat.md`, README `src/deep-throat/README.md`; editor: spec `docs/superpowers/specs/2026-10-24-deep-throat-gui-design.md` (decisioni aperte nel §11), piano `docs/superpowers/plans/2026-10-24-deep-throat-gui.md`.
 - Hotline: spec `docs/superpowers/specs/2026-10-10-hotline-design.md`, piano `docs/superpowers/plans/2026-10-10-hotline.md`, README `src/hotline/README.md`.
 - Happy Ending (mastering): spec `docs/superpowers/specs/2026-10-21-happy-ending-design.md`, piano del motore audio `docs/superpowers/plans/2026-10-24-happy-ending.md`, piano dell'editor `docs/superpowers/plans/2026-10-31-happy-ending-editor.md` (scelte tecniche nel §13 della spec), README `src/happy-ending/README.md`, preview `src/happy-ending/docs/mockups/happy_ending_rack.html`.
