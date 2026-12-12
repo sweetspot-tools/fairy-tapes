@@ -79,7 +79,7 @@ else()
 endif()
 
 nam_drive_link(doggystyle)
-target_link_libraries(doggystyle PRIVATE gpu_nam hardware_emulation sdk ${CMAKE_DL_LIBS})
+target_link_libraries(doggystyle PRIVATE gpu_nam hardware_emulation sdk fairy_ui ${CMAKE_DL_LIBS})
 if(APPLE)
   target_link_libraries(doggystyle PRIVATE "-framework CoreFoundation")
   target_link_options(doggystyle PRIVATE
@@ -107,7 +107,7 @@ target_include_directories(doggystyle_tests PRIVATE
 target_compile_definitions(doggystyle_tests PRIVATE
   NAM_DRIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/nam_drive/tests/fixtures")
 nam_drive_link(doggystyle_tests)
-target_link_libraries(doggystyle_tests PRIVATE gpu_nam hardware_emulation ${CMAKE_DL_LIBS})
+target_link_libraries(doggystyle_tests PRIVATE gpu_nam hardware_emulation fairy_ui ${CMAKE_DL_LIBS})
 if(UNIX AND NOT APPLE)
   target_link_libraries(doggystyle_tests PRIVATE pthread)
 endif()
@@ -128,9 +128,24 @@ if(NOT WIN32)
   target_compile_definitions(doggystyle_module_test PRIVATE
     DOGGYSTYLE_MODULE="${DOGGYSTYLE_MODULE_PATH}"
     NAM_DRIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/nam_drive/tests/fixtures")
-  target_link_libraries(doggystyle_module_test PRIVATE base pluginterfaces ${CMAKE_DL_LIBS})
+  target_link_libraries(doggystyle_module_test PRIVATE base pluginterfaces fairy_ui ${CMAKE_DL_LIBS})
   set_target_properties(doggystyle_module_test PROPERTIES ENABLE_EXPORTS ON)
   add_dependencies(doggystyle_module_test doggystyle)   # it loads the built bundle
   add_test(NAME doggystyle_module_test COMMAND doggystyle_module_test)
   set_tests_properties(doggystyle_module_test PROPERTIES SKIP_RETURN_CODE 77)
+
+  # State v2 (decor, recall marks) and the Decor messages on the real module, with the SDK's minimal host classes
+  # (IHostApplication, IMessage); skipped when the module is absent.
+  add_executable(doggystyle_state_module_test tests/test_state_module.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+  target_include_directories(doggystyle_state_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(doggystyle_state_module_test PRIVATE DOGGYSTYLE_MODULE="${DOGGYSTYLE_MODULE_PATH}")
+  target_link_libraries(doggystyle_state_module_test PRIVATE pluginterfaces fairy_ui ${CMAKE_DL_LIBS})
+  add_dependencies(doggystyle_state_module_test doggystyle)   # it dlopens the built bundle
+  add_test(NAME doggystyle_state_module_test COMMAND doggystyle_state_module_test)
+  set_tests_properties(doggystyle_state_module_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()

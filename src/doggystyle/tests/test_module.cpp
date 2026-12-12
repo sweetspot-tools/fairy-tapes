@@ -116,6 +116,14 @@ using ExitFn = bool (*)();
 using FactoryFn = IPluginFactory* (*)();
 
 /// A component of the module, set up and active at 48 kHz.
+void writeStateTo(MemoryStream& s, const PluginState& st) {
+  std::vector<uint8_t> bytes;
+  serializeState(st, bytes);
+  Steinberg::int32 n = 0;
+  CHECK(s.write(bytes.data(), static_cast<Steinberg::int32>(bytes.size()), &n) == kResultOk);
+  s.seek(0, IBStream::kIBSeekSet, nullptr);
+}
+
 struct Plug {
   IComponent* comp = nullptr;
   IAudioProcessor* proc = nullptr;
@@ -160,16 +168,14 @@ struct Plug {
     MemoryStream s;
     CHECK(comp->getState(&s) == kResultOk);
     s.seek(0, IBStream::kIBSeekSet, nullptr);
-    IBStreamer streamer(&s, kLittleEndian);
     PluginState st{};
-    CHECK(readState(streamer, st));
+    defaultState(st);
+    CHECK(deserializeState(reinterpret_cast<const uint8_t*>(s.getData()), static_cast<size_t>(s.getSize()), st));
     return st;
   }
   tresult load(const PluginState& st) {
     MemoryStream s;
-    IBStreamer streamer(&s, kLittleEndian);
-    CHECK(writeState(streamer, st));
-    s.seek(0, IBStream::kIBSeekSet, nullptr);
+    writeStateTo(s, st);
     return comp->setState(&s);
   }
 };
@@ -257,12 +263,10 @@ void checkController(IPluginFactory* f) {
   CHECK(ctl->createView(ViewType::kEditor) == nullptr);   // no editor: the host's parameter list
 
   PluginState st{};
-  fillDefaultParams(st.params);
+  defaultState(st);
   st.params[kBlend] = 0.9;
   MemoryStream s;
-  IBStreamer streamer(&s, kLittleEndian);
-  CHECK(writeState(streamer, st));
-  s.seek(0, IBStream::kIBSeekSet, nullptr);
+  writeStateTo(s, st);
   CHECK(ctl->setComponentState(&s) == kResultOk);
   CHECK(std::fabs(ctl->getParamNormalized(kBlend) - 0.9) < 1e-9);
   CHECK(ctl->terminate() == kResultOk);
@@ -315,7 +319,7 @@ void checkProcessor(IPluginFactory* f) {
   CHECK(!differs(p.run(in), in));
 
   PluginState st{};
-  fillDefaultParams(st.params);
+  defaultState(st);
   st.params[kBlend] = 0.2;
   st.modelPath = "/nowhere/\xC3\xA8.nam";
   CHECK(p.load(st) == kResultOk);

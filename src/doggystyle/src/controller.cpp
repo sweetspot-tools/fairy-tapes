@@ -1,6 +1,8 @@
 #include "controller.h"
 #include "params.h"
+#include "messages.h"
 #include "state.h"
+#include "state_stream.h"
 #include "base/source/fstreamer.h"
 #include "public.sdk/source/vst/vstparameters.h"
 #include <cstdio>
@@ -129,15 +131,84 @@ Steinberg::tresult PLUGIN_API Controller::setParamNormalized(Steinberg::Vst::Par
 }
 
 Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream* state) {
-  if (!state)
+  std::vector<uint8_t> bytes;
+  if (!readStateBytes(state, bytes))
     return Steinberg::kResultFalse;
-  Steinberg::IBStreamer streamer(state, kLittleEndian);
   PluginState st;
-  if (!readState(streamer, st))
+  defaultState(st);
+  if (!deserializeState(bytes.data(), bytes.size(), st))
     return Steinberg::kResultFalse;
+  applyRecallOnLoad(st);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
   for (int i = 0; i < kNumParams; ++i)
     setParamNormalized(static_cast<Steinberg::Vst::ParamID>(i), st.params[i]);
+  bool generated = false;
+  Decor copy;
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    // No seed in the state (v1 or 0): keep the one already known (usually the processor's, sent from its setState);
+    // with none, generate one and tell the processor.
+    if (st.decor.seed == 0) st.decor.seed = decor_.seed;
+    generated = ensureSeed(st.decor);
+    decor_ = std::move(st.decor);
+    copy = decor_;
+  }
+  ++decorRevision_;
+  if (generated) sendDecor(copy);
   return Steinberg::kResultOk;
+}
+
+Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* message) {
+  Decor d;
+  if (!decodeDecorMessage(message, d))
+    return EditController::notify(message);
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    if (d.seed == 0) d.seed = decor_.seed;
+    decor_ = std::move(d);
+  }
+  ++decorRevision_;
+  return Steinberg::kResultOk;
+}
+
+Decor Controller::decor() {
+  bool generated = false;
+  Decor copy;
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    generated = ensureSeed(decor_);
+    copy = decor_;
+  }
+  if (generated) {
+    ++decorRevision_;
+    sendDecor(copy);
+  }
+  return copy;
+}
+
+void Controller::editDecor(Decor d) {
+  sanitizeDecor(d);
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    if (d.seed == 0) d.seed = decor_.seed;
+    ensureSeed(d);
+    decor_ = d;
+  }
+  ++decorRevision_;
+  sendDecor(d);
+  // Not a parameter: tell the host the project changed so the new decor gets saved.
+  if (Steinberg::FUnknownPtr<Steinberg::Vst::IComponentHandler2> handler2{componentHandler})
+    handler2->setDirty(true);
+}
+
+void Controller::sendDecor(const Decor& d) {
+  if (!getPeer())
+    return;
+  Steinberg::Vst::IMessage* msg = allocateMessage();
+  if (!msg)
+    return;
+  encodeDecorMessage(msg, d);
+  sendMessage(msg);
+  msg->release();
 }
 
 } // namespace FairyTapes::Doggystyle

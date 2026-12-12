@@ -1,6 +1,8 @@
 #include "processor.h"
 #include "model_config.h"
+#include "messages.h"
 #include "state.h"
+#include "state_stream.h"
 #include "base/source/fstreamer.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include <algorithm>
@@ -13,6 +15,7 @@ namespace FairyTapes::Doggystyle {
 Processor::Processor() {
   setControllerClass(kControllerUID);
   fillDefaultParams(params_);
+  ensureSeed(decor_);   // a fresh instance saves a seed with its first getState
 }
 
 Steinberg::tresult PLUGIN_API Processor::initialize(Steinberg::FUnknown* context) {
@@ -198,25 +201,75 @@ Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& da
 }
 
 Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
-  if (!state)
+  std::vector<uint8_t> bytes;
+  if (!readStateBytes(state, bytes))
     return Steinberg::kResultFalse;
-  Steinberg::IBStreamer streamer(state, kLittleEndian);
   PluginState st;
-  if (!readState(streamer, st))
+  defaultState(st);
+  if (!deserializeState(bytes.data(), bytes.size(), st))
     return Steinberg::kResultFalse;
+  ensureSeed(st.decor);   // v1 or seed 0: a new seed, saved by the next getState
+  applyRecallOnLoad(st);  // RECALL MARKS Auto: the values just loaded (the controller does the same with its copy)
   std::copy(st.params, st.params + kNumParams, params_);
   requestModel(st.modelPath.empty() ? configModel_ : st.modelPath);
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    decor_ = std::move(st.decor);
+  }
+  sendDecor();
   return Steinberg::kResultOk;
 }
 
 Steinberg::tresult PLUGIN_API Processor::getState(Steinberg::IBStream* state) {
   if (!state)
     return Steinberg::kResultFalse;
-  Steinberg::IBStreamer streamer(state, kLittleEndian);
   PluginState st;
   std::copy(params_, params_ + kNumParams, st.params);
   st.modelPath = modelPath_;
-  return writeState(streamer, st) ? Steinberg::kResultOk : Steinberg::kResultFalse;
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    st.decor = decor_;
+  }
+  std::vector<uint8_t> bytes;
+  serializeState(st, bytes);
+  Steinberg::int32 written = 0;
+  if (state->write(bytes.data(), static_cast<Steinberg::int32>(bytes.size()), &written) != Steinberg::kResultOk ||
+      written != static_cast<Steinberg::int32>(bytes.size()))
+    return Steinberg::kResultFalse;
+  return Steinberg::kResultOk;
+}
+
+void Processor::sendDecor() {
+  if (!getPeer())
+    return;
+  Steinberg::Vst::IMessage* msg = allocateMessage();
+  if (!msg)
+    return;
+  Decor d;
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    d = decor_;
+  }
+  encodeDecorMessage(msg, d);
+  sendMessage(msg);
+  msg->release();
+}
+
+Steinberg::tresult PLUGIN_API Processor::connect(Steinberg::Vst::IConnectionPoint* other) {
+  const auto r = AudioEffect::connect(other);
+  sendDecor();   // the controller learns the seed of this instance
+  return r;
+}
+
+Steinberg::tresult PLUGIN_API Processor::notify(Steinberg::Vst::IMessage* message) {
+  Decor d;
+  if (decodeDecorMessage(message, d)) {   // an editor edit, or the seed the controller had to generate
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    if (d.seed == 0) d.seed = decor_.seed;   // never clears the seed
+    decor_ = std::move(d);
+    return Steinberg::kResultOk;
+  }
+  return AudioEffect::notify(message);
 }
 
 } // namespace FairyTapes::Doggystyle

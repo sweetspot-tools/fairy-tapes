@@ -116,13 +116,13 @@
 - `messages.h`: `kMsgDecor = "Decor"`, `encodeDecorMessage(Msg*, const Decor&)`, `decodeDecorMessage(Msg*, Decor&)`. `state_stream.h`: `readStateBytes(IBStream*, std::vector<uint8_t>&)`.
 - Processor / Controller (come Hotline): `ensureSeed` in costruzione, `setState`/`getState` col v2, `connect` e `notify` per il messaggio, `sendDecor`; controller `decor()`, `editDecor(Decor)` (che chiama `setDirty(true)`), `decorRevision()`.
 
-- [ ] **Step 1: Test che falliscono** (`test_doggystyle.cpp`, con le macro esistenti): `test_state_v1_loads_with_default_decor`, `test_state_v2_roundtrip` (parametri, percorso non ASCII, seme, angoli, testi, segni), `test_state_rejects_bad_recall_flag`, `test_state_rejects_truncated`, `test_state_sanitizes_angles_and_texts`, `test_ensure_seed_never_zero`, `test_decor_message_roundtrip_and_oversize_rejected`, `test_apply_recall_on_load_auto_marks_loaded_values`.
-- [ ] **Step 2: `test_state_module.cpp`** (classi host dell'SDK come `hotline_state_module_test`): `test_set_state_v1_then_get_state_is_v2_with_seed`, `test_decor_message_reaches_controller`. Target `doggystyle_state_module_test` (SKIP 77, dipende da `doggystyle`).
+- [x] **Step 1: Test che falliscono** (`test_doggystyle.cpp`, con le macro esistenti): `test_state_v1_loads_with_default_decor`, `test_state_v2_roundtrip` (parametri, percorso non ASCII, seme, angoli, testi, segni), `test_state_rejects_bad_recall_flag`, `test_state_rejects_truncated`, `test_state_sanitizes_angles_and_texts`, `test_ensure_seed_never_zero`, `test_decor_message_roundtrip_and_oversize_rejected`, `test_apply_recall_on_load_auto_marks_loaded_values`.
+- [x] **Step 2: `test_state_module.cpp`** (classi host dell'SDK come `hotline_state_module_test`): `test_set_state_v1_then_get_state_is_v2_with_seed`, `test_decor_message_reaches_controller`. Target `doggystyle_state_module_test` (SKIP 77, dipende da `doggystyle`).
   Run: `cmake --build <scratch>/build --target doggystyle_tests doggystyle_state_module_test doggystyle && ctest -R doggystyle --output-on-failure`
   Expected: FAIL.
-- [ ] **Step 3: Implementare** secondo le Interfaces; i test di stato v1 esistenti restano verdi (il v1 si legge ancora).
-- [ ] **Step 4: Eseguire.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(doggystyle): state v2 with decor and recall marks, Decor message`.
+- [x] **Step 3: Implementare** secondo le Interfaces; i test di stato v1 esistenti restano verdi (il v1 si legge ancora).
+- [x] **Step 4: Eseguire.** Expected: PASS.
+- [x] **Step 5: Commit** `feat(doggystyle): state v2 with decor and recall marks, Decor message`.
 
 ---
 

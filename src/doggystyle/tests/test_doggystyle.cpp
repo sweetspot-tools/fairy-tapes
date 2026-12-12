@@ -7,6 +7,7 @@
 #include "chain.h"
 #include "display.h"
 #include "model_config.h"
+#include "messages.h"
 #include "state.h"
 #include "dsp/detector_hp.h"
 #include "dsp/slap_comp.h"
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <new>
 #include <string>
 #include <tuple>
@@ -581,61 +583,258 @@ void test_readModelConfig_missing_file() {
 
 // ---- state ----
 
-struct MemStream {
-  std::vector<unsigned char> buf;
-  std::size_t pos = 0;
-  bool writeInt32(std::int32_t v) { put(&v, sizeof v); return true; }
-  bool writeDouble(double v) { put(&v, sizeof v); return true; }
-  long long writeRaw(const void* p, std::int32_t n) { put(p, static_cast<std::size_t>(n)); return n; }
-  bool readInt32(std::int32_t& v) { return take(&v, sizeof v); }
-  bool readDouble(double& v) { return take(&v, sizeof v); }
-  long long readRaw(void* p, std::int32_t n) { return take(p, static_cast<std::size_t>(n)) ? n : 0; }
-  void put(const void* p, std::size_t n) { const auto* c = static_cast<const unsigned char*>(p); buf.insert(buf.end(), c, c + n); }
-  bool take(void* p, std::size_t n) { if (pos + n > buf.size()) return false; std::memcpy(p, buf.data() + pos, n); pos += n; return true; }
-};
+using Bytes = std::vector<std::uint8_t>;
 
-void test_state_roundtrip() {
-  PluginState in;
-  for (int i = 0; i < kNumParams; ++i) in.params[i] = (i + 1) / 20.0;
-  in.modelPath = "/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC/amp.nam";   // non-ASCII UTF-8
-  MemStream s;
-  ASSERT_TRUE(writeState(s, in));
-  ASSERT_TRUE(s.buf.size() == 4 + kNumParams * 8 + 4 + in.modelPath.size());
+// A v1 blob built by hand (what the plug-in saved before the editor): version, parameters, path length + path.
+Bytes v1Bytes(const double* p, const std::string& path = {}) {
+  Bytes out;
+  detail::putLE(out, 1u, 4);
+  for (int i = 0; i < kNumParams; ++i) {
+    std::uint64_t bits;
+    std::memcpy(&bits, &p[i], sizeof bits);
+    detail::putLE(out, bits, 8);
+  }
+  detail::putLE(out, static_cast<std::uint32_t>(path.size()), 4);
+  out.insert(out.end(), path.begin(), path.end());
+  return out;
+}
+
+PluginState sampleState() {
+  PluginState s;
+  defaultState(s);
+  for (int i = 0; i < kNumParams; ++i) s.params[i] = (i + 1) / 20.0;
+  s.modelPath = "/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC/amp.nam";   // non-ASCII UTF-8
+  s.decor.seed = 0xCAFEBABEu;
+  s.decor.screwAngles[0] = 12.5f;
+  s.decor.screwAngles[3] = 359.f;
+  s.decor.tapeTexts = {"SLAP", "thump 2"};
+  s.decor.behaviour.recallMode = 1;
+  s.decor.recall.valid = true;
+  for (int i = 0; i < kNumParams; ++i) s.decor.recall.values[i] = 1.0 - (i + 1) / 20.0;
+  return s;
+}
+
+void test_state_v1_loads_with_default_decor() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kMix] = 0.3;
+  const Bytes v1 = v1Bytes(p, "amp.nam");
   PluginState out;
-  ASSERT_TRUE(readState(s, out));
+  defaultState(out);
+  ASSERT_TRUE(deserializeState(v1.data(), v1.size(), out));
+  ASSERT_TRUE(out.params[kMix] == 0.3);
+  ASSERT_TRUE(out.modelPath == "amp.nam");
+  ASSERT_TRUE(out.decor.seed == 0);
+  for (float a : out.decor.screwAngles) ASSERT_TRUE(a == 0.f);
+  ASSERT_TRUE(out.decor.tapeTexts.empty());
+  ASSERT_TRUE(out.decor.behaviour.recallMode == 0);
+  ASSERT_TRUE(!out.decor.recall.valid);
+  // v1 without model, and a non-finite parameter that takes its default.
+  p[kInput] = std::nan("");
+  const Bytes v1b = v1Bytes(p);
+  ASSERT_TRUE(deserializeState(v1b.data(), v1b.size(), out));
+  ASSERT_TRUE(out.modelPath.empty() && out.params[kInput] == kDefaultInput);
+}
+
+void test_state_v2_roundtrip() {
+  const PluginState in = sampleState();
+  Bytes b;
+  serializeState(in, b);
+  ASSERT_TRUE(b.size() <= kMaxStateBytes);
+  PluginState out;
+  defaultState(out);
+  ASSERT_TRUE(deserializeState(b.data(), b.size(), out));
   for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(out.params[i] == in.params[i]);
   ASSERT_TRUE(out.modelPath == in.modelPath);
+  ASSERT_TRUE(out.decor.seed == in.decor.seed);
+  for (int i = 0; i < kNumScrews; ++i) ASSERT_TRUE(out.decor.screwAngles[i] == in.decor.screwAngles[i]);
+  ASSERT_TRUE(out.decor.tapeTexts == in.decor.tapeTexts);
+  ASSERT_TRUE(out.decor.behaviour.recallMode == 1);
+  ASSERT_TRUE(out.decor.recall.valid);
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(out.decor.recall.values[i] == in.decor.recall.values[i]);
+  // The prefix is the v1 layout with version 2.
+  ASSERT_TRUE(detail::getLE(b.data(), 4) == 2);
+  ASSERT_TRUE(detail::getLE(b.data() + 4 + 8 * kNumParams, 4) == in.modelPath.size());
 }
 
-void test_state_unknown_version_rejected() {
-  for (std::int32_t version : {0, kStateVersion + 1, -1}) {
-    MemStream s;
-    s.writeInt32(version);
-    for (int i = 0; i < kNumParams; ++i) s.writeDouble(0.5);
-    s.writeInt32(0);
-    PluginState out;
-    ASSERT_TRUE(!readState(s, out));
-  }
-}
-
-void test_state_truncated_or_corrupt_rejected() {
-  PluginState in;
-  fillDefaultParams(in.params);
-  in.modelPath = "amp.nam";
-  MemStream full;
-  ASSERT_TRUE(writeState(full, in));
-  for (std::size_t len : {std::size_t(2), std::size_t(20), full.buf.size() - 1}) {
-    MemStream s;
-    s.buf.assign(full.buf.begin(), full.buf.begin() + static_cast<std::ptrdiff_t>(len));
-    PluginState out;
-    ASSERT_TRUE(!readState(s, out));
-  }
-  MemStream huge;
-  huge.writeInt32(kStateVersion);
-  for (int i = 0; i < kNumParams; ++i) huge.writeDouble(0.5);
-  huge.writeInt32(1 << 30);
+void test_state_rejects_bad_recall_flag() {
+  PluginState in = sampleState();
+  Bytes b;
+  serializeState(in, b);
+  // The flag sits after the model path, the decor head, the texts and the mode.
+  std::size_t pos = 4 + 8 * kNumParams + 4 + in.modelPath.size() + 4 + 16 + 4;
+  for (const auto& t : in.decor.tapeTexts) pos += 4 + t.size();
+  pos += 4;   // mode
+  ASSERT_TRUE(detail::getLE(b.data() + pos, 4) == 1);
   PluginState out;
-  ASSERT_TRUE(!readState(huge, out));
+  defaultState(out);
+  for (std::uint32_t flag : {2u, 0xFFFFFFFFu}) {
+    Bytes bad = b;
+    for (int k = 0; k < 4; ++k) bad[pos + k] = static_cast<std::uint8_t>(flag >> (8 * k));
+    ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out));
+  }
+  Bytes zero = b;
+  for (int k = 0; k < 4; ++k) zero[pos + k] = 0;
+  ASSERT_TRUE(deserializeState(zero.data(), zero.size(), out));
+  ASSERT_TRUE(!out.decor.recall.valid && out.decor.recall.values[0] == 0.0);
+}
+
+void test_state_rejects_truncated() {
+  const PluginState in = sampleState();
+  Bytes full;
+  serializeState(in, full);
+  PluginState out;
+  defaultState(out);
+  out.params[kMix] = 0.123;
+  for (std::size_t len = 0; len < full.size(); ++len) {
+    ASSERT_TRUE(!deserializeState(full.data(), len, out));   // every cut v2 blob is refused
+  }
+  ASSERT_TRUE(out.params[kMix] == 0.123);   // untouched
+  ASSERT_TRUE(!deserializeState(nullptr, 10, out));
+  // Unknown versions and an oversized model path.
+  for (std::uint32_t version : {0u, 3u, 0xFFFFFFFFu}) {
+    Bytes bad = full;
+    for (int k = 0; k < 4; ++k) bad[k] = static_cast<std::uint8_t>(version >> (8 * k));
+    ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out));
+  }
+  double p[kNumParams];
+  fillDefaultParams(p);
+  Bytes huge = v1Bytes(p);
+  huge.resize(huge.size() - 4);
+  detail::putLE(huge, static_cast<std::uint32_t>(kMaxModelPathBytes) + 1, 4);
+  huge.insert(huge.end(), static_cast<std::size_t>(kMaxModelPathBytes) + 1, 'a');
+  ASSERT_TRUE(!deserializeState(huge.data(), huge.size(), out));
+  // A path of exactly the limit is accepted; a longer one is not saved.
+  PluginState longPath = in;
+  longPath.modelPath.assign(static_cast<std::size_t>(kMaxModelPathBytes) + 1, 'a');
+  Bytes lb;
+  serializeState(longPath, lb);
+  ASSERT_TRUE(deserializeState(lb.data(), lb.size(), out) && out.modelPath.empty());
+  longPath.modelPath.assign(static_cast<std::size_t>(kMaxModelPathBytes), 'a');
+  serializeState(longPath, lb);
+  ASSERT_TRUE(lb.size() <= kMaxStateBytes);
+  ASSERT_TRUE(deserializeState(lb.data(), lb.size(), out) && out.modelPath.size() == static_cast<std::size_t>(kMaxModelPathBytes));
+}
+
+void test_state_sanitizes_angles_and_texts() {
+  PluginState in = sampleState();
+  in.decor.screwAngles[0] = 400.f;
+  in.decor.screwAngles[1] = -90.f;
+  in.decor.screwAngles[2] = std::numeric_limits<float>::infinity();
+  in.decor.screwAngles[3] = std::nanf("");
+  in.decor.tapeTexts = {"  a very long tape text indeed  ", "caf\xC3\xA9", "ok", "", "e", "f", "g", "h"};
+  in.decor.behaviour.recallMode = 7;
+  in.decor.recall.values[2] = std::nan("");
+  in.decor.recall.values[3] = 5.0;
+  Bytes b;
+  serializeState(in, b);   // sanitized on write ...
+  PluginState out;
+  defaultState(out);
+  ASSERT_TRUE(deserializeState(b.data(), b.size(), out));
+  ASSERT_TRUE(out.decor.screwAngles[0] == 40.f && out.decor.screwAngles[1] == 270.f);
+  ASSERT_TRUE(out.decor.screwAngles[2] == 0.f && out.decor.screwAngles[3] == 0.f);
+  ASSERT_TRUE(out.decor.tapeTexts.size() == static_cast<std::size_t>(kMaxTapeTexts));
+  for (const auto& t : out.decor.tapeTexts) {
+    ASSERT_TRUE(t.size() <= static_cast<std::size_t>(kMaxTapeChars));
+    for (char c : t) ASSERT_TRUE(c >= 0x20 && c <= 0x7E);
+  }
+  ASSERT_TRUE(out.decor.tapeTexts[0] == "a very long ta");
+  ASSERT_TRUE(out.decor.behaviour.recallMode == 0);
+  ASSERT_TRUE(out.decor.recall.values[2] == out.params[2] && out.decor.recall.values[3] == 1.0);
+  // ... and on read: hand-made bytes with an out-of-range angle and a text of non-ASCII bytes.
+  Decor d;
+  d.screwAngles[0] = 725.f;
+  d.tapeTexts = {"x"};
+  std::vector<std::uint8_t> raw;
+  serializeDecor(d, raw);
+  const float huge = 1e30f;   // the first angle (float32 LE), finite but far out of range
+  std::memcpy(&raw[4], &huge, sizeof huge);
+  Decor back;
+  ASSERT_TRUE(deserializeDecor(raw.data(), raw.size(), back));
+  ASSERT_TRUE(std::isfinite(back.screwAngles[0]) && back.screwAngles[0] >= 0.f && back.screwAngles[0] < 360.f);
+}
+
+void test_ensure_seed_never_zero() {
+  Decor d;
+  ASSERT_TRUE(ensureSeed(d, [] { return 0u; }));
+  ASSERT_TRUE(d.seed != 0);
+  const std::uint32_t kept = d.seed;
+  ASSERT_TRUE(!ensureSeed(d, [] { return 5u; }) && d.seed == kept);
+  for (int i = 0; i < 50; ++i) {
+    Decor f;
+    ASSERT_TRUE(ensureSeed(f) && f.seed != 0);
+    ASSERT_TRUE(newRandomSeed() != 0);
+  }
+}
+
+// A message with the surface the real IMessage has (setMessageID/getMessageID/getAttributes with setBinary/getBinary).
+struct FakeMessage {
+  struct Attrs {
+    std::string name;
+    Bytes blob;
+    bool has = false;
+    int setBinary(const char* id, const void* data, unsigned size) {
+      name = id;
+      blob.assign(static_cast<const std::uint8_t*>(data), static_cast<const std::uint8_t*>(data) + size);
+      has = true;
+      return 0;
+    }
+    int getBinary(const char* id, const void*& data, unsigned& size) {
+      if (!has || name != id) return 1;
+      data = blob.data();
+      size = static_cast<unsigned>(blob.size());
+      return 0;
+    }
+  } attrs;
+  std::string id;
+  void setMessageID(const char* s) { id = s; }
+  const char* getMessageID() { return id.c_str(); }
+  Attrs* getAttributes() { return &attrs; }
+};
+
+void test_decor_message_roundtrip_and_oversize_rejected() {
+  const Decor in = sampleState().decor;
+  FakeMessage m;
+  encodeDecorMessage(&m, in);
+  ASSERT_TRUE(m.id == kMsgDecor && std::string(kMsgDecor) == "Decor");
+  Decor out;
+  ASSERT_TRUE(decodeDecorMessage(&m, out));
+  ASSERT_TRUE(out.seed == in.seed && out.tapeTexts == in.tapeTexts && out.recall.valid);
+  ASSERT_TRUE(out.screwAngles[0] == 12.5f && out.behaviour.recallMode == 1);
+  // Another message, a missing attribute, an oversized or a truncated blob.
+  FakeMessage other = m;
+  other.id = "Other";
+  Decor untouched;
+  untouched.seed = 77;
+  ASSERT_TRUE(!decodeDecorMessage(&other, untouched) && untouched.seed == 77);
+  FakeMessage none;
+  none.id = kMsgDecor;
+  ASSERT_TRUE(!decodeDecorMessage(&none, untouched));
+  FakeMessage big = m;
+  big.attrs.blob.assign(kMaxStateBytes + 1, 0);
+  ASSERT_TRUE(!decodeDecorMessage(&big, untouched) && untouched.seed == 77);
+  FakeMessage cut = m;
+  cut.attrs.blob.resize(cut.attrs.blob.size() - 1);
+  ASSERT_TRUE(!decodeDecorMessage(&cut, untouched) && untouched.seed == 77);
+  ASSERT_TRUE(!decodeDecorMessage(static_cast<FakeMessage*>(nullptr), untouched));
+}
+
+void test_apply_recall_on_load_auto_marks_loaded_values() {
+  PluginState s = sampleState();
+  s.decor.behaviour.recallMode = 0;   // Auto: the loaded values become the marks
+  applyRecallOnLoad(s);
+  ASSERT_TRUE(s.decor.recall.valid);
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(s.decor.recall.values[i] == s.params[i]);
+  PluginState m = sampleState();
+  m.decor.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  const auto saved = m.decor.recall.values;
+  applyRecallOnLoad(m);
+  ASSERT_TRUE(m.decor.recall.valid && m.decor.recall.values == saved);
+  PluginState none;   // Manual without marks: still none
+  defaultState(none);
+  none.decor.behaviour.recallMode = 1;
+  applyRecallOnLoad(none);
+  ASSERT_TRUE(!none.decor.recall.valid);
 }
 
 // ---- chain ----
@@ -1057,9 +1256,14 @@ int main() {
   RUN_TEST(test_readModelConfig_missing_key);
   RUN_TEST(test_readModelConfig_malformed_json);
   RUN_TEST(test_readModelConfig_missing_file);
-  RUN_TEST(test_state_roundtrip);
-  RUN_TEST(test_state_unknown_version_rejected);
-  RUN_TEST(test_state_truncated_or_corrupt_rejected);
+  RUN_TEST(test_state_v1_loads_with_default_decor);
+  RUN_TEST(test_state_v2_roundtrip);
+  RUN_TEST(test_state_rejects_bad_recall_flag);
+  RUN_TEST(test_state_rejects_truncated);
+  RUN_TEST(test_state_sanitizes_angles_and_texts);
+  RUN_TEST(test_ensure_seed_never_zero);
+  RUN_TEST(test_decor_message_roundtrip_and_oversize_rejected);
+  RUN_TEST(test_apply_recall_on_load_auto_marks_loaded_values);
   RUN_TEST(test_params_to_parallel_params_mapping);
   RUN_TEST(test_chain_nam_bypassed_is_transparent);
   RUN_TEST(test_chain_runs_the_loaded_model_only_when_nam_is_on);
