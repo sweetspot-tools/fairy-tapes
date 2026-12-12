@@ -19,7 +19,7 @@ public:
   void setDetectorHpHz(float hz) { detector_.setCutoffHz(hz); }
   void process(float* left, float* right, int numSamples);   // in place; 0 samples = no-op
   void reset();
-  /// Largest gain reduction (dB, >= 0, before make-up) since the last call; starts over from 0.
+  /// Largest gain reduction (dB, >= 0, before make-up) since the last call; starts over from 0. Audio thread only.
   float takeMaxReductionDb() { const float r = maxReductionDb_; maxReductionDb_ = 0.0f; return r; }
 
 private:

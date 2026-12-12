@@ -36,7 +36,7 @@ public:
   void setParams(const ParallelParams& params);
   void process(float* left, float* right, int numSamples);   // in place; 0 samples = no-op; never allocates
   void reset();
-  /// The largest reduction of each branch since the last call (before the blend); starts over from 0.
+  /// The largest reduction of each branch since the last call (before the blend); starts over from 0. Audio thread only.
   BranchReduction takeReductionDb() { return {slap_.takeMaxReductionDb(), thump_.takeMaxReductionDb()}; }
 
 private:

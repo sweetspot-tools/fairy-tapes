@@ -740,17 +740,48 @@ std::uint64_t checksumOf(const std::vector<float>& x) {
   return h;
 }
 
-void test_output_unchanged_by_reduction_readout() {
-  double p[kNumParams];
-  fillDefaultParams(p);
-  p[kSlapAmount] = p[kThumpAmount] = 0.8;
+/// The signal of the two checks below: noise at -12 dBFS RMS plus clicks, 2 s.
+std::vector<float> readoutSignal() {
   auto in = pinkNoise(-12.0, 2.0);
   const auto hits = clicks(-6.0, 2.0);
   for (std::size_t i = 0; i < in.size(); ++i) in[i] += hits[i];
+  return in;
+}
+
+void fillReadoutParams(double* p) {
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 0.8;
+}
+
+#if defined(__linux__) && defined(__GNUC__)
+// The golden value was recorded on Linux/GCC before the readout existed: float results may differ by a bit on other
+// compilers and platforms, so the exact hash is only checked here.
+void test_output_matches_recorded_golden_linux_gcc() {
+  double p[kNumParams];
+  fillReadoutParams(p);
   Chain c;
-  const auto out = run(prepared(c, p), in);
+  const auto out = run(prepared(c, p), readoutSignal());
   constexpr std::uint64_t kExpected = 15711433388885466781ull;
   ASSERT_TRUE(checksumOf(out) == kExpected);
+}
+#endif
+
+void test_output_unchanged_by_reduction_readout() {
+  double p[kNumParams];
+  fillReadoutParams(p);
+  const auto in = readoutSignal();
+  Chain plain, read;
+  prepared(plain, p);
+  prepared(read, p);
+  std::vector<float> a = in, ar = in, b = in, br = in;
+  for (std::size_t off = 0; off < a.size(); off += kBlock) {
+    const int n = static_cast<int>(std::min<std::size_t>(kBlock, a.size() - off));
+    plain.process(a.data() + off, ar.data() + off, n);
+    read.process(b.data() + off, br.data() + off, n);
+    read.takeReductionDb();
+  }
+  ASSERT_TRUE(std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+  ASSERT_TRUE(std::memcmp(ar.data(), br.data(), ar.size() * sizeof(float)) == 0);
 }
 
 double reductionOf(double amount, BranchReduction* out = nullptr) {
@@ -928,6 +959,9 @@ int main() {
   RUN_TEST(test_chain_gains_and_bypass);
   RUN_TEST(test_parameter_jumps_do_not_click);
   RUN_TEST(test_chain_survives_non_finite_and_absurd_input);
+#if defined(__linux__) && defined(__GNUC__)
+  RUN_TEST(test_output_matches_recorded_golden_linux_gcc);
+#endif
   RUN_TEST(test_output_unchanged_by_reduction_readout);
   RUN_TEST(test_reduction_zero_on_silence);
   RUN_TEST(test_reduction_grows_with_amount);

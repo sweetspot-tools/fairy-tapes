@@ -23,7 +23,7 @@ public:
   void setParams(const double* params);
   void process(float* left, float* right, int numSamples);   // in place; never allocates
 
-  /// The largest reduction of each branch since the last call; starts over from 0.
+  /// The largest reduction of each branch since the last call; starts over from 0. Audio thread only.
   BranchReduction takeReductionDb() { return parallel_.takeReductionDb(); }
 
   Shared::DSP::NamDrive& nam() { return nam_; }
