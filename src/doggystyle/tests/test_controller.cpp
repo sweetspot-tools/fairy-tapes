@@ -224,8 +224,8 @@ void test_controller_model_state_follows_status() {
 void test_controller_request_model_load_sends_and_marks_loading() {
   Controller c;
   CHECK(c.initialize(&g_host) == kResultOk);
-  c.requestModelLoad("/a/b.nam");   // no peer yet: remembered, nothing to crash on
-  CHECK(c.modelPath() == "/a/b.nam" && c.modelState() == 1);
+  c.requestModelLoad("/a/b.nam");   // no peer yet: remembered, but never "loading" (nothing was sent)
+  CHECK(c.modelPath() == "/a/b.nam" && c.modelState() == 0);
   Peer peer;
   CHECK(c.connect(&peer) == kResultOk);
   CHECK(sendStatus(c, ModelStatus{3, "", "boom", false}) == kResultOk);
@@ -238,6 +238,22 @@ void test_controller_request_model_load_sends_and_marks_loading() {
   c.requestModelLoad("");   // unload
   CHECK(c.modelPath().empty() && c.modelState() == 0 && c.modelName().empty());
   CHECK(peer.loads.size() == 2 && peer.loads[1].empty());
+  c.disconnect(&peer);
+  c.terminate();
+}
+
+void test_controller_overlong_path_shows_error_and_sends_nothing() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  Peer peer;
+  CHECK(c.connect(&peer) == kResultOk);
+  c.requestModelLoad("/ok.nam");
+  CHECK(peer.loads.size() == 1 && c.modelState() == 1);
+  c.requestModelLoad("/" + std::string(kMaxMessageString, 'a') + ".nam");
+  CHECK(c.modelState() == 3 && !c.modelError().empty() && c.modelName().empty() && !c.modelGpu());
+  CHECK(peer.loads.size() == 1 && c.modelPath() == "/ok.nam");   // nothing sent, the processor keeps its model
+  c.requestModelLoad("/again.nam");   // a later valid load works and clears the error
+  CHECK(peer.loads.size() == 2 && peer.loads[1] == "/again.nam" && c.modelState() == 1 && c.modelError().empty());
   c.disconnect(&peer);
   c.terminate();
 }
@@ -292,6 +308,7 @@ int main() {
   test_decor_generates_seed_once_and_sends_it();
   test_controller_model_state_follows_status();
   test_controller_request_model_load_sends_and_marks_loading();
+  test_controller_overlong_path_shows_error_and_sends_nothing();
   test_controller_component_state_reads_model_path();
   std::printf("doggystyle_controller_tests: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;

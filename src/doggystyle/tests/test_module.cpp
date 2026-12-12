@@ -30,13 +30,12 @@
 #include <fstream>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <string>
 #include <vector>
 #include <dlfcn.h>
-#include <thread>
 #include <unistd.h>
 
 #if !defined(DOGGYSTYLE_MODULE) || !defined(NAM_DRIVE_FIXTURES)
@@ -617,7 +616,8 @@ void test_missing_file_reports_error_and_passes_signal(IPluginFactory* f, const 
     CHECK(m.p.state().modelPath == path);
     CHECK(sameAudio(runWithNam(m.p, in), without));   // passthrough: same output as with no model
   }
-  // A path over the limit never reaches NamDrive: refused whole, nothing changes.
+  // A path over the limit never reaches NamDrive: the processor refuses it whole, sends no status and keeps passing
+  // the signal. (The strip's error for it is the controller's job, see doggystyle_controller_tests.)
   ModelPlug big(f);
   if (!big.cp) return;
   const std::size_t before = big.rec.count();

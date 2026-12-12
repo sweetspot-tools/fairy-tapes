@@ -181,20 +181,25 @@ Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* messa
 }
 
 void Controller::requestModelLoad(const std::string& path) {
-  if (path.size() > kMaxMessageString)   // the processor would refuse it whole
-    return;
+  if (path.size() > kMaxMessageString) {   // the processor would refuse it whole: show the error, send nothing
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelStatus_.state = 3;
+    modelStatus_.gpu = false;
+    modelStatus_.name.clear();
+    modelStatus_.error = "Path too long";
+    return;   // modelPath_ stays: the processor still has the previous model
+  }
+  Steinberg::Vst::IMessage* msg = getPeer() ? allocateMessage() : nullptr;
   {
     std::lock_guard<std::mutex> lk(modelMutex_);
     modelPath_ = path;
-    modelStatus_.state = path.empty() ? 0 : 1;   // "loading" until the processor answers
+    // "loading" only when a request really goes out; the processor's status answers it.
+    modelStatus_.state = (msg && !path.empty()) ? 1 : 0;
     modelStatus_.gpu = false;
     modelStatus_.error.clear();
-    if (path.empty())
+    if (path.empty() || !msg)
       modelStatus_.name.clear();
   }
-  if (!getPeer())
-    return;
-  Steinberg::Vst::IMessage* msg = allocateMessage();
   if (!msg)
     return;
   encodeLoadMessage(msg, path);
