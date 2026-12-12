@@ -218,8 +218,13 @@ void test_back_layout_fits_the_settings() {
   ASSERT_TRUE(L.notes.y + L.notes.h <= L.height - 12);
   ASSERT_TRUE(L.notesFirstBaseline + L.notesStep * (static_cast<double>(c.notes.size()) - 1) + 6 <= L.notes.y + L.notes.h);
   ASSERT_TRUE(L.notesStep == 18 && c.notes.size() == 4);
-  // ROUTING is kShort's
-  ASSERT_TRUE(L.flow.y == kShort.flow.y && L.flow.h == kShort.flow.h && L.legend.y == kShort.legend.y && L.legend.h == kShort.legend.h);
+  // ROUTING: SIGNAL FLOW as kShort, the LEGEND 4 px taller than kShort's (two note lines inside the box, as the preview: box
+  // [24,366,952,86], symbols at y 392, notes from baseline 422 every 16 px)
+  ASSERT_TRUE(L.flow.y == kShort.flow.y && L.flow.h == kShort.flow.h && L.legend.y == kShort.legend.y);
+  ASSERT_TRUE(L.legend.x == 24 && L.legend.w == 952 && L.legend.h == 86 && L.legendSymbolY == 392 && L.legendNoteBaseline == 422);
+  const double lastNote = L.legendNoteBaseline + 16 * (static_cast<double>(doggystyleRouting().legend.notes.size()) - 1);
+  ASSERT_TRUE(lastNote + 6 <= L.legend.y + L.legend.h);                 // the descenders of the last note line off the border
+  ASSERT_TRUE(L.legend.y + L.legend.h <= L.height - 12 && L.flow.y + L.flow.h + 8 <= L.legend.y);
 }
 
 // CREDITS: DOGGYSTYLE [24,102,952,68], COMPONENTS AND LICENSES [24,182,952,184] with nine rows from baseline 212 every 17.5 px,

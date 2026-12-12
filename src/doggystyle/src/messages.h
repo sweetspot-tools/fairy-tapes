@@ -28,6 +28,7 @@ namespace FairyTapes::Doggystyle {
 constexpr const char* kMsgDecor = "Decor";
 constexpr const char* kMsgLoadModel = "LoadModel";
 constexpr const char* kMsgModelStatus = "ModelStatus";
+constexpr const char* kPathTooLongError = "Path too long";   // the controller's own refusal of an overlong model path
 constexpr unsigned kMaxMessageString = 4096;   // paths and error texts longer than this are rejected
 
 struct ModelStatus {

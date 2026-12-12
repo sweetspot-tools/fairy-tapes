@@ -686,6 +686,32 @@ void test_model_strip_states() {
   g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));
   EditorTest::tick(ed);
   ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Error && strip->text() == g_ctl->modelError() && g_ctl->modelPath() == "/models/amp.nam");
+  // the previous model keeps working: the strip says so with its name, cut by the measured width of the strip
+  ASSERT_TRUE(strip->shownText() == "amp kept");   // the strip is 98 px: the full wording (165 px) does not fit
+  {
+    const double em = FairyTapes::Ui::normalizedFontSize(FairyTapes::Ui::TapeFontId::Zeyada, 13.0);
+    ASSERT_TRUE(FairyTapes::Ui::textWidth(FairyTapes::Ui::TapeFontId::Zeyada, strip->shownText(), em) <= kModelStripMaxTextWidth + 1e-6);
+  }
+  sendStatus(ModelStatus{2, "A very long model name that never fits the strip.nam", "", false});
+  EditorTest::tick(ed);
+  g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));
+  EditorTest::tick(ed);
+  {
+    const std::string shown = strip->shownText();
+    const double em = FairyTapes::Ui::normalizedFontSize(FairyTapes::Ui::TapeFontId::Zeyada, 13.0);
+    ASSERT_TRUE(shown.size() > 5 && shown.compare(shown.size() - 5, 5, " kept") == 0);   // the name is cut, "kept" stays
+    ASSERT_TRUE(shown.find("\xE2\x80\xA6") != std::string::npos);              // ... with an ellipsis
+    ASSERT_TRUE(FairyTapes::Ui::textWidth(FairyTapes::Ui::TapeFontId::Zeyada, shown, em) <= kModelStripMaxTextWidth + 1e-6);
+  }
+  // the model is gone (empty path): nothing is kept, a later refusal shows the plain error
+  g_ctl->requestModelLoad("");
+  EditorTest::tick(ed);
+  g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->shownText() == "Path too long");
+  sendStatus(ModelStatus{2, "amp.nam", "", false});
+  EditorTest::tick(ed);
+  g_ctl->requestModelLoad("/models/amp.nam");
 
   // the click: the browser over the whole window (needs the frame), one at a time; LOAD asks the controller
   auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), &ed);

@@ -1,6 +1,8 @@
 // Doggystyle GUI: the plugin editor. Layout from the approved rack preview (docs/mockups/doggystyle_rack.html, ui/layout.h).
 #include "ui/editor.h"
 
+#include "messages.h"
+
 #include "controller.h"
 #include "state.h"
 #include "ui/back_layout.h"
@@ -817,9 +819,17 @@ void Editor::updateModel() {
   modelName_ = name;
   modelError_ = error;
   if (state == 1) strip_->setModel(ModelStrip::Kind::Loading, {});
-  else if (state == 2 && !name.empty()) strip_->setModel(ModelStrip::Kind::Loaded, FairyTapes::Ui::displayName(name));
-  else if (state == 3) strip_->setModel(ModelStrip::Kind::Error, error.empty() ? "Could not load model" : error);
-  else strip_->setModel(ModelStrip::Kind::NoModel, {});
+  else if (state == 2 && !name.empty()) {
+    lastLoadedName_ = FairyTapes::Ui::displayName(name);
+    strip_->setModel(ModelStrip::Kind::Loaded, lastLoadedName_);
+  } else if (state == 3) {
+    // The controller refuses an overlong path itself and clears the name, but the processor keeps the previous model: say so.
+    const std::string kept = error == kPathTooLongError ? lastLoadedName_ : std::string();
+    strip_->setModel(ModelStrip::Kind::Error, error.empty() ? "Could not load model" : error, kept);
+  } else {
+    lastLoadedName_.clear();   // no model: nothing is kept
+    strip_->setModel(ModelStrip::Kind::NoModel, {});
+  }
 }
 
 // ---- Parameters -----------------------------------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 // (docs/mockups/doggystyle_rack.html, ui/layout.h); torn ends and the writing as The Stripper's strip.
 #include "ui/model_strip.h"
 
+#include "messages.h"
 #include "ui/layout.h"
 
 #include "fairy_ui/tape_draw.h"
@@ -30,11 +31,13 @@ constexpr CPoint kEdgeJitterRight[] = {{-1.4, 0}, {1.7, 7}, {-1.1, 14}, {1.5, 21
 
 ModelStrip::ModelStrip(const CRect& size) : CView(size) {}
 
-void ModelStrip::setModel(Kind kind, std::string text) {
+void ModelStrip::setModel(Kind kind, std::string text, std::string kept) {
   if (kind == Kind::NoModel || kind == Kind::Loading) text.clear();
-  if (kind_ == kind && text_ == text) return;
+  if (kind != Kind::Error) kept.clear();
+  if (kind_ == kind && text_ == text && kept_ == kept) return;
   kind_ = kind;
   text_ = std::move(text);
+  kept_ = std::move(kept);
   invalid();
 }
 
@@ -42,8 +45,26 @@ std::string ModelStrip::shownText() const {
   switch (kind_) {
   case Kind::NoModel: return "No model";
   case Kind::Loading: return "Loading...";
+  case Kind::Error: break;
   default: return text_;
   }
+  if (kept_.empty()) return text_;
+  // "<error> - <name> kept", the name cut by the measured width. The strip is narrow (98 px: "Path too long" alone takes
+  // 84), so for a path that is too long a shorter wording follows when the name does not fit: "Too long - <name> kept",
+  // then "<name> kept" (still in the error ink).
+  const double em = FairyTapes::Ui::normalizedFontSize(font_, 13.0);
+  const auto measure = [&](const std::string& s) { return FairyTapes::Ui::textWidth(font_, s, em); };
+  const std::string wordings[] = {text_ + " - ", std::string("Too long - "), std::string()};
+  for (std::size_t w = 0; w < (text_ == kPathTooLongError ? 3u : 1u); ++w) {
+    const std::string head = wordings[w];
+    const auto fits = [&](const std::string& name) { return measure(head + name + " kept"); };
+    const std::string whole = head + kept_ + " kept";
+    if (measure(whole) <= kModelStripMaxTextWidth) return whole;
+    const std::string name = FairyTapes::Ui::truncateToWidth(
+        kept_, kModelStripMaxTextWidth, [&](const std::string& n) { return fits(n); });
+    if (name.size() > 3) return head + name + " kept";   // more than the bare ellipsis
+  }
+  return text_;
 }
 
 void ModelStrip::setFont(FairyTapes::Ui::TapeFontId font) {

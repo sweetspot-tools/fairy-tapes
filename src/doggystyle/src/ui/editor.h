@@ -77,6 +77,7 @@ class TapeView;
 class PanelView;
 class ModelStrip;
 struct EditorTest;      // editor tests without a window (tests/test_editor.cpp)
+struct EditorPreview;   // offscreen render tool (tools/render_editor.cpp)
 
 // The model folders of Doggystyle live in its preferences file (modelFolders), valid for every instance and project.
 FairyTapes::Ui::ModelFolderStore modelFolderStore();
@@ -132,6 +133,7 @@ public:
 
 private:
   friend struct EditorTest;
+  friend struct EditorPreview;
 
   void createSides(VSTGUI::CViewContainer* host);
   void createViews(VSTGUI::CViewContainer* parent);
@@ -212,6 +214,7 @@ private:
   bool browserClosing_ = false;                          // asked from inside its own mouse handler: removed on the timer
   int modelState_ = -1;                                  // the controller's model status, as last shown
   std::string modelName_, modelError_;
+  std::string lastLoadedName_;                           // the last model shown as loaded, for the strip after an overlong-path error
   bool bypass_ = false;   // kBypass, as last applied
   bool namOn_ = false;    // NAM IN (kNamBypass = 0), as last applied
 

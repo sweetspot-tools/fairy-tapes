@@ -19,10 +19,12 @@ public:
   explicit ModelStrip(const VSTGUI::CRect& size);
 
   // `text` is the model name (no extension) or the error message; ignored for NoModel and Loading.
-  void setModel(Kind kind, std::string text);
+  // `kept` (Error only): the name of the model that is still active after the error, shown as "<error> - <name> kept".
+  void setModel(Kind kind, std::string text, std::string kept = {});
   Kind kind() const { return kind_; }
   const std::string& text() const { return text_; }
-  // What is written on the tape: "No model", "Loading...", the name or the error.
+  // What is written on the tape: "No model", "Loading...", the name or the error (with the kept model, cut by the
+  // measured width so that it never overflows the strip: the name is shortened, then "Too long" replaces "Path too long").
   std::string shownText() const;
   void setDimmed(bool dimmed);
   bool dimmed() const { return dimmed_; }
@@ -35,7 +37,7 @@ public:
 
 private:
   Kind kind_ = Kind::NoModel;
-  std::string text_;
+  std::string text_, kept_;
   bool dimmed_ = false;
   FairyTapes::Ui::TapeFontId font_ = FairyTapes::Ui::TapeFontId::Zeyada;
 };

@@ -186,7 +186,7 @@ void Controller::requestModelLoad(const std::string& path) {
     modelStatus_.state = 3;
     modelStatus_.gpu = false;
     modelStatus_.name.clear();
-    modelStatus_.error = "Path too long";
+    modelStatus_.error = kPathTooLongError;
     return;   // modelPath_ stays: the processor still has the previous model
   }
   Steinberg::Vst::IMessage* msg = getPeer() ? allocateMessage() : nullptr;

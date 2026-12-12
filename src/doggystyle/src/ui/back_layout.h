@@ -5,7 +5,7 @@
  * y 138, two columns 254 px tall, the NOTES box 14 px lower) and these of its own: BEHAVIOUR has three rows (RECALL MARKS,
  * MARK NOW, NAM MODELS) and CREDITS lists nine components (the NAM stage and its two dependencies, the transformer and tube
  * stages): the plug-in box is 68 px tall, COMPONENTS AND LICENSES 184 with rows every 17.5 px from baseline 212 and the author
- * column at x 520 (the longest name is 49 characters), NOTICES 74. ROUTING is kShort's. The numbers are those of the preview
+ * column at x 520 (the longest name is 49 characters), NOTICES 74. ROUTING is kShort's with a legend of 86 px (two note lines). The numbers are those of the preview
  * (docs/mockups/doggystyle_rack.html, back). Pure data (no VSTGUI), unit tested (tests/test_back.cpp).
  */
 #pragma once
@@ -29,6 +29,10 @@ inline constexpr FairyTapes::Ui::BackLayout kBackLayout = [] {
   L.maxRows = 6;
   L.notesFirstBaseline = 390;
   L.notesStep = 18;
+  // ROUTING: SIGNAL FLOW as kShort's; the LEGEND box is 4 px taller so that its two note lines stay inside it
+  L.legend = {24, 366, 952, 86};
+  L.legendSymbolY = 392;
+  L.legendNoteBaseline = 422;
   // CREDITS
   L.creditsTitle = {24, 102, 952, 68};
   L.versionBaseline = 128;
