@@ -14,6 +14,7 @@
 #include "fairy_ui/tape_paper.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -26,6 +27,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -524,13 +526,85 @@ void test_prefs_model_folders_cap_and_configured_flag() {
   // 64 folders of 4096 bytes still fit in the file the loader accepts
   Prefs fat;
   fat.modelFoldersConfigured = true;
-  for (int i = 0; i < 64; ++i) fat.modelFolders.push_back("/" + std::to_string(i % 10) + std::string(kMaxFolderBytes - 2, 'd'));
+  for (int i = 0; i < 64; ++i)   // 64 different folders of exactly 4096 bytes
+    fat.modelFolders.push_back("/" + std::string(i < 10 ? "0" : "") + std::to_string(i) + std::string(kMaxFolderBytes - 3, 'd'));
   const fs::path f = tempDir() / "fat" / "Doggystyle.prefs";
   ASSERT_TRUE(savePrefs(f, fat));
   ASSERT_TRUE(loadPrefs(f).modelFolders.size() == 64);
   // the folders and the other keys do not disturb each other
   const Prefs mixed = parsePrefs("wear=Heavy\nmodelFolders=set\nmodelFolder=/a\nsize=90\nmodelFolder=/b\n");
   ASSERT_TRUE(mixed.wear == WearLevel::Heavy && mixed.size == FairyTapes::Ui::EditorSize::S90 && mixed.modelFolders.size() == 2 && mixed.modelFoldersConfigured);
+}
+
+// A file saved by an editor that adds a UTF-8 byte order mark: the first key is still read (and the mark alone is no key).
+void test_prefs_utf8_bom_keeps_first_key() {
+  const std::string bom = "\xEF\xBB\xBF";
+  const Prefs p = parsePrefs(bom + "wear=Heavy\nsize=90\n");
+  ASSERT_TRUE(p.wear == WearLevel::Heavy && p.size == FairyTapes::Ui::EditorSize::S90);
+  ASSERT_TRUE(parsePrefs(bom + "modelFolder=/a\n").modelFolders == std::vector<std::string>{"/a"});
+  ASSERT_TRUE(isDefault(parsePrefs(bom)));
+  const fs::path f = tempDir() / "bom" / "Doggystyle.prefs";
+  std::error_code ec;
+  fs::create_directories(f.parent_path(), ec);
+  writeFile(f, bom + "tapeFont=RockSalt\r\nnotes=Hide\r\n");
+  const Prefs q = loadPrefs(f);
+  ASSERT_TRUE(q.tapeFont == TapeFont::RockSalt && !q.notes);
+  // only at the very start: a mark further on is part of a line, as before
+  ASSERT_TRUE(parsePrefs("notes=Hide\n" + bom + "wear=Heavy\n").wear == WearLevel::Light);
+}
+
+// The same folder twice in the file (a hand edit, an old bug) is listed once, in the order of its first line; the cap counts
+// distinct folders, and a save never writes a folder twice.
+void test_prefs_model_folders_deduplicated() {
+  const Prefs p = parsePrefs("modelFolders=set\nmodelFolder=/a\nmodelFolder=/b\nmodelFolder=/a\nmodelFolder= /b \nmodelFolder=/c\n");
+  ASSERT_TRUE((p.modelFolders == std::vector<std::string>{"/a", "/b", "/c"}));
+  std::string many = "modelFolders=set\n";
+  for (int i = 0; i < 100; ++i) many += "modelFolder=/same\n";
+  for (int i = 0; i < 70; ++i) many += "modelFolder=/f" + std::to_string(i) + "\n";
+  const Prefs capped = parsePrefs(many);
+  ASSERT_TRUE(capped.modelFolders.size() == kMaxModelFolders && capped.modelFolders[0] == "/same" && capped.modelFolders[1] == "/f0" &&
+              capped.modelFolders.back() == "/f62");
+  Prefs twice;
+  twice.modelFoldersConfigured = true;
+  twice.modelFolders = {"/x", "/y", "/x"};
+  const std::string text = serializePrefs(twice);
+  ASSERT_TRUE(text.find("modelFolder=/x\n") == text.rfind("modelFolder=/x\n"));
+  ASSERT_TRUE((parsePrefs(text).modelFolders == std::vector<std::string>{"/x", "/y"}));
+}
+
+// The atomic save writes a temporary file of its own: a leftover "<file>.tmp" (here a folder, which no write can replace)
+// does not stop it, two saves at the same time both succeed, and no temporary file stays behind.
+void test_prefs_save_uses_unique_temporary_file() {
+  const fs::path dir = tempDir() / "unique_tmp";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  const fs::path f = dir / "Doggystyle.prefs";
+  fs::create_directories(fs::path(f) += ".tmp", ec);   // a squatter at the old fixed name
+  Prefs p;
+  p.wear = WearLevel::Heavy;
+  ASSERT_TRUE(savePrefs(f, p));
+  ASSERT_TRUE(loadPrefs(f).wear == WearLevel::Heavy);
+  fs::remove_all(fs::path(f) += ".tmp", ec);
+  // two writers (two editors of the same user) racing on the same file
+  std::atomic<int> failures{0};
+  auto writer = [&](WearLevel w) {
+    Prefs q;
+    q.wear = w;
+    for (int i = 0; i < 300; ++i)
+      if (!savePrefs(f, q)) ++failures;
+  };
+  std::thread a(writer, WearLevel::Off), b(writer, WearLevel::Heavy);
+  a.join();
+  b.join();
+  ASSERT_TRUE(failures.load() == 0);
+  const WearLevel last = loadPrefs(f).wear;
+  ASSERT_TRUE(last == WearLevel::Off || last == WearLevel::Heavy);
+  std::size_t files = 0;
+  for (const auto& e : fs::directory_iterator(dir, ec)) {
+    (void)e;
+    ++files;
+  }
+  ASSERT_TRUE(files == 1);   // only Doggystyle.prefs
 }
 
 }  // namespace
@@ -560,6 +634,9 @@ int main() {
   RUN_TEST(prefsOwnFilePerOs);
   RUN_TEST(test_prefs_roundtrip_defaults_on_bad_values);
   RUN_TEST(test_prefs_model_folders_cap_and_configured_flag);
+  RUN_TEST(test_prefs_utf8_bom_keeps_first_key);
+  RUN_TEST(test_prefs_model_folders_deduplicated);
+  RUN_TEST(test_prefs_save_uses_unique_temporary_file);
   std::error_code ec;
   fs::remove_all(tempDir(), ec);
   std::printf("doggystyle_decor_tests: %d passed, %d failed\n", g_passed, g_failed);

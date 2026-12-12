@@ -165,6 +165,9 @@ add_executable(doggystyle_decor_tests
 )
 target_include_directories(doggystyle_decor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_link_libraries(doggystyle_decor_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(doggystyle_decor_tests PRIVATE pthread)   # two writers saving the preferences at once
+endif()
 add_test(NAME doggystyle_decor_tests COMMAND doggystyle_decor_tests)
 
 # The back of the panel without a window: SETTINGS content, ROUTING diagram, CREDITS (headers over the shared kit).

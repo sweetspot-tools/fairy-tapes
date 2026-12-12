@@ -15,7 +15,10 @@
  * valuesFont=Tape|Standard, size=75|90|100|125 (the SIZE of the editor window, this plug-in only: not shared with the
  * other plug-ins), and the NAM model folders as The Stripper's file has them: `modelFolders=set` (the user touched the list,
  * even when it is empty) and one `modelFolder=<path>` line per folder (at most kMaxModelFolders, each at most kMaxFolderBytes
- * bytes, no line break or byte 0). The folders are per user, not part of the project state. Writes are atomic (temporary file, then rename); a failed write is reported, never fatal.
+ * bytes, no line break or byte 0; a folder listed twice counts once, in the order of its first line). The folders are per
+ * user, not part of the project state. A UTF-8 byte order mark at the start of the file is skipped. Writes are atomic (a
+ * temporary file of that save only, "<file>.<process>.<count>.<random>.tmp", then rename); a failed write is reported,
+ * never fatal.
  * The editor applies Wear (panel and control wear, tapes) and the tape font when it opens and live through
  * Editor::setWearLevel / setTapeFont; the SETTINGS tab (ui/back_settings.h) offers all five: Wear, NOTES LAYER (the recall
  * marks, since 2026-12-04), the tape font, VALUES FONT and SIZE.

@@ -3,11 +3,20 @@
 
 #include "fairy_ui/user_dirs.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sstream>
 #include <system_error>
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace FairyTapes::Doggystyle::Ui {
 
@@ -39,11 +48,30 @@ bool usableFolder(const std::string& f) {
   return !f.empty() && f.size() <= kMaxFolderBytes && f.find_first_of(std::string("\n\r\0", 3)) == std::string::npos;
 }
 
+// The temporary file of one save, next to the target: "<file>.<process>.<count>.<random>.tmp", so two saves (two editors,
+// two hosts of the same user) never write the same temporary file and a leftover one never blocks a save.
+fs::path temporaryFileFor(const fs::path& file) {
+  static std::atomic<unsigned long long> counter{0};
+#if defined(_WIN32)
+  const unsigned long long pid = static_cast<unsigned long long>(_getpid());
+#else
+  const unsigned long long pid = static_cast<unsigned long long>(::getpid());
+#endif
+  const unsigned long long n = ++counter;
+  const unsigned long long noise =
+      static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (n * 0x9E3779B97F4A7C15ull);
+  fs::path tmp = file;
+  tmp += "." + std::to_string(pid) + "." + std::to_string(n) + "." + std::to_string(noise & 0xFFFFFFull) + ".tmp";
+  return tmp;
+}
+
 } // namespace
 
 Prefs parsePrefs(const std::string& text) {
   Prefs p;
-  std::istringstream in(text);
+  // A UTF-8 byte order mark (some editors add one) is not part of the first key.
+  const bool bom = text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0;
+  std::istringstream in(bom ? text.substr(3) : text);
   std::string line;
   while (std::getline(in, line)) {
     line = trim(line);
@@ -71,7 +99,10 @@ Prefs parsePrefs(const std::string& text) {
     } else if (key == "modelFolders") {
       if (value == "set") p.modelFoldersConfigured = true;
     } else if (key == "modelFolder") {
-      if (usableFolder(value) && p.modelFolders.size() < kMaxModelFolders) p.modelFolders.push_back(value);
+      // A folder already listed is not listed again (the first line gives the order).
+      if (usableFolder(value) && p.modelFolders.size() < kMaxModelFolders &&
+          std::find(p.modelFolders.begin(), p.modelFolders.end(), value) == p.modelFolders.end())
+        p.modelFolders.push_back(value);
     }
   }
   return p;
@@ -87,9 +118,12 @@ std::string serializePrefs(const Prefs& p) {
   out << "size=" << FairyTapes::Ui::sizeKey(p.size) << "\n";
   if (p.modelFoldersConfigured) {
     out << "modelFolders=set\n";
-    std::size_t n = 0;
+    std::vector<std::string> written;
     for (const auto& f : p.modelFolders)
-      if (usableFolder(f) && n++ < kMaxModelFolders) out << "modelFolder=" << f << "\n";
+      if (usableFolder(f) && written.size() < kMaxModelFolders && std::find(written.begin(), written.end(), f) == written.end()) {
+        written.push_back(f);
+        out << "modelFolder=" << f << "\n";
+      }
   }
   return out.str();
 }
@@ -115,8 +149,7 @@ bool savePrefs(const fs::path& file, const Prefs& p) {
     fs::create_directories(file.parent_path(), ec);
     if (ec) return false;
   }
-  fs::path tmp = file;
-  tmp += ".tmp";
+  const fs::path tmp = temporaryFileFor(file);
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return false;
