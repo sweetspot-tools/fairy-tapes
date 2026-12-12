@@ -238,7 +238,7 @@ void test_processor_seed_and_state(Module& m) {
   comp->release();
 }
 
-// Recall marks (state v3): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
+// Recall marks (state v2): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
 // peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
 void test_processor_recall_marks(Module& m) {
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);

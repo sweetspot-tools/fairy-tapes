@@ -113,6 +113,17 @@ if(UNIX AND NOT APPLE)
 endif()
 add_test(NAME doggystyle_tests COMMAND doggystyle_tests)
 
+# The controller's decor side on a real Controller (notify, editDecor, decor, setDirty), without the module.
+add_executable(doggystyle_controller_tests tests/test_controller.cpp src/controller.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+target_include_directories(doggystyle_controller_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+target_link_libraries(doggystyle_controller_tests PRIVATE sdk pluginterfaces fairy_ui)
+add_test(NAME doggystyle_controller_tests COMMAND doggystyle_controller_tests)
+
 # The real module (factory, parameters, process, state, doggystyle.json); skipped when it has not been built.
 if(NOT WIN32)
   if(APPLE)

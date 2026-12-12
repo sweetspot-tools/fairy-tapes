@@ -1,0 +1,185 @@
+/**
+ * Fairy Tapes · Doggystyle — the controller's decor side, on a real Controller (no module, no editor): the "Decor"
+ * message from the processor is adopted (seed, decor, revision); a message with seed 0 never clears the seed;
+ * editDecor sanitizes, bumps the revision, tells the host the project is dirty (setDirty) and sends the message;
+ * decor() generates a seed only when there is none. Build target: doggystyle_controller_tests.
+ */
+
+#include "controller.h"
+#include "messages.h"
+
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmessage.h"
+#include "public.sdk/source/vst/hosting/hostclasses.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+using namespace FairyTapes::Doggystyle;
+
+namespace {
+int g_failed = 0;
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
+
+HostApplication g_host;
+
+// The host side of the controller: counts setDirty calls.
+struct Handler : IComponentHandler, IComponentHandler2 {
+  int dirty = 0;
+  tresult PLUGIN_API beginEdit(Steinberg::Vst::ParamID) override { return kResultOk; }
+  tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID, ParamValue) override { return kResultOk; }
+  tresult PLUGIN_API endEdit(Steinberg::Vst::ParamID) override { return kResultOk; }
+  tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
+  tresult PLUGIN_API setDirty(TBool state) override { if (state) ++dirty; return kResultOk; }
+  tresult PLUGIN_API requestOpenEditor(FIDString) override { return kResultOk; }
+  tresult PLUGIN_API startGroupEdit() override { return kResultOk; }
+  tresult PLUGIN_API finishGroupEdit() override { return kResultOk; }
+  tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+    QUERY_INTERFACE(iid, obj, FUnknown::iid, IComponentHandler)
+    QUERY_INTERFACE(iid, obj, IComponentHandler::iid, IComponentHandler)
+    QUERY_INTERFACE(iid, obj, IComponentHandler2::iid, IComponentHandler2)
+    *obj = nullptr;
+    return kNoInterface;
+  }
+  uint32 PLUGIN_API addRef() override { return 1000; }
+  uint32 PLUGIN_API release() override { return 1000; }
+};
+
+// The processor side: records the decor messages the controller sends.
+struct Peer : IConnectionPoint {
+  std::vector<Decor> got;
+  tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+  tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+  tresult PLUGIN_API notify(IMessage* m) override {
+    Decor d;
+    if (decodeDecorMessage(m, d)) got.push_back(d);
+    return kResultOk;
+  }
+};
+
+IMessage* newMessage() {
+  TUID iid;
+  std::memcpy(iid, IMessage::iid, sizeof(TUID));
+  IMessage* msg = nullptr;
+  return g_host.createInstance(iid, iid, reinterpret_cast<void**>(&msg)) == kResultOk ? msg : nullptr;
+}
+
+tresult send(Controller& c, const Decor& d) {
+  IMessage* m = newMessage();
+  CHECK(m);
+  if (!m) return kResultFalse;
+  encodeDecorMessage(m, d);
+  const tresult r = c.notify(m);
+  m->release();
+  return r;
+}
+
+void test_notify_adopts_decor_and_bumps_revision() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  Decor d;
+  d.seed = 4242;
+  d.screwAngles[1] = 33.f;
+  d.tapeTexts = {"hello"};
+  d.behaviour.recallMode = 1;
+  d.recall.valid = true;
+  d.recall.values.fill(0.7);
+  const uint32_t rev = c.decorRevision();
+  CHECK(send(c, d) == kResultOk);
+  CHECK(c.decorRevision() != rev);
+  const Decor got = c.decor();
+  CHECK(got.seed == 4242 && got.screwAngles[1] == 33.f);
+  CHECK(got.tapeTexts.size() == 1 && got.tapeTexts[0] == "hello");
+  CHECK(got.behaviour.recallMode == 1 && got.recall.valid && got.recall.values[3] == 0.7);
+
+  // A message with seed 0 keeps the existing seed but adopts the rest.
+  Decor z = d;
+  z.seed = 0;
+  z.tapeTexts = {"other"};
+  CHECK(send(c, z) == kResultOk);
+  const Decor after = c.decor();
+  CHECK(after.seed == 4242 && after.tapeTexts.size() == 1 && after.tapeTexts[0] == "other");
+
+  // Another message goes to the base class and leaves the decor alone.
+  IMessage* other = newMessage();
+  CHECK(other);
+  if (other) {
+    other->setMessageID("Other");
+    const uint32_t r2 = c.decorRevision();
+    c.notify(other);
+    CHECK(c.decorRevision() == r2 && c.decor().seed == 4242);
+    other->release();
+  }
+  c.terminate();
+}
+
+void test_edit_decor_sanitizes_dirties_and_sends() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  Handler h;
+  c.setComponentHandler(&h);
+  Peer peer;
+  CHECK(c.connect(&peer) == kResultOk);
+  Decor d;
+  d.seed = 99;
+  d.screwAngles[0] = 400.f;
+  d.screwAngles[1] = -90.f;
+  d.screwAngles[2] = std::numeric_limits<float>::quiet_NaN();
+  d.tapeTexts = {"  a very long tape text indeed  ", "caf\xC3\xA9", "ok", "", "e", "f", "g"};
+  d.behaviour.recallMode = 9;
+  const uint32_t rev = c.decorRevision();
+  c.editDecor(d);
+  CHECK(c.decorRevision() == rev + 1);
+  CHECK(h.dirty == 1);
+  const Decor got = c.decor();
+  CHECK(got.seed == 99);
+  CHECK(got.screwAngles[0] == 40.f && got.screwAngles[1] == 270.f && got.screwAngles[2] == 0.f);
+  CHECK(got.tapeTexts.size() == static_cast<size_t>(kMaxTapeTexts));
+  CHECK(got.tapeTexts[0] == "a very long ta");
+  for (const auto& t : got.tapeTexts)
+    for (char ch : t) CHECK(ch >= 0x20 && ch <= 0x7E);
+  CHECK(got.behaviour.recallMode == 0);
+  CHECK(peer.got.size() == 1 && peer.got[0].seed == 99 && peer.got[0].screwAngles[0] == 40.f);
+
+  // Seed 0 in an edit keeps the known seed.
+  Decor z;
+  z.seed = 0;
+  c.editDecor(z);
+  CHECK(c.decor().seed == 99 && h.dirty == 2 && c.decorRevision() == rev + 2);
+  CHECK(peer.got.size() == 2 && peer.got[1].seed == 99);
+  c.setComponentHandler(nullptr);
+  c.disconnect(&peer);
+  c.terminate();
+}
+
+void test_decor_generates_seed_once_and_sends_it() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  Peer peer;
+  CHECK(c.connect(&peer) == kResultOk);
+  const uint32_t rev = c.decorRevision();
+  const Decor first = c.decor();
+  CHECK(first.seed != 0 && c.decorRevision() == rev + 1);
+  CHECK(peer.got.size() == 1 && peer.got[0].seed == first.seed);
+  CHECK(c.decor().seed == first.seed && peer.got.size() == 1 && c.decorRevision() == rev + 1);
+  c.disconnect(&peer);
+  c.terminate();
+}
+
+} // namespace
+
+int main() {
+  test_notify_adopts_decor_and_bumps_revision();
+  test_edit_decor_sanitizes_dirties_and_sends();
+  test_decor_generates_seed_once_and_sends_it();
+  std::printf("doggystyle_controller_tests: %s\n", g_failed ? "FAILED" : "all passed");
+  return g_failed ? 1 : 0;
+}
