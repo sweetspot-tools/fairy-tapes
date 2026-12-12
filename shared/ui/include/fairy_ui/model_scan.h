@@ -12,6 +12,7 @@
 #include "fairy_ui/model_source.h"
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -23,12 +24,24 @@ namespace FairyTapes::Ui {
 
 class ModelScan {
 public:
-  ModelScan() = default;
+  // What runs on the worker (scanFolders by default) and how the worker is started (a std::thread by default): tests
+  // replace them to make the scan or the thread creation fail.
+  using ScanFn = std::function<std::vector<ModelEntry>(const std::vector<std::string>&, const std::function<bool()>&)>;
+  using SpawnFn = std::function<std::thread(std::function<void()>)>;
+
+  explicit ModelScan(ScanFn scan = {}, SpawnFn spawn = {}) : scan_(std::move(scan)), spawn_(std::move(spawn)) {
+    if (!scan_)
+      scan_ = [](const std::vector<std::string>& folders, const std::function<bool()>& cancelled) {
+        return scanFolders(folders, 5000, 8, cancelled);
+      };
+    if (!spawn_) spawn_ = [](std::function<void()> body) { return std::thread(std::move(body)); };
+  }
   ModelScan(const ModelScan&) = delete;
   ModelScan& operator=(const ModelScan&) = delete;
   ~ModelScan() { stop(); }
 
-  // Scans `folders` on a worker thread; a scan still running is cancelled and waited for first.
+  // Scans `folders` on a worker thread; a scan still running is cancelled and waited for first. Never throws: a scan that
+  // throws, or a thread that cannot be started, ends as an empty result.
   void start(std::vector<std::string> folders) {
     stop();
     cancel_.store(false);
@@ -37,16 +50,30 @@ public:
       result_.clear();
       done_ = taken_ = false;
     }
-    ++liveCounter();
-    thread_ = std::thread([this, folders = std::move(folders)] {
-      std::vector<ModelEntry> found = scanFolders(folders, 5000, 8, [this] { return cancel_.load(std::memory_order_relaxed); });
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!cancel_.load()) result_ = std::move(found);
-        done_ = true;
+    ++liveCounter();   // before the worker can finish; taken back below when no worker started
+    try {
+      thread_ = spawn_([this, folders = std::move(folders)] {
+        std::vector<ModelEntry> found;
+        try {
+          found = scan_(folders, [this] { return cancel_.load(std::memory_order_relaxed); });
+        } catch (...) {
+          found.clear();   // a bad path or no memory: nothing found, never std::terminate
+        }
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (!cancel_.load()) result_ = std::move(found);
+          done_ = true;
+        }
+        --liveCounter();
+      });
+      if (!thread_.joinable()) {
+        --liveCounter();
+        finishEmpty();
       }
+    } catch (...) {
       --liveCounter();
-    });
+      finishEmpty();   // no thread (resources exhausted): an empty scan
+    }
   }
 
   // Cancels the running scan (if any) and waits for its thread.
@@ -67,11 +94,18 @@ public:
   static int liveThreads() { return liveCounter().load(); }
 
 private:
+  void finishEmpty() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    result_.clear();
+    done_ = true;
+  }
   static std::atomic<int>& liveCounter() {
     static std::atomic<int> n{0};
     return n;
   }
 
+  ScanFn scan_;
+  SpawnFn spawn_;
   std::thread thread_;
   std::atomic<bool> cancel_{false};
   std::mutex mutex_;

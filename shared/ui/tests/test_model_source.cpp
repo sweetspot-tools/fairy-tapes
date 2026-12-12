@@ -12,6 +12,8 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <stdexcept>
+#include <system_error>
 #include <string>
 #include <thread>
 
@@ -199,6 +201,40 @@ void test_model_scan_destroyed_mid_scan_leaves_no_thread() {
   CHECK(ModelScan::liveThreads() == 0);
 }
 
+// A scan that throws (a path the conversions refuse, no memory) ends as an empty result instead of std::terminate; a thread
+// that cannot be started (resources exhausted) is an empty scan too, never an exception out of start().
+void test_model_scan_failures_are_empty_scans() {
+  {
+    ModelScan scan([](const std::vector<std::string>&, const std::function<bool()>&) -> std::vector<ModelEntry> {
+      throw std::runtime_error("bad path");
+    });
+    scan.start({"/anything"});
+    std::optional<std::vector<ModelEntry>> got;
+    for (int i = 0; i < 500 && !got; ++i) {
+      got = scan.take();
+      if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(got && got->empty());
+  }
+  CHECK(ModelScan::liveThreads() == 0);
+  {
+    ModelScan scan({}, [](std::function<void()>) -> std::thread {
+      throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    });
+    bool threw = false;
+    try {
+      scan.start({"/anything"});
+    } catch (...) {
+      threw = true;
+    }
+    CHECK(!threw);
+    CHECK(ModelScan::liveThreads() == 0);
+    const auto got = scan.take();
+    CHECK(got && got->empty());
+  }
+  CHECK(ModelScan::liveThreads() == 0);
+}
+
 void test_filter() {
   std::vector<ModelEntry> all = {{"Amp_clean.nam", "/m/Amp_clean.nam", "/m", 1}, {"Crunch_amp.nam", "/m/Crunch_amp.nam", "/m", 1},
                                  {"Boost_drive.nam", "/p/Boost_drive.nam", "/p", 1}};
@@ -256,6 +292,7 @@ int main() {
   test_scan_checks_cancel_per_entry();
   test_model_scan_result();
   test_model_scan_destroyed_mid_scan_leaves_no_thread();
+  test_model_scan_failures_are_empty_scans();
   test_filter();
   test_display_name();
   test_truncate_by_measured_width();
