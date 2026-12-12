@@ -312,19 +312,24 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
 
   reloadAppearanceOnOpen();
   refreshDecor();
+  buildFrame();
+  if (!frame->open(parent, platformType, config)) {
+    close();
+    return false;
+  }
+  startTimer();
+  return true;
+}
 
+void Editor::buildFrame() {
   frame = new CFrame(CRect(0, 0, kWidth, kHeight), this);
   frame->setBackgroundColor(kFrameBackground);
   createSides(frame);   // the parameters are watched from here on
   const double zoom = FairyTapes::Ui::frameZoom(scale_, size_);
   if (zoom != 1.0) frame->setZoom(zoom);
-  if (!frame->open(parent, platformType, config)) {
-    close();
-    return false;
-  }
-  timer_ = makeOwned<CVSTGUITimer>([this](CVSTGUITimer*) { onTimer(); }, kTimerMs, true);
-  return true;
 }
+
+void Editor::startTimer() { timer_ = makeOwned<CVSTGUITimer>([this](CVSTGUITimer*) { onTimer(); }, kTimerMs, true); }
 
 void PLUGIN_API Editor::close() {
   // Timer first: nothing may touch the views once they start going away.
@@ -819,17 +824,14 @@ void Editor::updateModel() {
   modelName_ = name;
   modelError_ = error;
   if (state == 1) strip_->setModel(ModelStrip::Kind::Loading, {});
-  else if (state == 2 && !name.empty()) {
-    lastLoadedName_ = FairyTapes::Ui::displayName(name);
-    strip_->setModel(ModelStrip::Kind::Loaded, lastLoadedName_);
-  } else if (state == 3) {
-    // The controller refuses an overlong path itself and clears the name, but the processor keeps the previous model: say so.
-    const std::string kept = error == kPathTooLongError ? lastLoadedName_ : std::string();
+  else if (state == 2 && !name.empty()) strip_->setModel(ModelStrip::Kind::Loaded, FairyTapes::Ui::displayName(name));
+  else if (state == 3) {
+    // The controller refuses an overlong path itself and clears the name, but keeps modelPath(), the model the processor
+    // still plays: say so with its name. Read from the controller, so an editor opened later shows it too.
+    const std::string kept = error == kPathTooLongError ? FairyTapes::Ui::displayName(owner_->modelPath()) : std::string();
     strip_->setModel(ModelStrip::Kind::Error, error.empty() ? "Could not load model" : error, kept);
-  } else {
-    lastLoadedName_.clear();   // no model: nothing is kept
+  } else
     strip_->setModel(ModelStrip::Kind::NoModel, {});
-  }
 }
 
 // ---- Parameters -----------------------------------------------------------------------------------------------------

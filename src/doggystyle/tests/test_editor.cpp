@@ -36,6 +36,7 @@
 #include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/model_browser.h"
+#include "fairy_ui/model_scan.h"
 #include "fairy_ui/rack_controls.h"
 #include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/screw_view.h"
@@ -57,15 +58,19 @@
 #include "vstgui/lib/vstguiinit.h"
 #if SMTG_OS_LINUX
 #include "vstgui/lib/platform/linux/linuxfactory.h"
+#include "vstgui/lib/platform/platform_linux.h"
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -77,22 +82,27 @@ namespace FairyTapes::Doggystyle::Ui {
 
 // What the tests may reach inside the editor.
 struct EditorTest {
-  // Both sides of the panel in a container, as open() does in the frame (the parameters are watched from here on).
-  static VSTGUI::SharedPointer<VSTGUI::CViewContainer> buildSides(Editor& ed) {
-    auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
+  // What open() does without the platform window: the editor's own frame with both sides (the parameters are watched from
+  // here on) and the UI timer (registered with the test's run loop, which never fires it: tick() runs it). The frame is the
+  // editor's; it goes with the real close().
+  static VSTGUI::CViewContainer* buildSides(Editor& ed) {
     ed.refreshDecor();
-    ed.createSides(root);
-    return root;
+    ed.buildFrame();
+    ed.startTimer();
+    return ed.frame;
   }
-  // Removes the views, as close() does.
+  // The real Editor::close() (`root` is the frame buildSides returned).
   static void destroy(Editor& ed, VSTGUI::CViewContainer* root) {
-    ed.unwatchParameters();
-    ed.closeValueEdit(false);
-    ed.closeTapeEdit(false);
-    ed.closeBrowser();
-    ed.flip_.reset();
-    root->removeAll(true);
-    ed.resetViewPointers();
+    (void)root;
+    ed.close();
+  }
+  static VSTGUI::CFrame* frame(const Editor& ed) { return ed.frame; }
+  static bool hasTimer(const Editor& ed) { return ed.timer_ != nullptr; }
+  static uint32_t pendingParams(const Editor& ed) { return ed.pending_.load(); }
+  static bool watching(const Editor& ed) {
+    for (const auto& p : ed.watched_)
+      if (p) return true;
+    return false;
   }
   static VSTGUI::CViewContainer* front(const Editor& ed) { return ed.front_; }
   static FairyTapes::Ui::BackView* back(const Editor& ed) { return ed.back_; }
@@ -101,7 +111,6 @@ struct EditorTest {
   static void loadAppearance(Editor& ed, const std::filesystem::path& file) { ed.loadAppearance(file); }
   static void reloadAppearanceOnOpen(Editor& ed) { ed.reloadAppearanceOnOpen(); }
   static EditorSize appliedSize(const Editor& ed) { return ed.size_; }
-  static void setFrame(Editor& ed, VSTGUI::CFrame* frame) { ed.frame = frame; }
   static Steinberg::tresult setPlugFrame(Editor& ed, Steinberg::IPlugFrame* frame) {
     return static_cast<Steinberg::IPlugView&>(ed).setFrame(frame);
   }
@@ -208,9 +217,24 @@ struct EditCounter : Steinberg::Vst::IComponentHandler {
   Steinberg::uint32 PLUGIN_API release() override { return 1000; }
 };
 
+// The host's run loop without a window system: it only keeps the timers registered with it (the editor's UI timer) and
+// never fires them (the tests run the timer with EditorTest::tick).
+class TimerOnlyRunLoop : public VSTGUI::IRunLoop, public VSTGUI::AtomicReferenceCounted {
+public:
+  bool registerEventHandler(int, VSTGUI::IEventHandler*) override { return false; }
+  bool unregisterEventHandler(VSTGUI::IEventHandler*) override { return false; }
+  bool registerTimer(uint64_t, VSTGUI::ITimerHandler* h) override { return timers_.insert(h).second; }
+  bool unregisterTimer(VSTGUI::ITimerHandler* h) override { return timers_.erase(h) > 0; }
+  std::size_t timers() const { return timers_.size(); }
+
+private:
+  std::set<VSTGUI::ITimerHandler*> timers_;
+};
+
 namespace {
 int g_failed = 0, g_passed = 0;
 Controller* g_ctl = nullptr;
+TimerOnlyRunLoop* g_runLoop = nullptr;
 std::filesystem::path g_prefsHome;   // the scratch $XDG_CONFIG_HOME: an editor made here never reads the user's file
 
 #define ASSERT_TRUE(expr) do { \
@@ -692,6 +716,7 @@ void test_model_strip_states() {
     const double em = FairyTapes::Ui::normalizedFontSize(FairyTapes::Ui::TapeFontId::Zeyada, 13.0);
     ASSERT_TRUE(FairyTapes::Ui::textWidth(FairyTapes::Ui::TapeFontId::Zeyada, strip->shownText(), em) <= kModelStripMaxTextWidth + 1e-6);
   }
+  g_ctl->requestModelLoad("/models/A very long model name that never fits the strip.nam");
   sendStatus(ModelStatus{2, "A very long model name that never fits the strip.nam", "", false});
   EditorTest::tick(ed);
   g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));
@@ -714,8 +739,8 @@ void test_model_strip_states() {
   g_ctl->requestModelLoad("/models/amp.nam");
 
   // the click: the browser over the whole window (needs the frame), one at a time; LOAD asks the controller
-  auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), &ed);
-  EditorTest::setFrame(ed, frame);
+  VSTGUI::CFrame* frame = EditorTest::frame(ed);
+  ASSERT_TRUE(frame != nullptr);
   VSTGUI::CPoint at = sr.getCenter();
   ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
   FairyTapes::Ui::ModelBrowser* browser = EditorTest::browser(ed);
@@ -736,8 +761,6 @@ void test_model_strip_states() {
   ASSERT_TRUE(EditorTest::browser(ed) != nullptr && frame->isChild(EditorTest::browser(ed)));
   EditorTest::destroy(ed, root);
   ASSERT_TRUE(EditorTest::browser(ed) == nullptr);
-  EditorTest::setFrame(ed, nullptr);
-  frame->forget();
   g_ctl->requestModelLoad("");
   sendStatus(ModelStatus{0, "", "", false});
   std::filesystem::remove(userPrefsFile());
@@ -772,8 +795,8 @@ void test_open_close_refcounts_clean() {
     const auto leftPanel = panel->getNbReference(), leftStrip = strip->getNbReference();
     panel->forget();
     strip->forget();
-    ASSERT_TRUE(leftPanel == 1 && leftStrip == 1);   // only the test's reference: the container let them go
-    ASSERT_TRUE(root->getNbReference() == 1);
+    ASSERT_TRUE(leftPanel == 1 && leftStrip == 1);   // only the test's reference: the frame let them go
+    ASSERT_TRUE(EditorTest::frame(*ed) == nullptr && !EditorTest::hasTimer(*ed) && !EditorTest::watching(*ed));
     ASSERT_TRUE(view->release() == 0);
   }
   ASSERT_TRUE(g_ctl->createView("not an editor") == nullptr);
@@ -923,9 +946,8 @@ void test_size_rejected_by_host_keeps_window() {
     ASSERT_TRUE(ed.setContentScaleFactor(1.0f) == Steinberg::kResultTrue);
     ASSERT_TRUE(EditorTest::setPlugFrame(ed, &host) == Steinberg::kResultTrue);
     auto root = EditorTest::buildSides(ed);
-    auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, 1000, 470), &ed);
-    EditorTest::setFrame(ed, frame);
-    frame->setZoom(0.9);
+    VSTGUI::CFrame* frame = EditorTest::frame(ed);
+    ASSERT_TRUE(frame != nullptr && std::fabs(frame->getTransform().m11 - 0.9) < 1e-9);   // SIZE 90 %
     FairyTapes::Ui::BackView* back = EditorTest::back(ed);
     ASSERT_TRUE(back != nullptr && back->selected(kSetSize) == 1);
     ASSERT_TRUE(chooseOption(back, kSetSize, 3));   // 125 %: the host says no
@@ -948,8 +970,7 @@ void test_size_rejected_by_host_keeps_window() {
     ASSERT_TRUE(host.requests.size() == 2 && host.requests[1].getWidth() == 1000);
     ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && std::fabs(frame->getTransform().m11 - 1.0) < 1e-9 && loadPrefs(file).size == EditorSize::S100);
     EditorTest::destroy(ed, root);
-    EditorTest::setFrame(ed, nullptr);
-    frame->forget();
+    ASSERT_TRUE(EditorTest::frame(ed) == nullptr);
     ASSERT_TRUE(EditorTest::setPlugFrame(ed, nullptr) == Steinberg::kResultTrue);
   }
   ASSERT_TRUE(host.refs == 0);
@@ -1204,6 +1225,115 @@ void test_settings_text_fits_the_label_column() {
   ASSERT_TRUE(fits);
 }
 
+// The overlong-path error says which model still plays ("<name> kept") from the controller's modelPath(), not from what an
+// editor saw: the same editor closed and opened again, and a new editor (a host makes one per opening), show it too.
+void test_strip_kept_name_survives_reopen() {
+  resetAll();
+  writePrefs(userPrefsFile(), "modelFolders=set\n");
+  g_ctl->requestModelLoad("/models/amp.nam");   // no peer: the path is remembered
+  sendStatus(ModelStatus{2, "amp.nam", "", false});
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(EditorTest::strip(ed)->kind() == ModelStrip::Kind::Loaded);
+    EditorTest::destroy(ed, root);
+  }
+  g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));   // refused while no editor is open
+  ASSERT_TRUE(g_ctl->modelState() == 3 && g_ctl->modelPath() == "/models/amp.nam");
+  {
+    Editor ed(g_ctl);   // opened after the refusal: it never saw the model loaded
+    auto root = EditorTest::buildSides(ed);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(EditorTest::strip(ed)->kind() == ModelStrip::Kind::Error && EditorTest::strip(ed)->shownText() == "amp kept");
+    EditorTest::destroy(ed, root);
+    root = EditorTest::buildSides(ed);   // the same editor closed and opened again
+    EditorTest::tick(ed);
+    ASSERT_TRUE(EditorTest::strip(ed)->kind() == ModelStrip::Kind::Error && EditorTest::strip(ed)->shownText() == "amp kept");
+    EditorTest::destroy(ed, root);
+  }
+  g_ctl->requestModelLoad("");
+  sendStatus(ModelStatus{0, "", "", false});
+  std::filesystem::remove(userPrefsFile());
+  resetAll();
+}
+
+// The real close() after the real open() steps (without the platform window): the UI timer is stopped and gone, the
+// parameters are no longer watched (a host change flags nothing), the frame and the model browser are gone, and a browser
+// closed from inside its own handler just before does not close the next one on the next opening.
+void test_real_close_releases_timer_watchers_and_browser() {
+  resetAll();
+  writePrefs(userPrefsFile(), "modelFolders=set\n");
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  ASSERT_TRUE(g_runLoop->timers() == 1 && EditorTest::hasTimer(ed) && EditorTest::watching(ed));
+  ModelStrip* strip = EditorTest::strip(ed);
+  VSTGUI::CPoint at = strip->getViewSize().getCenter();
+  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  FairyTapes::Ui::ModelBrowser* browser = EditorTest::browser(ed);
+  ASSERT_TRUE(browser != nullptr);
+  browser->onClose();   // CANCEL pressed: removed on the next timer run, but the editor closes first
+  EditorTest::destroy(ed, root);
+  ASSERT_TRUE(g_runLoop->timers() == 0 && !EditorTest::hasTimer(ed));
+  ASSERT_TRUE(!EditorTest::watching(ed) && EditorTest::frame(ed) == nullptr && EditorTest::browser(ed) == nullptr);
+  g_ctl->setParamNormalized(kMix, 0.25);   // a host change after the close
+  ASSERT_TRUE(EditorTest::pendingParams(ed) == 0);
+  ASSERT_TRUE(FairyTapes::Ui::ModelScan::liveThreads() == 0);
+  // opened again: the browser it opens stays open over the timer runs
+  root = EditorTest::buildSides(ed);
+  strip = EditorTest::strip(ed);
+  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  ASSERT_TRUE(EditorTest::browser(ed) != nullptr);
+  EditorTest::tick(ed);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(EditorTest::browser(ed) != nullptr && EditorTest::frame(ed)->isChild(EditorTest::browser(ed)));
+  EditorTest::destroy(ed, root);
+  ASSERT_TRUE(g_runLoop->timers() == 0);
+  // the real open() without a window to open in: it fails and closes again, nothing left behind
+  ASSERT_TRUE(!ed.open(nullptr, VSTGUI::PlatformType::kDefaultNative));
+  ASSERT_TRUE(EditorTest::frame(ed) == nullptr && !EditorTest::hasTimer(ed) && !EditorTest::watching(ed) && g_runLoop->timers() == 0);
+  std::filesystem::remove(userPrefsFile());
+  resetAll();
+}
+
+// A large model folder still being scanned when the browser goes (LOAD, CANCEL, the editor closed): the browser waits for
+// its scan thread, which stops at the next entry, so it goes quickly and no thread runs the module's code afterwards.
+void test_browser_gone_mid_scan_leaves_no_thread() {
+  namespace fs = std::filesystem;
+  const fs::path tree = g_prefsHome / "big_model_tree";
+  for (int d = 0; d < 150; ++d) {
+    const fs::path dir = tree / ("d" + std::to_string(d));
+    fs::create_directories(dir);
+    for (int f = 0; f < 200; ++f) std::ofstream(dir / ("f" + std::to_string(f) + (f % 40 == 0 ? ".nam" : ".txt")));
+  }
+  using Clock = std::chrono::steady_clock;
+  FairyTapes::Ui::ModelFolderStore store;
+  store.load = [tree]() -> std::optional<std::vector<std::string>> { return std::vector<std::string>{tree.string()}; };
+  for (int round = 0; round < 3; ++round) {
+    auto* browser = new FairyTapes::Ui::ModelBrowser(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), "", store);
+    ASSERT_TRUE(FairyTapes::Ui::ModelScan::liveThreads() == 1);
+    const auto t0 = Clock::now();
+    browser->forget();
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    ASSERT_TRUE(FairyTapes::Ui::ModelScan::liveThreads() == 0);
+    ASSERT_TRUE(ms < 250.0);
+  }
+  // the same through the editor: the browser open over a scan, then the editor closed
+  writePrefs(userPrefsFile(), "modelFolders=set\nmodelFolder=" + tree.string() + "\n");
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    VSTGUI::CPoint at = EditorTest::strip(ed)->getViewSize().getCenter();
+    ASSERT_TRUE(EditorTest::strip(ed)->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+    ASSERT_TRUE(EditorTest::browser(ed) != nullptr && FairyTapes::Ui::ModelScan::liveThreads() == 1);
+    EditorTest::destroy(ed, root);
+    ASSERT_TRUE(FairyTapes::Ui::ModelScan::liveThreads() == 0);
+  }
+  std::filesystem::remove(userPrefsFile());
+  std::error_code ec;
+  fs::remove_all(tree, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1216,7 +1346,12 @@ int main() {
   setenv("XDG_CONFIG_HOME", scratch, 1);
   VSTGUI::init(nullptr);
 #if SMTG_OS_LINUX
-  if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) lf->setResourcePath("/nonexistent/");   // no grain tile
+  auto runLoop = VSTGUI::makeOwned<TimerOnlyRunLoop>();
+  g_runLoop = runLoop.get();
+  if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) {
+    lf->setResourcePath("/nonexistent/");   // no grain tile
+    lf->setRunLoop(runLoop);                // the editor's UI timer registers here
+  }
 #endif
   Controller ctl;
   ctl.initialize(nullptr);
@@ -1246,8 +1381,15 @@ int main() {
   RUN_TEST(test_hidden_params_not_automatable);
   RUN_TEST(test_panel_value_text_matches_controller);
   RUN_TEST(test_settings_text_fits_the_label_column);
+  RUN_TEST(test_strip_kept_name_survives_reopen);
+  RUN_TEST(test_real_close_releases_timer_watchers_and_browser);
+  RUN_TEST(test_browser_gone_mid_scan_leaves_no_thread);
   ctl.terminate();
   g_ctl = nullptr;
+#if SMTG_OS_LINUX
+  if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) lf->setRunLoop(nullptr);
+  g_runLoop = nullptr;
+#endif
   VSTGUI::exit();
   std::error_code ec;
   std::filesystem::remove_all(g_prefsHome, ec);

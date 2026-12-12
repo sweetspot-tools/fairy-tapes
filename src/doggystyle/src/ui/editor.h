@@ -135,6 +135,10 @@ private:
   friend struct EditorTest;
   friend struct EditorPreview;
 
+  // open() without the platform window: the frame with both sides (watches the parameters), then the UI timer. The editor
+  // tests run these and the real close().
+  void buildFrame();
+  void startTimer();
   void createSides(VSTGUI::CViewContainer* host);
   void createViews(VSTGUI::CViewContainer* parent);
   void resetViewPointers();
@@ -214,7 +218,6 @@ private:
   bool browserClosing_ = false;                          // asked from inside its own mouse handler: removed on the timer
   int modelState_ = -1;                                  // the controller's model status, as last shown
   std::string modelName_, modelError_;
-  std::string lastLoadedName_;                           // the last model shown as loaded, for the strip after an overlong-path error
   bool bypass_ = false;   // kBypass, as last applied
   bool namOn_ = false;    // NAM IN (kNamBypass = 0), as last applied
 

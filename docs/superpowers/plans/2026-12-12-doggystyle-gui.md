@@ -221,3 +221,4 @@ Note di chiusura (2026-12-12): nel Task 9 sono emersi e risolti due difetti dell
 ### Revisione dei minori (2026-12-12)
 
 - [x] Thread della scansione dei modelli in `shared/ui` (`ModelScan`): mai staccato, annullato e atteso alla chiusura del browser (spec §12); vale anche per The Stripper.
+- [x] Striscia del modello: "<nome> kept" da `modelPath()` del controller, resta dopo una riapertura (spec §12); l'harness dei test usa i passi veri di `open()` (senza finestra) e il vero `close()`.
