@@ -56,7 +56,7 @@ The front panel has five boxes in two rows:
 
 - **INPUT:** the **Input** and **Detector HP** knobs.
 - **LEVEL:** LED meters for IN L/R and OUT L/R (−60 to +6 dB) and two clip LEDs, **IN** and **OUT**, which light when a
-  sample reaches 0 dBFS and stay on until you click one (both are cleared).
+  sample reaches 0 dBFS and stay on until you click one (both are cleared; a new clip lights them again).
 - **OUTPUT:** the **Output** and **Mix** knobs and the **Bypass** button (red LED).
 - **SLAP:** **Amount**, **Ratio** (five lit faces: 4, 8, 12, 20, All), **Attack** and **Release**, and a row of 16 LEDs
   that shows the gain reduction of the branch (amber, the last quarter red, 0 to 24 dB).
@@ -164,7 +164,7 @@ then the instance **decor** (the wear seed, the angles of the four screws, the t
 (mode Auto / Manual, whether marks exist, one value per parameter; shared code in
 `shared/ui/include/fairy_ui/recall_marks.h`). v1 (parameters and model path only) still loads, with the defaults for what
 it lacks; a missing or 0 seed generates a new one, saved with the next `getState`. An unknown version, short data or a
-non-finite parameter refuses the state. Parameters are clamped to [0, 1], angles wrap to [0, 360), tape texts keep
+non-finite parameter is replaced by its default (the state still loads). Parameters are clamped to [0, 1], angles wrap to [0, 360), tape texts keep
 printable ASCII only (at most 14 characters, 6 texts); a non-finite mark takes the parameter's loaded value, a mark flag
 other than 0 or 1 refuses the state. Editing the decor (screws, texts, RECALL MARKS, MARK NOW) marks the project as
 changed. The model folders are not in the state (they are per user).
@@ -180,7 +180,7 @@ controller, the meters stay still but the plug-in works normally.
 | 1000 / 1001 | `kMeterInL` / `kMeterInR` | input peak L / R, linear over −60 to +6 dB |
 | 1002 / 1003 | `kMeterOutL` / `kMeterOutR` | output peak L / R (after Bypass), linear over −60 to +6 dB |
 | 1004 / 1005 | `kReductionSlap` / `kReductionThump` | gain reduction of each branch, before Blend, 0 to 24 dB |
-| 1006 / 1007 | `kClipIn` / `kClipOut` | 1 when a sample reached 1.0 or more, until cleared |
+| 1006 / 1007 | `kClipIn` / `kClipOut` | 1 once a sample reached 1.0 or more, and held in every write until cleared by clicking a clip LED (`kClearClips`) |
 | 1008 | `kClearClips` | the only writable one: the editor writes 1 when a clip LED is clicked; the processor clears the clips and answers 0 |
 
 ### Graphics
@@ -201,9 +201,9 @@ missing, that font's text is written with the plain system font. Sources and lic
 `cmake --build <build> --target doggystyle_render`. Options: `bypass`, `namoff`, `meters`, `clips`,
 `wear=off|light|heavy`, `seed=<n>`, `tape<slot>=<text>`, `back=settings|routing|credits`, `flip=<0..1>`,
 `size=75|90|100|125`, `recall` then `moved` (four knobs turned away, so their recall marks show), `notes=hide|show`,
-`model=<name>`; the full list is at the top of `tools/render_editor.cpp`. The preferences file is never read. The images
+`model=<name>`; the full list is at the top of `tools/render_editor.cpp`. The preferences file is not used (the tool runs with the defaults). The images
 `docs/images/panel.png` and `routing.png` of this README come from this tool (`doggystyle_render panel.png meters
-model="Plexi crunch" seed=7 tape0=DOGGY tape4=slap` and `doggystyle_render routing.png back=routing seed=7`), not from
+model="Crunch amp" seed=7 tape0=DOGGY tape4=slap` and `doggystyle_render routing.png back=routing seed=7`), not from
 `docs/mockups/render_previews.js`, which needs a browser driver and a local server. The HTML preview
 (`docs/mockups/doggystyle_rack.html`) is the reference of the look.
 

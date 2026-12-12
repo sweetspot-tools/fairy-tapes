@@ -668,9 +668,9 @@ void test_model_strip_states() {
   sendStatus(ModelStatus{1, "", "", false});
   EditorTest::tick(ed);
   ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Loading);
-  sendStatus(ModelStatus{2, "Plexi \xC3\xA8 crunch.nam", "", false});
+  sendStatus(ModelStatus{2, "Crunch \xC3\xA8 amp.nam", "", false});
   EditorTest::tick(ed);
-  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Loaded && strip->text() == "Plexi \xC3\xA8 crunch");
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Loaded && strip->text() == "Crunch \xC3\xA8 amp");
   sendStatus(ModelStatus{3, "", "File not found", false});
   EditorTest::tick(ed);
   ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Error && strip->text() == "File not found");

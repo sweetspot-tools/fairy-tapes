@@ -108,7 +108,7 @@ void test_layout_variation_is_seeded_and_bounded() {
 
 void test_fit_truncates_by_measured_width() {
   for (TapeFontId f : kFonts) {
-    const std::string name = "Plexi_crunch_with_a_very_long_name_indeed";
+    const std::string name = "Crunch_amp_with_a_very_long_name_indeed";
     const double full = textWidth(f, name, 14);
     CHECK(fitTapeText(f, name, 14, full + 1) == name);                   // fits: untouched
     const std::string cut = fitTapeText(f, name, 14, full / 2);

@@ -33,21 +33,21 @@ struct TempDir {
 
 void test_scan_finds_nam_files_recursively() {
   TempDir t;
-  touch(t.root / "a" / "Plexi.nam", "1234");
-  touch(t.root / "a" / "deep" / "er" / "Twin.NAM");
+  touch(t.root / "a" / "Crunch.nam", "1234");
+  touch(t.root / "a" / "deep" / "er" / "Combo.NAM");
   touch(t.root / "a" / "notes.txt");
   touch(t.root / "a" / "model.nam.bak");
   touch(t.root / "b" / "Fuzz.nam");
   const auto found = scanFolders({(t.root / "a").string(), (t.root / "b").string()});
   CHECK(found.size() == 3);
-  bool plexi = false, twin = false, fuzz = false;
+  bool crunch = false, combo = false, fuzz = false;
   for (const auto& e : found) {
-    if (e.name == "Plexi.nam") { plexi = true; CHECK(e.bytes == 4); CHECK(e.folder == (t.root / "a").string()); }
-    if (e.name == "Twin.NAM") twin = true;
+    if (e.name == "Crunch.nam") { crunch = true; CHECK(e.bytes == 4); CHECK(e.folder == (t.root / "a").string()); }
+    if (e.name == "Combo.NAM") combo = true;
     if (e.name == "Fuzz.nam") fuzz = true;
     CHECK(fs::path(e.path).is_absolute());
   }
-  CHECK(plexi && twin && fuzz);
+  CHECK(crunch && combo && fuzz);
 }
 
 void test_scan_is_sorted_by_name_ignoring_case() {
@@ -124,20 +124,20 @@ void test_scan_survives_symlink_loop() {
 }
 
 void test_filter() {
-  std::vector<ModelEntry> all = {{"JCM_clean.nam", "/m/JCM_clean.nam", "/m", 1}, {"Plexi_crunch.nam", "/m/Plexi_crunch.nam", "/m", 1},
-                                 {"TS_drive.nam", "/p/TS_drive.nam", "/p", 1}};
+  std::vector<ModelEntry> all = {{"Amp_clean.nam", "/m/Amp_clean.nam", "/m", 1}, {"Crunch_amp.nam", "/m/Crunch_amp.nam", "/m", 1},
+                                 {"Boost_drive.nam", "/p/Boost_drive.nam", "/p", 1}};
   CHECK(filterModels(all, "").size() == 3);
-  CHECK(filterModels(all, "plexi").size() == 1);   // case-insensitive
-  CHECK(filterModels(all, "  PLEXI ").size() == 1);   // trimmed
+  CHECK(filterModels(all, "crunch").size() == 1);   // case-insensitive
+  CHECK(filterModels(all, "  CRUNCH ").size() == 1);   // trimmed
   CHECK(filterModels(all, "zzz").empty());
   CHECK(filterModels(all, "", "/p").size() == 1);   // folder restriction
   CHECK(filterModels(all, "drive", "/m").empty());
 }
 
 void test_display_name() {
-  CHECK(displayName("JCM_clean_v2.nam") == "JCM_clean_v2");
-  CHECK(displayName("Twin.NAM") == "Twin");
-  CHECK(displayName("/home/u/Amps/Plexi crunch.nam") == "Plexi crunch");
+  CHECK(displayName("Amp_clean_v2.nam") == "Amp_clean_v2");
+  CHECK(displayName("Combo.NAM") == "Combo");
+  CHECK(displayName("/home/u/Amps/Crunch amp.nam") == "Crunch amp");
   CHECK(displayName("noextension") == "noextension");
   CHECK(displayName("") == "");
   CHECK(displayName(".nam") == ".nam");   // a name must remain
@@ -160,7 +160,7 @@ void test_truncate_by_measured_width() {
 
 void test_strip_tooltip() {
   // NAM on: the full file name (extension and all) once a model is loaded, the error text when it failed
-  CHECK(stripTooltip(2, "JCM clean v2.nam", "") == "JCM clean v2.nam");
+  CHECK(stripTooltip(2, "Amp clean v2.nam", "") == "Amp clean v2.nam");
   CHECK(stripTooltip(3, "", "File not found") == "File not found");
   CHECK(stripTooltip(1, "", "") == "Loading the model");
   CHECK(stripTooltip(0, "", "") == "Click to choose a NAM model");
