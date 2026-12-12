@@ -49,7 +49,8 @@ constexpr double kMeterMinDb = -60.0;
 constexpr double kMeterMaxDb = 6.0;
 constexpr double kReductionMaxDb = 24.0;
 
-// Linear maps, clamped; NaN and infinities fall to 0 (the neutral end).
+// Linear maps, clamped. NaN -> 0 in the *NormFromDb functions (the neutral end); +Inf clamps to 1, -Inf to 0.
+// The *FromNorm functions map a non-finite input to 0.
 inline double meterNormFromDb(double db) {
   if (std::isnan(db)) return 0.0;
   return std::clamp((db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb), 0.0, 1.0);

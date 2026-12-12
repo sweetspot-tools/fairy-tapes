@@ -361,26 +361,47 @@ void checkClearClips(IPluginFactory* f) {
   if (!p.comp || !p.proc) return;
   p.start();
   const auto hot = tone(kBlock, 2.0f);   // +6 dBFS in: clips
-  OutChanges out;
-  p.run(hot, nullptr, &out);
-  CHECK(out.has(kClipIn) && out.last(kClipIn) == 1.0);
   const auto quiet = tone(kBlock, 0.01f);
+  // Blocks of 256 samples: the limiter writes on the first block, then every 3 blocks (768 samples).
+  OutChanges out;
+  p.run(quiet, nullptr, &out);   // first write
+  CHECK(out.has(kClipIn) && out.last(kClipIn) == 0.0);
+  p.run(hot, nullptr, &out);     // no write: the clip stays pending in the accumulator
+  CHECK(out.written[kClipIn].size() == 1);
   Changes clear;
   clear.q.id = kClearClips;
   clear.q.value = 1.0;
+  p.run(quiet, &clear, &out);    // clear while the clip is pending; still no write
+  CHECK(out.written[kClipIn].size() == 1);
+  CHECK(out.has(kClearClips) && out.written[kClearClips].size() == 1 && out.last(kClearClips) == 0.0);   // acknowledged
+  p.run(quiet, nullptr, &out);   // the next write
+  CHECK(out.written[kClipIn].size() == 2);
+  CHECK(out.last(kClipIn) == 0.0 && out.last(kClipOut) == 0.0);
+  CHECK(out.written[kClearClips].size() == 1);   // acknowledged once
+
+  // Control: without the clear the pending clip is published.
+  Plug q(f);
+  if (!q.comp || !q.proc) return;
+  q.start();
   OutChanges out2;
-  p.run(quiet, &clear, &out2);
-  for (int b = 0; b < 4; ++b) p.run(quiet, nullptr, &out2);   // the next write is due after 16 ms
-  CHECK(out2.has(kClearClips) && out2.last(kClearClips) == 0.0);   // acknowledged
-  CHECK(out2.has(kClipIn) && out2.last(kClipIn) == 0.0);           // and the flags are down
-  CHECK(out2.has(kClipOut) && out2.last(kClipOut) == 0.0);
-  CHECK(out2.written[kClearClips].size() == 1);                     // acknowledged once
-  // Below 0.5 does nothing.
-  p.run(hot, nullptr, nullptr);
+  q.run(quiet, nullptr, &out2);
+  q.run(hot, nullptr, &out2);
+  q.run(quiet, nullptr, &out2);
+  q.run(quiet, nullptr, &out2);
+  CHECK(out2.written[kClipIn].size() == 2 && out2.last(kClipIn) == 1.0);
+
+  // A value below 0.5 does nothing: no ack, clip kept.
+  Plug r(f);
+  if (!r.comp || !r.proc) return;
+  r.start();
+  OutChanges out3;
+  r.run(quiet, nullptr, &out3);
+  r.run(hot, nullptr, &out3);
   clear.q.value = 0.2;
-  OutChanges out4;
-  p.run(hot, &clear, &out4);
-  CHECK(!out4.has(kClearClips));
+  r.run(quiet, &clear, &out3);
+  r.run(quiet, nullptr, &out3);
+  CHECK(!out3.has(kClearClips));
+  CHECK(out3.last(kClipIn) == 1.0);
 }
 
 void checkDisplayFiniteOnNan(IPluginFactory* f) {
@@ -388,12 +409,31 @@ void checkDisplayFiniteOnNan(IPluginFactory* f) {
   if (!p.comp || !p.proc) return;
   p.start();
   const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
   OutChanges out;
+  const auto finite = [&out]() {
+    for (const auto& [id, points] : out.written)
+      for (const ParamValue v : points) CHECK(std::isfinite(v) && v >= 0.0 && v <= 1.0);
+  };
   p.run(std::vector<float>(kBlock, nan), nullptr, &out);
   p.run(tone(kBlock, 0.5f), nullptr, &out);
-  for (const auto& [id, points] : out.written)
-    for (const ParamValue v : points) CHECK(std::isfinite(v) && v >= 0.0 && v <= 1.0);
   CHECK(out.has(kMeterInL));
+  finite();
+  // Empty and one-sample blocks, and +-Inf, through the display path.
+  for (int i = 0; i < 4; ++i) {
+    p.run({}, nullptr, &out);
+    p.run(std::vector<float>(1, 0.5f), nullptr, &out);
+    p.run(std::vector<float>(1, nan), nullptr, &out);
+  }
+  std::vector<float> mixed(kBlock, 0.1f);
+  mixed[3] = inf;
+  mixed[9] = -inf;
+  mixed[20] = nan;
+  for (int i = 0; i < 6; ++i) p.run(mixed, nullptr, &out);
+  p.run(std::vector<float>(kBlock, -inf), nullptr, &out);
+  for (int i = 0; i < 6; ++i) p.run(tone(kBlock, 0.1f), nullptr, &out);
+  finite();
+  CHECK(out.has(kClipIn) && out.has(kReductionSlap) && out.has(kReductionThump));
 }
 
 /// doggystyle.json next to the binary: loaded at initialize, kept unless the project has its own model.

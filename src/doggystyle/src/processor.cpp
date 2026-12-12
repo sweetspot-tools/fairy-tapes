@@ -87,13 +87,14 @@ void Processor::updateParamsFromChanges(Steinberg::Vst::IParameterChanges* chang
     const Steinberg::Vst::ParamID id = queue->getParameterId();
     Steinberg::Vst::ParamValue value = 0.;
     Steinberg::int32 offset = 0;
-    if (queue->getPoint(queue->getPointCount() - 1, offset, value) != Steinberg::kResultOk)
-      continue;
     if (id == kClearClips) {   // writable display parameter: not part of the persistent table
-      if (value >= 0.5)
-        clearClipsRequested_ = true;
+      for (Steinberg::int32 k = 0; k < queue->getPointCount(); ++k)   // any point >= 0.5 in the block counts
+        if (queue->getPoint(k, offset, value) == Steinberg::kResultOk && value >= 0.5)
+          clearClipsRequested_ = true;
       continue;
     }
+    if (queue->getPoint(queue->getPointCount() - 1, offset, value) != Steinberg::kResultOk)
+      continue;
     if (id < static_cast<Steinberg::Vst::ParamID>(kNumParams))
       params_[id] = value;
   }
