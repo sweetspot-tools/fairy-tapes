@@ -1,7 +1,8 @@
 /**
  * Fairy Tapes · Doggystyle — Display publishing helpers (pure, no SDK).
  * The processor writes the hidden meter/reduction/clip parameters at most once per kDisplayIntervalMs of audio time;
- * between two writes the accumulator keeps the extremes so a short peak or clip is never missed.
+ * between two writes the accumulator keeps the extremes so a short peak or clip is never missed. The clip flags are held:
+ * once a block clipped they stay set in every following take() until clearClips() (the click on the clip LED).
  */
 
 #pragma once
@@ -39,7 +40,7 @@ private:
   long long interval_ = 768, since_ = 768;
 };
 
-// Max of the peaks and of the reductions, OR of the clip flags, until take().
+// Max of the peaks and of the reductions until take(); OR of the clip flags until clearClips() (they survive take()).
 class DisplayAccumulator {
 public:
   void add(const DisplayValues& d) {
@@ -54,7 +55,10 @@ public:
   }
   DisplayValues take() {
     const DisplayValues r = acc_;
+    const bool clipIn = acc_.clipIn, clipOut = acc_.clipOut;   // held: only clearClips() resets them
     acc_ = kEmpty;
+    acc_.clipIn = clipIn;
+    acc_.clipOut = clipOut;
     return r;
   }
   void clearClips() { acc_.clipIn = acc_.clipOut = false; }

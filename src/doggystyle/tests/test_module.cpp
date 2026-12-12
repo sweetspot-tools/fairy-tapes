@@ -417,6 +417,40 @@ void checkClearClips(IPluginFactory* f) {
   CHECK(out3.last(kClipIn) == 1.0);
 }
 
+/// A clip is held: once a block clipped, every published write shows 1 until kClearClips clears it; a later clip shows again.
+void checkClipsSticky(IPluginFactory* f) {
+  Plug p(f);
+  if (!p.comp || !p.proc) return;
+  p.start();
+  const auto hot = tone(kBlock, 2.0f);
+  const auto quiet = tone(kBlock, 0.01f);
+  OutChanges out;
+  p.run(quiet, nullptr, &out);
+  p.run(hot, nullptr, &out);
+  const std::size_t afterHot = out.written[kClipIn].size();
+  for (int b = 0; b < 18; ++b) p.run(quiet, nullptr, &out);   // 6 more writes with nothing clipping
+  const auto& in = out.written[kClipIn];
+  const auto& outc = out.written[kClipOut];
+  CHECK(in.size() >= afterHot + 5);
+  bool held = in.size() > afterHot;
+  for (std::size_t i = afterHot; i < in.size(); ++i) held = held && in[i] == 1.0;
+  CHECK(held);
+  CHECK(!outc.empty() && outc.back() == 1.0);   // the hot block clips the output too (+6 dBFS in, unity chain)
+  for (std::size_t i = 1; i < outc.size(); ++i) CHECK(outc[i - 1] != 1.0 || outc[i] == 1.0);   // never drops back by itself
+
+  Changes clear;
+  clear.q.id = kClearClips;
+  clear.q.value = 1.0;
+  p.run(quiet, &clear, &out);
+  for (int b = 0; b < 3; ++b) p.run(quiet, nullptr, &out);
+  CHECK(out.last(kClipIn) == 0.0 && out.last(kClipOut) == 0.0);   // the next write after the clear
+  for (int b = 0; b < 6; ++b) p.run(quiet, nullptr, &out);
+  CHECK(out.last(kClipIn) == 0.0);                                  // and it stays cleared
+  p.run(hot, nullptr, &out);
+  for (int b = 0; b < 3; ++b) p.run(quiet, nullptr, &out);
+  CHECK(out.last(kClipIn) == 1.0);                                  // a clip after the clear shows again
+}
+
 void checkDisplayFiniteOnNan(IPluginFactory* f) {
   Plug p(f);
   if (!p.comp || !p.proc) return;
@@ -685,6 +719,7 @@ int main() {
       checkProcessor(f);
       checkDisplay(f);
       checkClearClips(f);
+      checkClipsSticky(f);
       checkDisplayFiniteOnNan(f);
       checkModelConfig(f, moduleDir);
       test_load_model_message_loads_fixture(f);

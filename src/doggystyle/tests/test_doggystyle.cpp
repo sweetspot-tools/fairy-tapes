@@ -1079,12 +1079,15 @@ void test_output_unchanged_by_reduction_readout() {
   prepared(plain, p);
   prepared(read, p);
   std::vector<float> a = in, ar = in, b = in, br = in;
+  double readSum = 0.0;   // the readout must have something to read, or the test would be vacuous
   for (std::size_t off = 0; off < a.size(); off += kBlock) {
     const int n = static_cast<int>(std::min<std::size_t>(kBlock, a.size() - off));
     plain.process(a.data() + off, ar.data() + off, n);
     read.process(b.data() + off, br.data() + off, n);
-    read.takeReductionDb();
+    const BranchReduction red = read.takeReductionDb();
+    readSum += static_cast<double>(red.slapDb) + static_cast<double>(red.thumpDb);
   }
+  ASSERT_TRUE(readSum > 0.0);
   ASSERT_TRUE(std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
   ASSERT_TRUE(std::memcmp(ar.data(), br.data(), ar.size() * sizeof(float)) == 0);
 }
@@ -1278,10 +1281,21 @@ void test_accumulator_max_and_clear() {
   ASSERT_NEAR(r.slapReductionDb, 3.f, 1e-6);
   ASSERT_NEAR(r.thumpReductionDb, 5.f, 1e-6);
   ASSERT_TRUE(r.clipIn && r.clipOut);
-  r = acc.take();   // take() starts over
-  ASSERT_TRUE(r.inPeakDb[0] <= -100.f && !r.clipIn && !r.clipOut && r.slapReductionDb == 0.f);
+  r = acc.take();   // take() starts over for peaks and reductions; the clip flags stay until clearClips()
+  ASSERT_TRUE(r.inPeakDb[0] <= -100.f && r.slapReductionDb == 0.f);
+  ASSERT_TRUE(r.clipIn && r.clipOut);
+  r = acc.take();
+  ASSERT_TRUE(r.clipIn && r.clipOut);   // still, however many writes follow
+  acc.clearClips();
+  r = acc.take();
+  ASSERT_TRUE(!r.clipIn && !r.clipOut);
+  acc.add(b);   // a clip after the clear shows again
+  r = acc.take();
+  ASSERT_TRUE(r.clipIn && !r.clipOut);
 
+  acc.clearClips();
   acc.add(a);
+  acc.add(b);
   acc.clearClips();
   r = acc.take();
   ASSERT_TRUE(!r.clipIn && !r.clipOut);

@@ -68,6 +68,7 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
     }
     displayLimiter_.prepare(processSetup.sampleRate);
     displayAcc_.take();
+    displayAcc_.clearClips();   // a new activation starts with the clip LEDs off
     clearClipsRequested_ = clearClipsAck_ = false;
     prepared_ = true;
   } else {
