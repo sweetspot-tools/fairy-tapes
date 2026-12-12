@@ -1,0 +1,124 @@
+{
+  "products": [
+    {
+      "id": "the-stripper",
+      "name": "The Stripper",
+      "description": "Bus-oriented channel strip: filters, 4-band EQ, compression, drive with NAM or tape, limiter and gate",
+      "image": "https://raw.githubusercontent.com/sweetspot-tools/.github/main/profile/images/fairy-tapes-the-stripper.png",
+      "tagPrefix": "the-stripper-",
+      "assets": [
+        {
+          "platform": "linux",
+          "format": "vst3",
+          "pattern": "TheStripper-*-linux.zip"
+        },
+        {
+          "platform": "windows",
+          "format": "vst3",
+          "pattern": "TheStripper-*-windows.zip"
+        },
+        {
+          "platform": "macos",
+          "format": "vst3",
+          "pattern": "TheStripper-*-macos.zip"
+        }
+      ]
+    },
+    {
+      "id": "pillow-talk",
+      "name": "Pillow Talk",
+      "description": "Tape echo that ducks its own return while the voice sings, so the tails land in the pauses",
+      "image": "https://raw.githubusercontent.com/sweetspot-tools/.github/main/profile/images/fairy-tapes-pillow-talk.png",
+      "tagPrefix": "pillow-talk-",
+      "assets": [
+        {
+          "platform": "linux",
+          "format": "vst3",
+          "pattern": "PillowTalk-*-linux.zip"
+        },
+        {
+          "platform": "windows",
+          "format": "vst3",
+          "pattern": "PillowTalk-*-windows.zip"
+        },
+        {
+          "platform": "macos",
+          "format": "vst3",
+          "pattern": "PillowTalk-*-macos.zip"
+        }
+      ]
+    },
+    {
+      "id": "hotline",
+      "name": "Hotline",
+      "description": "Device effects for voice and intros: megaphone, phone, walkie-talkie, AM radio, PA, cheap speaker",
+      "image": "https://raw.githubusercontent.com/sweetspot-tools/.github/main/profile/images/fairy-tapes-hotline.png",
+      "tagPrefix": "hotline-",
+      "assets": [
+        {
+          "platform": "linux",
+          "format": "vst3",
+          "pattern": "Hotline-*-linux.zip"
+        },
+        {
+          "platform": "windows",
+          "format": "vst3",
+          "pattern": "Hotline-*-windows.zip"
+        },
+        {
+          "platform": "macos",
+          "format": "vst3",
+          "pattern": "Hotline-*-macos.zip"
+        }
+      ]
+    },
+    {
+      "id": "deep-throat",
+      "name": "Deep Throat",
+      "description": "Vocal channel strip with Speak, Sing and Puke modes: rider, breath control, EQ, de-ess, compression and tone",
+      "image": "https://raw.githubusercontent.com/sweetspot-tools/.github/main/profile/images/fairy-tapes-deep-throat.png",
+      "tagPrefix": "deep-throat-",
+      "assets": [
+        {
+          "platform": "linux",
+          "format": "vst3",
+          "pattern": "DeepThroat-*-linux.zip"
+        },
+        {
+          "platform": "windows",
+          "format": "vst3",
+          "pattern": "DeepThroat-*-windows.zip"
+        },
+        {
+          "platform": "macos",
+          "format": "vst3",
+          "pattern": "DeepThroat-*-macos.zip"
+        }
+      ]
+    },
+    {
+      "id": "happy-ending",
+      "name": "Happy Ending",
+      "description": "Mastering chain for the master bus: fine EQ, vibe EQ, glue, clip, limit and final loudness, with LUFS metering (draft)",
+      "image": "https://raw.githubusercontent.com/sweetspot-tools/.github/main/profile/images/fairy-tapes-happy-ending.png",
+      "tagPrefix": "happy-ending-",
+      "assets": [
+        {
+          "platform": "linux",
+          "format": "vst3",
+          "pattern": "HappyEnding-*-linux.zip"
+        },
+        {
+          "platform": "windows",
+          "format": "vst3",
+          "pattern": "HappyEnding-*-windows.zip"
+        },
+        {
+          "platform": "macos",
+          "format": "vst3",
+          "pattern": "HappyEnding-*-macos.zip"
+        }
+      ]
+    }
+  ]
+}
