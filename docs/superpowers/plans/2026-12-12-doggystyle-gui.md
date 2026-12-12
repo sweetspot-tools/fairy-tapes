@@ -72,13 +72,13 @@
 **Interfaces:**
 - Produces: `float SlapComp::takeMaxReductionDb()`, `float ThumpComp::takeMaxReductionDb()` (massimo, ≥ 0, della riduzione nel blocco, **prima del Blend e prima del make-up**; riporta a 0 dopo la lettura), `ParallelComp::takeReductionDb() -> struct BranchReduction { float slapDb, thumpDb; }`, `Chain::takeReductionDb() -> BranchReduction`. Una riga di `reductionDb` nel ciclo per campione è l'unico punto di raccolta (`slap_comp.cpp`: dopo `reductionDb = over > 0 ? over * slope_ : 0`; `thump_comp.cpp`: dopo `reductionDb = kFastShare * fastDb_ + ...`).
 
-- [ ] **Step 1: Test che passa prima e dopo (rete).** `test_output_unchanged_by_reduction_readout`: segnale deterministico (rumore da seed fisso a -12 dBFS per 2 s e clic a 120 BPM, 48 kHz, parametri di default e `Amount` 0,8); si calcola un checksum dell'uscita di `Chain` e lo si confronta con il valore costante annotato nel test, preso **prima** di toccare il DSP. Eseguirlo e annotare il valore.
-- [ ] **Step 2: Test nuovi che falliscono.** `test_reduction_zero_on_silence`, `test_reduction_grows_with_amount` (Amount 0.2 → 0.8, riduzione maggiore per entrambi i rami), `test_reduction_taken_once` (seconda lettura senza audio = 0), `test_reduction_finite_on_nan_input` (ingresso NaN: valore finito e ≥ 0), `test_reduction_zero_and_one_sample_blocks`.
+- [x] **Step 1: Test che passa prima e dopo (rete).** `test_output_unchanged_by_reduction_readout`: segnale deterministico (rumore da seed fisso a -12 dBFS per 2 s e clic a 120 BPM, 48 kHz, parametri di default e `Amount` 0,8); si calcola un checksum dell'uscita di `Chain` e lo si confronta con il valore costante annotato nel test, preso **prima** di toccare il DSP. Eseguirlo e annotare il valore.
+- [x] **Step 2: Test nuovi che falliscono.** `test_reduction_zero_on_silence`, `test_reduction_grows_with_amount` (Amount 0.2 → 0.8, riduzione maggiore per entrambi i rami), `test_reduction_taken_once` (seconda lettura senza audio = 0), `test_reduction_finite_on_nan_input` (ingresso NaN: valore finito e ≥ 0), `test_reduction_zero_and_one_sample_blocks`.
   Run: `cmake --build <scratch>/build --target doggystyle_tests && ctest -R doggystyle_tests`
   Expected: errore di compilazione (getter mancanti).
-- [ ] **Step 3: Implementare i getter** come nell'Interfaces; nessuna allocazione, nessun cambio al calcolo del guadagno.
-- [ ] **Step 4: Eseguire.** Expected: PASS compreso il checksum del Step 1 (identico).
-- [ ] **Step 5: Commit** `feat(doggystyle): report the gain reduction of each branch`.
+- [x] **Step 3: Implementare i getter** come nell'Interfaces; nessuna allocazione, nessun cambio al calcolo del guadagno.
+- [x] **Step 4: Eseguire.** Expected: PASS compreso il checksum del Step 1 (identico).
+- [x] **Step 5: Commit** `feat(doggystyle): report the gain reduction of each branch`.
 
 ---
 

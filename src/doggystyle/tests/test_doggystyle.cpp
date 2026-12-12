@@ -724,6 +724,117 @@ void test_chain_survives_non_finite_and_absurd_input() {
   ASSERT_TRUE(rms(run(c, sine(200.0, -12.0, 1.0)), static_cast<std::size_t>(kSr / 2)) > 0.01);
 }
 
+// ---- gain reduction readout: must not change the sound ----
+
+/// FNV-1a over the bit patterns of the samples.
+std::uint64_t checksumOf(const std::vector<float>& x) {
+  std::uint64_t h = 1469598103934665603ull;
+  for (float v : x) {
+    std::uint32_t bits;
+    std::memcpy(&bits, &v, sizeof bits);
+    for (int b = 0; b < 4; ++b) {
+      h ^= (bits >> (8 * b)) & 0xffu;
+      h *= 1099511628211ull;
+    }
+  }
+  return h;
+}
+
+void test_output_unchanged_by_reduction_readout() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 0.8;
+  auto in = pinkNoise(-12.0, 2.0);
+  const auto hits = clicks(-6.0, 2.0);
+  for (std::size_t i = 0; i < in.size(); ++i) in[i] += hits[i];
+  Chain c;
+  const auto out = run(prepared(c, p), in);
+  constexpr std::uint64_t kExpected = 15711433388885466781ull;
+  ASSERT_TRUE(checksumOf(out) == kExpected);
+}
+
+double reductionOf(double amount, BranchReduction* out = nullptr) {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = amount;
+  Chain c;
+  run(prepared(c, p), pinkNoise(-12.0, 2.0));
+  const BranchReduction r = c.takeReductionDb();
+  if (out) *out = r;
+  return r.slapDb + r.thumpDb;
+}
+
+void test_reduction_zero_on_silence() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  Chain c;
+  run(prepared(c, p), std::vector<float>(static_cast<std::size_t>(kSr), 0.0f));
+  const BranchReduction r = c.takeReductionDb();
+  ASSERT_TRUE(r.slapDb == 0.0f && r.thumpDb == 0.0f);
+}
+
+void test_reduction_grows_with_amount() {
+  BranchReduction low, high;
+  reductionOf(0.2, &low);
+  reductionOf(0.8, &high);
+  ASSERT_TRUE(low.slapDb >= 0.0f && low.thumpDb >= 0.0f);
+  ASSERT_TRUE(high.slapDb > low.slapDb);
+  ASSERT_TRUE(high.thumpDb > low.thumpDb);
+}
+
+void test_reduction_taken_once() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 0.8;
+  Chain c;
+  run(prepared(c, p), pinkNoise(-12.0, 1.0));
+  const BranchReduction first = c.takeReductionDb();
+  ASSERT_TRUE(first.slapDb > 0.0f && first.thumpDb > 0.0f);
+  const BranchReduction second = c.takeReductionDb();
+  ASSERT_TRUE(second.slapDb == 0.0f && second.thumpDb == 0.0f);
+}
+
+void test_reduction_finite_on_nan_input() {
+  const std::vector<float> nan(1024, std::nanf(""));
+  SlapComp slap;
+  slap.prepare(kSr);
+  slap.setParams(0.8f, 2, 0.1f, 80.0f);
+  ThumpComp thump;
+  thump.prepare(kSr);
+  thump.setParams(0.8f, 13.0f, 180.0f);
+  run(slap, nan);
+  run(thump, nan);
+  const float s = slap.takeMaxReductionDb(), t = thump.takeMaxReductionDb();
+  ASSERT_TRUE(std::isfinite(s) && s >= 0.0f);
+  ASSERT_TRUE(std::isfinite(t) && t >= 0.0f);
+  double p[kNumParams];
+  fillDefaultParams(p);
+  Chain c;
+  run(prepared(c, p), nan);
+  const BranchReduction r = c.takeReductionDb();
+  ASSERT_TRUE(std::isfinite(r.slapDb) && r.slapDb >= 0.0f);
+  ASSERT_TRUE(std::isfinite(r.thumpDb) && r.thumpDb >= 0.0f);
+}
+
+void test_reduction_zero_and_one_sample_blocks() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 1.0;
+  Chain c;
+  prepared(c, p);
+  c.process(nullptr, nullptr, 0);
+  BranchReduction r = c.takeReductionDb();
+  ASSERT_TRUE(r.slapDb == 0.0f && r.thumpDb == 0.0f);
+  for (int i = 0; i < 2000; ++i) {
+    float l = 0.5f * static_cast<float>(std::sin(kTwoPi * 100.0 * i / kSr)), rr = l;
+    c.process(&l, &rr, 1);
+  }
+  r = c.takeReductionDb();
+  ASSERT_TRUE(std::isfinite(r.slapDb) && r.slapDb >= 0.0f);
+  ASSERT_TRUE(std::isfinite(r.thumpDb) && r.thumpDb >= 0.0f);
+  ASSERT_TRUE(r.slapDb > 0.0f && r.thumpDb > 0.0f);
+}
+
 /// Largest sample-to-sample step when `param` jumps from `from` to `to` in the middle of a 1 kHz tone, relative to the
 /// largest step of the two settled signals.
 double stepRatio(int param, double from, double to) {
@@ -817,6 +928,12 @@ int main() {
   RUN_TEST(test_chain_gains_and_bypass);
   RUN_TEST(test_parameter_jumps_do_not_click);
   RUN_TEST(test_chain_survives_non_finite_and_absurd_input);
+  RUN_TEST(test_output_unchanged_by_reduction_readout);
+  RUN_TEST(test_reduction_zero_on_silence);
+  RUN_TEST(test_reduction_grows_with_amount);
+  RUN_TEST(test_reduction_taken_once);
+  RUN_TEST(test_reduction_finite_on_nan_input);
+  RUN_TEST(test_reduction_zero_and_one_sample_blocks);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;

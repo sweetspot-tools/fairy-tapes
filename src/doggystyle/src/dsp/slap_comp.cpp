@@ -81,6 +81,8 @@ void SlapComp::process(float* left, float* right, int numSamples) {
     envelope_ = flushTiny(rectified + coeff * (envelope_ - rectified));
     const float over = gainToDb(envelope_) - kThresholdDb;
     const float reductionDb = over > 0.0f ? over * slope_ : 0.0f;
+    if (std::isfinite(reductionDb))
+      maxReductionDb_ = std::max(maxReductionDb_, reductionDb);
 
     const float gain = dbToGain(makeupDb_ - reductionDb) * outputPush_;
     left[i] = softCeiling(outputTransformer_.processSample(l * gain, 0) / outputPush_);

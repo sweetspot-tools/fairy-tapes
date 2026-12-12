@@ -12,6 +12,8 @@
 
 namespace FairyTapes::Doggystyle {
 
+using DSP::BranchReduction;
+
 /// The compression parameters from the normalised table (kNumParams values).
 DSP::ParallelParams toParallelParams(const double* params);
 
@@ -20,6 +22,9 @@ public:
   void prepare(double sampleRate, int maxBlockSize);   // allocates
   void setParams(const double* params);
   void process(float* left, float* right, int numSamples);   // in place; never allocates
+
+  /// The largest reduction of each branch since the last call; starts over from 0.
+  BranchReduction takeReductionDb() { return parallel_.takeReductionDb(); }
 
   Shared::DSP::NamDrive& nam() { return nam_; }
 
