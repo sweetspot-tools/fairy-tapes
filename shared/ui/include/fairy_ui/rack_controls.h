@@ -99,25 +99,27 @@ private:
 };
 
 // Exclusive choice with the name on the face (design system, 2026-10-21): no LED, the active face lights amber. The
-// buttons sit in a grid of `columns` columns (1 = stacked, N = side by side), each face (faceWidth x
-// Rack::kLitFaceHeight) centred in its cell. The names are drawn here, on the face, because they move with it.
+// buttons sit in a grid of `columns` columns (1 = stacked, N = side by side), each face (faceWidth x faceHeight, by
+// default Rack::kLitFaceHeight) centred in its cell; the pitch is the cell's (the view's size over the rows and columns).
+// A faceHeight under 4 px or not finite keeps the default. The names are drawn here, on the face, because they move with it.
 class RackLitChoice : public ChoiceButtons {
 public:
   RackLitChoice(const VSTGUI::CRect& size, VSTGUI::IControlListener* listener, int32_t tag,
                 std::vector<std::string> names, int columns, double faceWidth = Rack::kLitFaceWidth,
-                const Skin* skin = nullptr);
+                const Skin* skin = nullptr, double faceHeight = Rack::kLitFaceHeight);
 
   void setWear(std::uint32_t seed, double amount);   // every button gets its own marks
+  VSTGUI::CRect faceRect(int index) const;           // face `index` in the parent's coordinates
 
   void draw(VSTGUI::CDrawContext* context) override;
   VSTGUI::CMouseEventResult onMouseDown(VSTGUI::CPoint& where, const VSTGUI::CButtonState& buttons) override;
   CLASS_METHODS_NOCOPY(RackLitChoice, ChoiceButtons)
 
 private:
-  VSTGUI::CRect face(int index) const;
   std::vector<std::string> names_;
   int columns_;
   double faceWidth_;
+  double faceHeight_;
   std::vector<std::vector<ControlWearMark>> wear_;
 };
 

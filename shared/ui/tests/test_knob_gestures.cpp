@@ -423,6 +423,26 @@ void test_wheel_not_on_buttons() {
   CHECK(!f.consumed && c->selectedIndex() == 0 && log.calls.empty());
 }
 
+// The faces of a lit choice: Rack::kLitFaceHeight (20) unless the plug-in asks for another height; the pitch is the view's
+// (one cell per row), so a 14 px face centred in a 16 px cell. A bad height keeps the default. Clicks still pick by cell.
+void test_lit_choice_face_height() {
+  auto def = owned(new RackLitChoice(CRect(10, 0, 54, 80), nullptr, 1, {"A", "B", "C", "D", "E"}, 1, 44));
+  CHECK(def->faceRect(0).getHeight() == Rack::kLitFaceHeight && def->faceRect(0).getWidth() == 44);
+  CHECK(def->faceRect(1).getCenter().y == 24 && def->faceRect(0).left == 10);
+  auto small = owned(new RackLitChoice(CRect(10, 0, 54, 80), nullptr, 1, {"A", "B", "C", "D", "E"}, 1, 44, nullptr, 14));
+  for (int i = 0; i < 5; ++i) {
+    CHECK(small->faceRect(i).getHeight() == 14 && small->faceRect(i).getWidth() == 44);
+    CHECK(small->faceRect(i).getCenter().y == 8 + 16 * i);
+  }
+  auto bad = owned(new RackLitChoice(CRect(0, 0, 44, 80), nullptr, 1, {"A", "B"}, 1, 44, nullptr, std::nan("")));
+  CHECK(bad->faceRect(0).getHeight() == Rack::kLitFaceHeight);
+  auto tiny = owned(new RackLitChoice(CRect(0, 0, 44, 80), nullptr, 1, {"A", "B"}, 1, 44, nullptr, 2));
+  CHECK(tiny->faceRect(0).getHeight() == Rack::kLitFaceHeight);
+  CPoint p(30, 8 + 16 * 3);
+  small->onMouseDown(p, CButtonState(kLButton));
+  CHECK(small->selectedIndex() == 3);
+}
+
 void test_center_offset_ignores_non_finite() {
   auto k = owned(new RackKnob(CRect(0, 0, 76, 96), nullptr, 1, 34));
   k->setCenterOffsetY(38);
@@ -436,6 +456,7 @@ void test_center_offset_ignores_non_finite() {
 int main() {
   VSTGUI::init(nullptr);   // platform factory, for the offscreen drawing test
   test_cycle_steps_and_wraps();
+  test_lit_choice_face_height();
   test_default_center_offset_is_unchanged();
   test_custom_center_offset_moves_everything();
   test_plain_analog_knob_center_offset();
