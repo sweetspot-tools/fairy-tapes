@@ -45,6 +45,9 @@ public:
   std::string modelError() const;
   bool modelGpu() const;   // only while a model is loaded
   int modelState() const;  // 0 none, 1 loading, 2 loaded, 3 error
+  // After an overlong path was refused: the file name of the model the processor still plays (it was loaded when the
+  // refusal came), empty when none is known. Kept here so an editor opened later shows it too; cleared by a valid load.
+  std::string keptModelName() const;
 
   /// Counts the writes of the meter, reduction and clip parameters; the editor polls it to know when to redraw.
   std::uint32_t displayBeat() const { return displayBeat_.load(std::memory_order_relaxed); }
@@ -55,6 +58,7 @@ private:
   mutable std::mutex modelMutex_;   // the status may arrive on another thread
   std::string modelPath_;
   ModelStatus modelStatus_;
+  std::string keptName_;            // see keptModelName()
   mutable std::mutex decorMutex_;   // notify() may arrive on another thread
   Decor decor_;                     // seed 0 until the processor or a state provides one
   std::atomic<std::uint32_t> decorRevision_{0};

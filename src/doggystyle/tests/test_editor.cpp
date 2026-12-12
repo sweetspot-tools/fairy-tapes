@@ -1225,8 +1225,9 @@ void test_settings_text_fits_the_label_column() {
   ASSERT_TRUE(fits);
 }
 
-// The overlong-path error says which model still plays ("<name> kept") from the controller's modelPath(), not from what an
-// editor saw: the same editor closed and opened again, and a new editor (a host makes one per opening), show it too.
+// The overlong-path error says which model still plays ("<name> kept") from the controller (keptModelName: the model
+// loaded when the refusal came), not from what an editor saw: the same editor closed and opened again, and a new editor (a
+// host makes one per opening), show it too. After a failed load nothing is kept.
 void test_strip_kept_name_survives_reopen() {
   resetAll();
   writePrefs(userPrefsFile(), "modelFolders=set\n");
@@ -1250,6 +1251,17 @@ void test_strip_kept_name_survives_reopen() {
     root = EditorTest::buildSides(ed);   // the same editor closed and opened again
     EditorTest::tick(ed);
     ASSERT_TRUE(EditorTest::strip(ed)->kind() == ModelStrip::Kind::Error && EditorTest::strip(ed)->shownText() == "amp kept");
+    EditorTest::destroy(ed, root);
+  }
+  // the model of modelPath() had failed to load: a refusal then says nothing is kept, in an open editor and after a reopen
+  g_ctl->requestModelLoad("/models/missing.nam");
+  sendStatus(ModelStatus{3, "", "File not found", false});
+  g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(EditorTest::strip(ed)->kind() == ModelStrip::Kind::Error && EditorTest::strip(ed)->shownText() == "Path too long");
     EditorTest::destroy(ed, root);
   }
   g_ctl->requestModelLoad("");

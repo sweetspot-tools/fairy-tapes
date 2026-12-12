@@ -826,9 +826,9 @@ void Editor::updateModel() {
   if (state == 1) strip_->setModel(ModelStrip::Kind::Loading, {});
   else if (state == 2 && !name.empty()) strip_->setModel(ModelStrip::Kind::Loaded, FairyTapes::Ui::displayName(name));
   else if (state == 3) {
-    // The controller refuses an overlong path itself and clears the name, but keeps modelPath(), the model the processor
-    // still plays: say so with its name. Read from the controller, so an editor opened later shows it too.
-    const std::string kept = error == kPathTooLongError ? FairyTapes::Ui::displayName(owner_->modelPath()) : std::string();
+    // The controller refuses an overlong path itself and clears the name, but the processor keeps the model it had: when
+    // one was loaded the controller remembers its name (keptModelName), so an editor opened later says so too.
+    const std::string kept = error == kPathTooLongError ? FairyTapes::Ui::displayName(owner_->keptModelName()) : std::string();
     strip_->setModel(ModelStrip::Kind::Error, error.empty() ? "Could not load model" : error, kept);
   } else
     strip_->setModel(ModelStrip::Kind::NoModel, {});

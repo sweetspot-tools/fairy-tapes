@@ -261,6 +261,36 @@ void test_controller_overlong_path_shows_error_and_sends_nothing() {
   c.terminate();
 }
 
+// The name of the model that still plays after an overlong path is refused: kept only when a model was loaded (state 2)
+// just before, kept over further refusals, dropped by a new valid load; nothing after an error or with no model.
+void test_controller_kept_model_name() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  Peer peer;
+  CHECK(c.connect(&peer) == kResultOk);
+  const std::string tooLong = "/" + std::string(kMaxMessageString, 'a') + ".nam";
+  CHECK(c.keptModelName().empty());
+  c.requestModelLoad(tooLong);   // nothing loaded before: nothing kept
+  CHECK(c.modelState() == 3 && c.keptModelName().empty());
+  c.requestModelLoad("/amp.nam");
+  CHECK(sendStatus(c, ModelStatus{2, "amp.nam", "", false}) == kResultOk);
+  c.requestModelLoad(tooLong);   // loaded before: kept
+  CHECK(c.modelState() == 3 && c.keptModelName() == "amp.nam");
+  c.requestModelLoad(tooLong);   // refused again: still the same model playing
+  CHECK(c.keptModelName() == "amp.nam");
+  c.requestModelLoad("/broken.nam");   // a new valid load: no longer kept
+  CHECK(c.keptModelName().empty());
+  CHECK(sendStatus(c, ModelStatus{3, "", "File not found", false}) == kResultOk);
+  c.requestModelLoad(tooLong);   // the previous load had failed: nothing kept
+  CHECK(c.modelState() == 3 && c.keptModelName().empty());
+  c.requestModelLoad("/amp.nam");
+  CHECK(sendStatus(c, ModelStatus{1, "", "", false}) == kResultOk);
+  c.requestModelLoad(tooLong);   // still loading: nothing is known to play
+  CHECK(c.keptModelName().empty());
+  c.disconnect(&peer);
+  c.terminate();
+}
+
 void test_controller_component_state_reads_model_path() {
   Controller c;
   CHECK(c.initialize(&g_host) == kResultOk);
@@ -313,6 +343,7 @@ int main() {
   test_controller_request_model_load_sends_and_marks_loading();
   test_controller_overlong_path_shows_error_and_sends_nothing();
   test_controller_component_state_reads_model_path();
+  test_controller_kept_model_name();
   std::printf("doggystyle_controller_tests: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

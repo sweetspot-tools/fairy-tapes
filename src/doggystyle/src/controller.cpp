@@ -183,6 +183,11 @@ Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* messa
 void Controller::requestModelLoad(const std::string& path) {
   if (path.size() > kMaxMessageString) {   // the processor would refuse it whole: show the error, send nothing
     std::lock_guard<std::mutex> lk(modelMutex_);
+    // The model loaded just before still plays: remember its name for the strip (a refusal after another refusal keeps
+    // it). After a failure, while loading or with no model nothing is known to play.
+    const bool afterRefusal = modelStatus_.state == 3 && modelStatus_.error == kPathTooLongError;
+    if (modelStatus_.state == 2) keptName_ = modelStatus_.name;
+    else if (!afterRefusal) keptName_.clear();
     modelStatus_.state = 3;
     modelStatus_.gpu = false;
     modelStatus_.name.clear();
@@ -193,6 +198,7 @@ void Controller::requestModelLoad(const std::string& path) {
   {
     std::lock_guard<std::mutex> lk(modelMutex_);
     modelPath_ = path;
+    keptName_.clear();   // a new model is asked for: the old one is no longer "kept"
     // "loading" only when a request really goes out; the processor's status answers it.
     modelStatus_.state = (msg && !path.empty()) ? 1 : 0;
     modelStatus_.gpu = false;
@@ -212,6 +218,7 @@ std::string Controller::modelName() const { std::lock_guard<std::mutex> lk(model
 std::string Controller::modelError() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.error; }
 bool Controller::modelGpu() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.state == 2 && modelStatus_.gpu; }
 int Controller::modelState() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.state; }
+std::string Controller::keptModelName() const { std::lock_guard<std::mutex> lk(modelMutex_); return keptName_; }
 
 Decor Controller::decor() {
   bool generated = false;
