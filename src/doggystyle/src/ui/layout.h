@@ -409,7 +409,8 @@ inline std::vector<RecallKnobSpec> recallKnobs() {
 constexpr float kScrewPos[4][2] = {{18.f, 18.f}, {982.f, 18.f}, {18.f, 452.f}, {982.f, 452.f}};
 
 // Where a strip of writable paper tape may land (centre and jitter, panel px): the empty bands of the front panel, never
-// over a control, a meter row, a clip LED, a screw or "BACK ->" (tested in tests/test_decor.cpp for every seed). The index is
+// over a control, a meter row, a clip LED, a printed text (scales, tags, labels, box titles), a screw or "BACK ->" (tested in
+// tests/test_decor.cpp for 5000 seeds). The index is
 // the tape's slot: the index of its text in the instance decor (Decor::tapeTexts).
 struct TapeSlot {
   float cx, cy, jx, jy;

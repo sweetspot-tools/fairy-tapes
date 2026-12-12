@@ -129,7 +129,9 @@ void screwsSitInTheCornersOfThePanel() {
 }
 
 // What a tape must never cover: every control view, the model strip, the LEVEL rows, the clip LEDs, the reduction rows,
-// the printed names and values around the knobs, the title block of the header, the corner screws and "BACK ->".
+// the printed names and values around the knobs, the title block of the header, the LEVEL scale (-60..+3) with IN / OUT /
+// CLIP and the L / R tags, the GR labels and ticks, RATIO and its value, the BYPASS and IN labels, the engine tags, the box
+// titles, the corner screws and "BACK ->".
 std::vector<Rect> tapeObstacles() {
   std::vector<Rect> out;
   for (const ControlSpec& c : kControls) out.push_back(viewRect(c));
@@ -162,6 +164,39 @@ std::vector<Rect> tapeObstacles() {
   out.push_back(Rect{34.f, 22.f, 262.f, 38.f});   // the title "DOGGYSTYLE" (38 px) and the brand line under it
   out.push_back(Rect{34.f, 66.f, 120.f, 14.f});
   out.push_back(Rect{640.f, 34.f, 330.f, 16.f});  // the tagline (13 px, right-aligned at 966)
+  // The other printed texts, from their real places in ui/layout.h and the shared silkscreen; widths by a generous average
+  // advance of bold capitals (0.72 em; digits and signs are narrower), the box from the cap line to below the baseline.
+  const auto printed = [&](double x, double baseline, double size, const std::string& t, FairyTapes::Ui::TextAlign align) {
+    std::size_t chars = 0;
+    for (unsigned char ch : t) chars += (ch & 0xC0) != 0x80;   // UTF-8 characters (the middle dot is two bytes)
+    const double w = 0.72 * size * static_cast<double>(chars);
+    const double left = FairyTapes::Ui::alignedLeft(x, w, align);
+    out.push_back(Rect{static_cast<float>(left - 1), static_cast<float>(baseline - size * 0.8 - 1), static_cast<float>(w + 2),
+                       static_cast<float>(size + 2)});
+  };
+  // LEVEL: the dB scale -60..+3, IN / OUT / CLIP, the L / R row tags; the GR labels and their ticks 6 / 12 / 18 / 24
+  for (const PanelText& t : kPanelTexts) {
+    double size = 0;
+    switch (t.style) {
+    case TextStyle::Section:
+    case TextStyle::RowTag: size = 11; break;
+    case TextStyle::Scale: size = 9; break;
+    default: continue;   // title, brand line and tagline: measured above
+    }
+    printed(t.x, t.y, size, t.text, t.align);
+  }
+  // the engine tags at the top left of SLAP, THUMP and NAM (7 px, the baseline's left end at the slot)
+  for (const TagSpec& t : kTags) printed(t.slot.x, t.slot.y, FairyTapes::Ui::kSilkTagSize, t.text, FairyTapes::Ui::TextAlign::Left);
+  // the box titles in the gap of each bottom border (14 px, centred, baseline 5 px under the border)
+  for (const BoxSpec& b : kBoxes) printed(b.rect.x + b.rect.w / 2, b.rect.y + b.rect.h + 5, 14, b.title, FairyTapes::Ui::TextAlign::Centre);
+  // the Slap Ratio: RATIO under the faces and its printed value (the widest, "All")
+  printed(kRatioCx, kRatioLabelY, FairyTapes::Ui::kSilkNameSize, "RATIO", FairyTapes::Ui::TextAlign::Centre);
+  printed(kRatioCx, kRatioValueY, FairyTapes::Ui::kSilkValueSize, "All", FairyTapes::Ui::TextAlign::Centre);
+  // the names above the buttons: BYPASS and the NAM IN
+  for (const ControlSpec& c : kControls)
+    if (c.kind == Kind::Toggle)
+      printed(c.rect.x + c.rect.w / 2, c.rect.y + c.rect.h / 2 + FairyTapes::Ui::Rack::kLabelOffsetY, FairyTapes::Ui::kSilkLabelSize, c.name,
+              FairyTapes::Ui::TextAlign::Centre);
   for (const auto& s : kScrewPos) {
     const float r = static_cast<float>(FairyTapes::Ui::kScrewHitRadius);
     out.push_back(Rect{s[0] - r, s[1] - r, 2 * r, 2 * r});
