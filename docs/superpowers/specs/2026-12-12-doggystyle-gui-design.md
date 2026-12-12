@@ -1,0 +1,113 @@
+# Doggystyle — Editor (GUI) — Design
+
+**Data:** 2026-12-12
+**Stato:** bozza per approvazione (dopo il controllo di un lettore esterno, 2026-12-12)
+**Suite:** Fairy Tapes
+**Spec del plugin:** `docs/superpowers/specs/2026-10-09-doggystyle-design.md` (DSP, 15 parametri). Il DSP è implementato (2026-12-10, versione 0.1.0); questa spec aggiunge l'editor, che la spec del plugin escludeva ("nessuna GUI custom") e che l'utente ha chiesto il 2026-12-12.
+**Riferimento visivo (fonte di verità delle coordinate, da scrivere):** `src/doggystyle/docs/mockups/doggystyle_rack.html`
+**Regole comuni:** `docs/DESIGN_SYSTEM.md`. **Modello da copiare:** Hotline (stessa altezza di pannello, stesso kit) per la struttura; The Stripper per la scelta del modello NAM.
+
+## 1. Scopo e successo
+
+Dare a Doggystyle un editor VSTGUI nel linguaggio comune della suite: pannello rack, riquadri con il titolo sul bordo basso, controlli e usura del kit `shared/ui`, retro con Settings, Routing e Credits. Oggi l'host mostra la lista dei parametri e il README non ha immagini.
+
+Successo:
+- aprendo il plugin (o con il tool di render fuori schermo) si vede lo stesso pannello della preview HTML;
+- ogni parametro si regola dalla UI e dall'automazione; i meter seguono il segnale;
+- il modello NAM si sceglie dal pannello e il suo percorso si salva nel progetto, come oggi;
+- lo stato si salva e si ricarica (anche quello senza decor);
+- il README ha `panel.png` e `routing.png` come gli altri plugin;
+- il pacchetto di release funziona (vedi §8);
+- tutti i test restano verdi e quelli nuovi sono nati prima del codice.
+
+Anti-obiettivo: un editor che sembri di un'altra suite. Se in dubbio vince la regola comune.
+
+## 2. Approcci considerati
+
+1. **Copiare la struttura di Hotline** dentro `src/doggystyle/src/ui/`, con il kit `shared/ui` per tutto ciò che esiste (scelto). Costa la quinta copia di prefs, decor e nastri, già segnalata come debito comune.
+2. Estrarre prima prefs, decor e nastri in `shared/` e poi usarli. Tocca cinque plugin: fuori scopo (già deciso nella spec dell'editor di Deep Throat), resta per un'altra chat.
+3. Solo preview e immagini, senza editor. Scartato: l'utente vuole l'editor.
+
+Per il modello NAM: **spostare** `model_browser`, `model_source`, `browser_widgets` e la parte delle cartelle dei modelli (`ModelFolders` e il suo uso nelle preferenze) dallo Stripper a `shared/ui` (scelta mia, vedi §12) invece di copiarli: due plugin li usano e sono centinaia di righe di logica di scansione. Il codice dello Stripper che dipende da colori e font del suo kit passa da un'interfaccia sottile (colori, font, funzioni di disegno) che i due plugin forniscono. **La striscia di carta** (`model_strip`, circa 130 righe, legata al `tape_kit` dello Stripper) **resta per plugin**: Doggystyle ne scrive una con il proprio kit dei nastri. Il namespace del codice spostato diventa `FairyUi`.
+
+## 3. Decisioni
+
+- **Pannello 1000 × 470**, come Hotline e Pillow Talk, così il retro usa il template `kShort` del kit.
+- **Nessuna novità di DSP.** OVERSAMPLING e SET per la release (decisioni aperte della spec del plugin §10) restano fuori: vanno decisi a parte e, se arrivano, aggiungono controlli al pannello.
+- **Stato v2 = v1 più decor e segni di richiamo** in un colpo solo (un plugin nuovo, nessun progetto reale con stati intermedi): dopo il blocco di oggi (versione, 15 `double`, percorso del modello) seme, 4 angoli delle viti, testi dei nastri, segni di richiamo. Il v1 si carica con decor di default e senza segni. Stesse regole di sanificazione di Hotline.
+- **Dati di visualizzazione** tramite parametri nascosti di sola lettura (`kMeterBase = 1000`), come gli altri plugin (§6).
+- **Il modello NAM si sceglie dal pannello** (striscia di carta nel riquadro NAM, clic apre il browser dei modelli come nello Stripper). `doggystyle.json` resta come ripiego: se lo stato ha già un percorso vince lo stato, come oggi. **Canale dei messaggi** (scelta mia, copiata dallo Stripper: `messages.h`, messaggi `IMessage`): editor → controller → processor per la richiesta di caricamento; processor → controller per il percorso dopo `setState` e per l'esito del caricamento (caricato, in caricamento, errore con testo). Il controller legge il percorso anche da `setComponentState`. La striscia mostra il nome del modello, `LOADING…` o il messaggio d'errore; con errore o senza modello il NAM lascia passare il segnale (comportamento di oggi).
+- **Cartelle dei modelli per utente, non per progetto** (come lo Stripper): stanno nel file delle preferenze `Doggystyle.prefs`, non nello stato; compaiono sul retro, ma in BEHAVIOUR solo come comando che le gestisce (nello Stripper il README le mette lì per comodità). Lo stato v2 non le contiene.
+- Niente `.uidesc`: viste costruite in codice.
+- Tutto il testo visibile è in inglese; nessun nome o marchio commerciale nell'editor, nei commenti e nei commit.
+
+## 4. Struttura dei file
+
+`src/doggystyle/src/ui/` (namespace `FairyTapes::Doggystyle::Ui`; le parti pure non includono VSTGUI): `editor_size.h`, `layout.h` (tabella pura: riquadri, controlli, serigrafia, regole di attenuazione, nastri e viti di base), `editor.{h,cpp}`, `panel_view.{h,cpp}`, `prefs.{h,cpp}` (`FairyTapes/Doggystyle.prefs`, chiavi `wear`, `notes`, `tapeFont`, `valuesFont`, `size`), `decor.{h,cpp}`, `screw_angles.h`, `tapes.h`, `tape_view.{h,cpp}`, `back_settings.h`, `back_layout.h`, `routing_diagram.h`, `credits.h`. Fuori da `ui/`: `display.h` (valori di visualizzazione), modifiche a `processor`, `chain`, `controller`, `state.h`, CMake; `tools/render_editor.cpp` per il render fuori schermo; `docs/mockups/doggystyle_rack.html`; `docs/images/panel.png` e `routing.png` generate con `docs/mockups/render_previews.js`.
+
+I font del nastro sono file dati in `Contents/Resources` del bundle, come negli altri plugin.
+
+## 5. Pannello frontale
+
+Pannello 1000 × 470, titoli dei riquadri sul bordo basso, IN in alto a destra dei moduli, sigla del motore in alto a sinistra, regole di `DESIGN_SYSTEM.md`. **Le coordinate esatte nascono nella preview** (si parte dal modello di Hotline e si confermano insieme all'utente) e la tabella di layout le trascrive; i test fissano invarianti, non pixel.
+
+Riquadri e contenuti proposti:
+- **Riga 1:** INPUT (Input, Detector HP) · LEVEL (meter IN e OUT stereo, LED di clip IN e OUT, tenuti) · OUTPUT (Output, Mix, Bypass in alto a destra).
+- **Riga 2:** SLAP (Amount, Ratio, Attack, Release, riga di riduzione) · BLEND (una manopola grande, da Slap a Thump) · THUMP (Amount, Attack, Release, riga di riduzione) · NAM (striscia del modello, Drive, IN).
+
+I 15 parametri, ciascuno legato a un solo controllo:
+- **12 manopole** (`RackKnob`): Input, Detector HP, Output, Mix, Slap Amount, Slap Attack, Slap Release, Thump Amount, Thump Attack, Thump Release, Blend, NAM Drive. Valori stampati sotto la manopola (font dei valori delle preferenze), campo modificabile con un clic sul valore, doppio clic = valore predefinito, rotella del mouse come negli altri plugin.
+- **Slap Ratio** (4, 8, 12, 20, All): selettore a faccia illuminata (`RackLitChoice`, cinque facce) o a ciclo (`RackCycle`), come stabilisce la preview; il valore stampato mostra la scelta. Le manopole di Slap Attack e Release a un solo valore continuo.
+- **2 pulsanti on/off** (`RackToggle`, LED rosso): Bypass e il IN del NAM (parametro NAM Bypass, invertito: IN acceso = NAM attivo; il parametro resta com'è, la UI lo inverte come lo Stripper fa col proprio).
+
+Attenuazione (35%) come negli altri plugin: NAM spento attenua il proprio riquadro; il Bypass attenua tutto tranne se stesso e i meter IN e OUT con i LED di clip. Il Bypass globale non cambia il suono (segnale identico), come oggi.
+
+Segni di richiamo (obbligatori, regola comune) sulla scala delle sole manopole; usura, nastri (sei posti fissi, mai sopra i controlli) e viti ai quattro angoli, come Hotline.
+
+Livelli dal fondo: pannello, bordi e titoli, serigrafia, segni di richiamo, usura, nastri, viti, controlli, meter, LED.
+
+## 6. Dati dal motore alla UI
+
+Parametri nascosti, sola lettura, fuori da stato e automazione (`kMeterBase = 1000`, flag `kIsReadOnly | kIsHidden`): ingresso L e R (picco in dB, scala −60..+6), uscita L e R, **riduzione di Slap** e **riduzione di Thump** (dB, massimo del periodo), clip ingresso e clip uscita (booleani), più `kClearClips` (trigger dalla UI). Accumulo senza allocazioni e limitatore di velocità a circa 16 ms, come in Hotline e Deep Throat (`DisplayRateLimiter`). Le due righe di riduzione leggono la riduzione di guadagno di ciascun ramo: **il DSP deve esporla** (oggi `SlapComp` e `ThumpComp` non la riportano) senza cambiare il suono né allocare nel thread audio. **Scelta mia:** un getter su ciascun motore (`currentGainReductionDb()`, come i motori dello Stripper) che riporta il massimo della riduzione del blocco, calcolata dentro il ciclo per campione, **prima del Blend** (la riga mostra quanto lavora il ramo, non quanto pesa nel mix). Il test di invarianza confronta l'uscita con quella di prima, bit per bit.
+
+Elaborazione ferma: stessa regola degli altri plugin (dopo circa 0,5 s senza valori l'editor mostra valori neutri). Con il Bypass le righe di riduzione sono vuote.
+
+## 7. Retro
+
+Template fisso e flip come gli altri (`kShort`). Schede **SETTINGS, ROUTING, CREDITS**, più i link e **← BACK**.
+- **SETTINGS:** APPEARANCE (Wear, Notes layer, Tape font, Values font, SIZE 75 / 90 / 100 / 125 %, salvate per l'utente); BEHAVIOUR (salvata con il progetto): RECALL MARKS Auto / Manual, MARK NOW e le cartelle dei modelli NAM, come nello Stripper (modelli e cartelle: stesso codice condiviso). Nessun RE-ROLL, come in Hotline.
+- **ROUTING:** schema fisso nel linguaggio comune: IN → meter IN → detector HP (solo rilevamento) → SLAP e THUMP in parallelo → BLEND → MIX con il dry → NAM → OUTPUT → BYPASS → meter OUT. Trascritto dal codice (`ui/routing_diagram.h`) e dalla preview.
+- **CREDITS:** nome, versione (`version.h`), licenza GPL-3.0; componenti e licenze **solo di ciò che il codice usa davvero**: VST 3 SDK, VSTGUI, i tre font del nastro, Neural Amp Modeler Core (MIT), emulazione di trasformatore e valvola da Dusk Audio (GPL-3.0, vedi `THIRD_PARTY.md`); avviso sul marchio VST.
+
+## 8. Release
+
+Con i font del nastro nel bundle il pacchetto di release (`release.py pack`) smette di rifiutare Doggystyle (decisione aperta del 2026-12-10, che con l'editor si chiude). Il plugin resta alla versione 0.1.0 (regola del 2026-12-11). `THIRD_PARTY.md`, `LICENSES/` e il bundle in `dist/` seguono le regole degli altri plugin.
+
+## 9. Test e verifiche
+
+- **Layout (puro):** ogni ID dei 15 parametri in un solo controllo; rettangoli dentro pannello e riquadro; nessuna sovrapposizione; IN e Bypass nelle posizioni comuni; regole di attenuazione.
+- **Dati di visualizzazione:** mappatura dB → normalizzato, accumulatori senza allocazioni, limitatore di velocità, `kClearClips`, riduzione per ramo non negativa e senza NaN; il suono resta identico bit per bit a prima.
+- **Stato:** v1 → v2, round trip, rifiuto di dati corrotti, sanificazione di angoli, testi e segni; percorso del modello non ASCII.
+- **Editor (solo Linux, senza finestra):** factory, apertura e chiusura con conteggio dei riferimenti; controlli che seguono l'host e modifiche dell'utente; meter; scelta del modello; nastri, viti, flip; usura per livello e seme; segni di richiamo; SIZE e rifiuto dell'host; campo del nastro a 14 caratteri; rotella. I parametri nascosti non compaiono nell'automazione.
+- **Spostamento in `shared/ui`:** i test dello Stripper (compresi quelli del browser dei modelli) devono restare verdi e identici prima e dopo.
+- **Visivo:** render di fronte e schede in PNG, confronto a occhio con la preview, dichiarato come tale. Colori, flip 3D e host reali non verificabili qui: si dichiara cosa non è stato provato.
+- Build: solo i target di Doggystyle e quelli dello Stripper toccati, `-j2`, uno alla volta quelli con VSTGUI, in una cartella fuori dal repo. Windows e macOS non verificati in locale (li prova la CI al merge in `master`).
+
+## 10. Rischi e fuori scopo
+
+- Lo spostamento del browser dei modelli tocca The Stripper: va fatto per primo, con i suoi test come rete.
+- Esporre la riduzione dei rami tocca il DSP appena scritto: deve restare passivo.
+- Fuori scopo: OVERSAMPLING, SET, altre modifiche al suono, estrazione di prefs/decor/nastri in `shared/`, ridimensionamento libero.
+
+## 11. Cose da fare dopo
+
+- Prova in Reaper e Cubase (apertura e chiusura ripetute, automazione, meter con segnale vero, scelta del modello NAM, SIZE, segni di richiamo): a cura dell'utente.
+- Build Windows e macOS (CI al merge in `master`).
+
+## 12. Decisioni aperte
+
+- **Spostare il browser dei modelli in `shared/ui` (scelta mia, 2026-12-12):** alternativa, copiarlo in Doggystyle (nessun rischio per lo Stripper, ma 900 righe duplicate).
+- **Selettore di Slap Ratio:** a facce illuminate o a ciclo (si decide guardando la preview).
+- **Coordinate del pannello e posti dei nastri:** si fissano nella preview con l'utente.
+- **Slap Ratio "All":** è una scelta distinta dal 20 anche se il rapporto è lo stesso: attacco e rilascio dimezzati e trasformatore più spinto (spec del plugin §4, `slapRatioIsAll`), quindi il selettore a cinque facce è giusto.
+- **Target di build e render (scelta mia):** `doggystyle_render` (tool di render fuori schermo, come `hotline_render`), `doggystyle_editor_tests`, `doggystyle_ui_tests`, `doggystyle_state_module_test`; la nuova preview si registra in `docs/mockups/render_previews.js` e in `docs/mockups/index.html`. I font del nastro si collegano con lo stesso modulo CMake di Hotline (`FairyUiTapeFonts.cmake`); `LICENCE_FILES` di `release.py` non cambia perché Doggystyle non aggiunge componenti di terzi con licenza da distribuire oltre a quelli già presenti.
