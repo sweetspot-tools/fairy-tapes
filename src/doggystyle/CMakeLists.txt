@@ -124,6 +124,33 @@ target_include_directories(doggystyle_controller_tests PRIVATE ${CMAKE_CURRENT_S
 target_link_libraries(doggystyle_controller_tests PRIVATE sdk pluginterfaces fairy_ui)
 add_test(NAME doggystyle_controller_tests COMMAND doggystyle_controller_tests)
 
+# ---------------------------------------------------------------------------
+# Editor, pure parts (no VSTGUI: they run on every CI platform)
+# ---------------------------------------------------------------------------
+# The layout table (boxes, controls, meters, reduction rows, dimming rules, printed values), from the approved preview.
+add_executable(doggystyle_layout_tests tests/test_layout.cpp)
+target_include_directories(doggystyle_layout_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+target_link_libraries(doggystyle_layout_tests PRIVATE fairy_ui)
+add_test(NAME doggystyle_layout_tests COMMAND doggystyle_layout_tests)
+
+# Front panel decor: tapes and screws from the seed, screw rotations, writing on the tapes, wear seeds, user preferences
+# file (SIZE, wear, fonts, NAM model folders). The wear marks themselves are shared (fairy_ui/wear.h). The tape font data
+# files are preloaded for the ink-fit test (fairy_ui_tape_fonts_preload, from shared/ui).
+add_executable(doggystyle_decor_tests
+  tests/test_decor.cpp
+  src/ui/decor.cpp
+  src/ui/prefs.cpp
+)
+target_include_directories(doggystyle_decor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+target_link_libraries(doggystyle_decor_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
+add_test(NAME doggystyle_decor_tests COMMAND doggystyle_decor_tests)
+
+# The back of the panel without a window: SETTINGS content, ROUTING diagram, CREDITS (headers over the shared kit).
+add_executable(doggystyle_back_tests tests/test_back.cpp src/ui/prefs.cpp)
+target_include_directories(doggystyle_back_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+target_link_libraries(doggystyle_back_tests PRIVATE fairy_ui)
+add_test(NAME doggystyle_back_tests COMMAND doggystyle_back_tests)
+
 # The real module (factory, parameters, process, state, doggystyle.json); skipped when it has not been built.
 if(NOT WIN32)
   if(APPLE)
