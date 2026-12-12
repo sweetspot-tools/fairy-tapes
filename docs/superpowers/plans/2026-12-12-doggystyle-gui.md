@@ -222,3 +222,4 @@ Note di chiusura (2026-12-12): nel Task 9 sono emersi e risolti due difetti dell
 
 - [x] Thread della scansione dei modelli in `shared/ui` (`ModelScan`): mai staccato, annullato e atteso alla chiusura del browser (spec §12); vale anche per The Stripper.
 - [x] Striscia del modello: "<nome> kept" da `modelPath()` del controller, resta dopo una riapertura (spec §12); l'harness dei test usa i passi veri di `open()` (senza finestra) e il vero `close()`.
+- [x] `modelPath_` del processor protetto da `modelMutex_` (fuori dal thread audio), in Doggystyle e in The Stripper (spec §12).

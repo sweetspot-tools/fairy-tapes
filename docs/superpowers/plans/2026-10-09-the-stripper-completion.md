@@ -415,3 +415,4 @@ Decisione del 2026-10-24 (spec §11, voce "Drive: NAM → TAPE"). Preview approv
 ### Nota (2026-12-12): thread della scansione e `modelPath_`
 
 - [x] Il browser dei modelli (`shared/ui`) non stacca più il thread della scansione: `ModelScan` lo annulla a ogni voce e lo aspetta alla chiusura del browser, così nessun thread resta nel modulo dopo la chiusura dell'editor (spec dell'editor di Doggystyle §12).
+- [x] `modelPath_` e `requestedPath_` del processor protetti da `modelMutex_`: `requestModel` (messaggio, `setState`) e `getState` possono arrivare da thread diversi; `process()` non li legge e resta senza lock. Test `test_model_path_vs_get_state` (modulo vero, due thread).

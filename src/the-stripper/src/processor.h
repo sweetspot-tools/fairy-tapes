@@ -52,7 +52,7 @@ private:
                     const float* sidechainL = nullptr, const float* sidechainR = nullptr);
 
   Steinberg::Vst::ParamValue param_value_[kNumParams];
-  std::string modelPath_;  // NAM model path restored from / saved to the state (loaded in a later step)
+  std::string modelPath_;  // NAM model path restored from / saved to the state (guarded by modelMutex_)
   std::vector<float> scratch_[2];
   std::vector<float> sidechainScratch_[2];
   DSP::CompressionStub compressionStub_;
@@ -68,6 +68,9 @@ private:
   void requestModel(const std::string& path);   // message thread: ask NamDrive to (re)load; empty = no model
   void sendModelStatus();                       // any non-audio thread: tell the controller how the load went
   std::mutex peerMutex_;
+  // modelPath_ and requestedPath_: written by requestModel (setState, the LoadModel message) and read by getState, possibly
+  // on different non-audio threads. process() never touches them.
+  std::mutex modelMutex_;
   std::string requestedPath_;
 
   void prepareMeters(double sampleRate);

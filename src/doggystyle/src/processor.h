@@ -39,11 +39,15 @@ private:
   void sendDecor();                             // message thread; tells the controller the decor
   void requestModel(const std::string& path);   // message thread; UTF-8, empty = no model
   void sendModelStatus();                       // any non-audio thread; tells the controller how the load is going
-  void loadModel();                             // asks NamDrive for modelPath_ at the current rate
+  void loadModel();                             // asks NamDrive for modelPath_ at the current rate (modelMutex_ held)
 
   double params_[kNumParams];
   Chain chain_;
   std::string configModel_;   // from doggystyle.json, used while the project has no model of its own
+  // The model path and the rate it was asked for: written by requestModel (initialize, setState, the LoadModel message)
+  // and setActive, read by getState, possibly on different non-audio threads; guarded by modelMutex_ (process() never
+  // touches them).
+  std::mutex modelMutex_;
   std::string modelPath_;     // saved in the state
   double modelRate_ = 0.0;    // rate set by setActive; 0 until then, and no model is requested before it
   DisplayRateLimiter displayLimiter_;

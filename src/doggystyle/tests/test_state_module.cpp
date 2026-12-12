@@ -4,7 +4,8 @@
  * hostclasses: IHostApplication + IMessage) and a fake peer that records the decor messages:
  *   - a fresh processor, a v1 state and a v2 state with seed 0 all end with a non-zero seed, kept by getState;
  *   - the processor tells its peer the decor after setState and on connect, and adopts the decor the controller sends;
- *   - the controller, given a state without a seed, generates one only when it has none and sends it to its peer.
+ *   - the controller, given a state without a seed, generates one only when it has none and sends it to its peer;
+ *   - the model path saved by getState is never torn while LoadModel messages change it from another thread.
  * Exits 77 (skipped) when the module has not been built.
  */
 
@@ -22,8 +23,11 @@
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <thread>
 #include <vector>
 #include <sys/stat.h>
 #include <dlfcn.h>
@@ -351,6 +355,59 @@ void test_controller_seed(Module& m) {
   ctl->release();
 }
 
+// The model path is written by LoadModel (the message thread) while a host may save the state from another thread: getState
+// always saves one of the paths that were asked for, whole. Meaningful above all under ThreadSanitizer (a build of the
+// module with -fsanitize=thread reports the race without the processor's lock); without it a torn path or a crash.
+void test_processor_model_path_vs_get_state(Module& m) {
+  auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
+  CHECK(comp && comp->initialize(&g_host) == kResultOk);
+  if (!comp) return;
+  IConnectionPoint* cp = connectionOf(comp);
+  CHECK(cp != nullptr);
+  if (!cp) {
+    comp->terminate();
+    comp->release();
+    return;
+  }
+  // long enough to live on the heap (no small-string buffer), not active: nothing is loaded, only the path changes
+  const std::string paths[2] = {"/no/such/folder/first model with a long name " + std::string(80, 'a') + ".nam",
+                                "/no/such/folder/second model with another name " + std::string(120, 'b') + ".nam"};
+  constexpr int kRounds = 2000;
+  std::atomic<bool> go{false};
+  std::atomic<int> torn{0}, unreadable{0};
+  std::thread writer([&] {
+    while (!go.load()) std::this_thread::yield();
+    for (int i = 0; i < kRounds; ++i)
+      if (IMessage* msg = newMessage()) {
+        encodeLoadMessage(msg, paths[i & 1]);
+        cp->notify(msg);
+        msg->release();
+      }
+  });
+  std::thread reader([&] {
+    while (!go.load()) std::this_thread::yield();
+    for (int i = 0; i < kRounds; ++i) {
+      MemStream s;
+      if (comp->getState(&s) != kResultOk) {
+        ++unreadable;
+        continue;
+      }
+      PluginState st;
+      defaultState(st);
+      if (!deserializeState(s.data.data(), s.data.size(), st)) ++unreadable;
+      else if (!st.modelPath.empty() && st.modelPath != paths[0] && st.modelPath != paths[1]) ++torn;
+    }
+  });
+  go = true;
+  writer.join();
+  reader.join();
+  CHECK(torn.load() == 0 && unreadable.load() == 0);
+  CHECK(readBack(comp).modelPath == paths[(kRounds - 1) & 1]);   // the last one asked for
+  cp->release();
+  comp->terminate();
+  comp->release();
+}
+
 } // namespace
 
 int main() {
@@ -367,6 +424,7 @@ int main() {
   test_processor_seed_and_state(m);
   test_controller_seed(m);
   test_processor_recall_marks(m);
+  test_processor_model_path_vs_get_state(m);
   m.close();
   std::printf("doggystyle_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;

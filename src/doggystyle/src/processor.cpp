@@ -42,6 +42,7 @@ Steinberg::tresult PLUGIN_API Processor::initialize(Steinberg::FUnknown* context
 }
 
 void Processor::requestModel(const std::string& path) {
+  std::lock_guard<std::mutex> lk(modelMutex_);
   // The same model already loading or loaded is not reloaded; the same path after a failure or an unload is retried.
   const auto st = chain_.nam().loadState();
   if (path == modelPath_ && (st == Shared::DSP::NamDrive::LoadState::Loaded || st == Shared::DSP::NamDrive::LoadState::Loading))
@@ -61,10 +62,13 @@ void Processor::loadModel() {
 Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
   if (state) {
     chain_.prepare(processSetup.sampleRate, processSetup.maxSamplesPerBlock);
-    if (modelRate_ != processSetup.sampleRate) {   // first activation, or a new rate: (re)build the model for it
-      modelRate_ = processSetup.sampleRate;
-      if (!modelPath_.empty())
-        loadModel();
+    {
+      std::lock_guard<std::mutex> lk(modelMutex_);
+      if (modelRate_ != processSetup.sampleRate) {   // first activation, or a new rate: (re)build the model for it
+        modelRate_ = processSetup.sampleRate;
+        if (!modelPath_.empty())
+          loadModel();
+      }
     }
     displayLimiter_.prepare(processSetup.sampleRate);
     displayAcc_.take();
@@ -234,7 +238,10 @@ Steinberg::tresult PLUGIN_API Processor::getState(Steinberg::IBStream* state) {
     return Steinberg::kResultFalse;
   PluginState st;
   std::copy(params_, params_ + kNumParams, st.params);
-  st.modelPath = modelPath_;
+  {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    st.modelPath = modelPath_;
+  }
   {
     std::lock_guard<std::mutex> lk(decorMutex_);
     st.decor = decor_;
