@@ -287,7 +287,7 @@ void test_settings_rows_and_size_options() {
   ASSERT_TRUE(item(c, kSetNotes)->hint == "pen marks on the knobs" && item(c, kSetNotes)->selected == 1);   // SHOW
   ASSERT_TRUE(item(c, kSetRecallMode)->hint == "auto: set at every load" && item(c, kSetRecallMode)->cellWidth == 84);
   ASSERT_TRUE(item(c, kSetMarkNow)->hint == "marks at the current values" && item(c, kSetMarkNow)->cellWidth == 120);
-  ASSERT_TRUE(item(c, kSetModelFolders)->hint == "folders, kept for you (every project)" && item(c, kSetModelFolders)->cellWidth == 120);
+  ASSERT_TRUE(item(c, kSetModelFolders)->hint == "folders for every project" && item(c, kSetModelFolders)->cellWidth == 120);
   ASSERT_TRUE(item(c, kSetRecallMode)->selected == 0);   // Auto by default
   ASSERT_TRUE(item(c, kSetValuesFont)->selected == 1 && item(c, kSetWear)->selected == 1 && item(c, kSetTapeFont)->selected == 0);
 

@@ -25,6 +25,9 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 using namespace FairyTapes::Doggystyle;
 
+// The editor factory lives in src/controller_view.cpp (VSTGUI); these tests build without it.
+IPlugView* PLUGIN_API Controller::createView(FIDString) { return nullptr; }
+
 namespace {
 int g_failed = 0;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)

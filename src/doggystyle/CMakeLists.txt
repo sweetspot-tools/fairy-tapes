@@ -43,11 +43,18 @@ add_library(doggystyle MODULE
   src/plug.cpp
   src/processor.cpp
   src/controller.cpp
+  src/controller_view.cpp
   src/chain.cpp
   src/model_config.cpp
   src/dsp/slap_comp.cpp
   src/dsp/thump_comp.cpp
   src/dsp/parallel_comp.cpp
+  src/ui/decor.cpp
+  src/ui/editor.cpp
+  src/ui/model_strip.cpp
+  src/ui/panel_view.cpp
+  src/ui/prefs.cpp
+  src/ui/tape_view.cpp
 )
 target_include_directories(doggystyle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_compile_definitions(doggystyle PRIVATE UNICODE _UNICODE NDEBUG)
@@ -55,7 +62,7 @@ if(WIN32)
   target_compile_definitions(doggystyle PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
-# Bundle layout as the other plug-ins, written straight into dist/. No Contents/Resources: there is no editor.
+# Bundle layout as the other plug-ins, written straight into dist/.
 set(DOGGYSTYLE_BUNDLE "${SUITE_DIST_DIR}/Doggystyle.vst3")
 set_target_properties(doggystyle PROPERTIES OUTPUT_NAME "Doggystyle" PREFIX "")
 if(APPLE)
@@ -78,8 +85,22 @@ else()
   )
 endif()
 
+# Bitmap resources go to Contents/Resources of the bundle, where VSTGUI looks for them: the panel grain tile shared by
+# the suite (shared/ui/assets). Without it the panel is drawn in plain #161617.
+set(FAIRY_UI_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets")
+add_custom_command(TARGET doggystyle POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${DOGGYSTYLE_BUNDLE}/Contents/Resources"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FAIRY_UI_ASSETS}/panel_grain.png"
+          "${DOGGYSTYLE_BUNDLE}/Contents/Resources/panel_grain.png"
+  VERBATIM)
+
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(doggystyle "${DOGGYSTYLE_BUNDLE}")
+
 nam_drive_link(doggystyle)
-target_link_libraries(doggystyle PRIVATE gpu_nam hardware_emulation sdk fairy_ui ${CMAKE_DL_LIBS})
+target_link_libraries(doggystyle PRIVATE gpu_nam hardware_emulation sdk fairy_ui fairy_ui_widgets ${CMAKE_DL_LIBS})
 if(APPLE)
   target_link_libraries(doggystyle PRIVATE "-framework CoreFoundation")
   target_link_options(doggystyle PRIVATE
@@ -113,7 +134,8 @@ if(UNIX AND NOT APPLE)
 endif()
 add_test(NAME doggystyle_tests COMMAND doggystyle_tests)
 
-# The controller's decor side on a real Controller (notify, editDecor, decor, setDirty), without the module.
+# The controller's decor side on a real Controller (notify, editDecor, decor, setDirty), without the module. Without
+# VSTGUI: the test stubs Controller::createView (src/controller_view.cpp, the editor's tests cover it).
 add_executable(doggystyle_controller_tests tests/test_controller.cpp src/controller.cpp
   ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
   ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
@@ -151,6 +173,42 @@ target_include_directories(doggystyle_back_tests PRIVATE ${CMAKE_CURRENT_SOURCE_
 target_link_libraries(doggystyle_back_tests PRIVATE fairy_ui)
 add_test(NAME doggystyle_back_tests COMMAND doggystyle_back_tests)
 
+# ---------------------------------------------------------------------------
+# Editor, VSTGUI parts
+# ---------------------------------------------------------------------------
+# Geometry of the big BLEND knob and of the Slap Ratio faces (VSTGUI views, no window).
+add_executable(doggystyle_ui_tests tests/test_ui.cpp)
+target_include_directories(doggystyle_ui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+target_link_libraries(doggystyle_ui_tests PRIVATE sdk fairy_ui_widgets)
+add_test(NAME doggystyle_ui_tests COMMAND doggystyle_ui_tests)
+
+# Editor behaviour without a window (tests/test_editor.cpp): a real Controller as host, the views built in a container;
+# built like Hotline's (SDK module init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as
+# Hotline's and Deep Throat's editor tests).
+if(UNIX AND NOT APPLE)
+  add_executable(doggystyle_editor_tests
+    tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp
+    src/controller.cpp
+    src/controller_view.cpp
+    src/ui/decor.cpp
+    src/ui/editor.cpp
+    src/ui/model_strip.cpp
+    src/ui/panel_view.cpp
+    src/ui/prefs.cpp
+    src/ui/tape_view.cpp
+  )
+  target_include_directories(doggystyle_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+  target_link_libraries(doggystyle_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
+  add_test(NAME doggystyle_editor_tests COMMAND doggystyle_editor_tests)
+endif()
+
 # The real module (factory, parameters, process, state, doggystyle.json); skipped when it has not been built.
 if(NOT WIN32)
   if(APPLE)
@@ -175,6 +233,14 @@ if(NOT WIN32)
   add_dependencies(doggystyle_module_test doggystyle)   # it loads the built bundle
   add_test(NAME doggystyle_module_test COMMAND doggystyle_module_test)
   set_tests_properties(doggystyle_module_test PROPERTIES SKIP_RETURN_CODE 77)
+
+  # Module/factory lifecycle and the editor made from the real module (as Hotline's); skipped when it is absent.
+  add_executable(doggystyle_factory_test tests/test_factory.cpp)
+  target_include_directories(doggystyle_factory_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(doggystyle_factory_test PRIVATE DOGGYSTYLE_MODULE="${DOGGYSTYLE_MODULE_PATH}")
+  target_link_libraries(doggystyle_factory_test PRIVATE pluginterfaces ${CMAKE_DL_LIBS})
+  add_test(NAME doggystyle_factory_test COMMAND doggystyle_factory_test)
+  set_tests_properties(doggystyle_factory_test PROPERTIES SKIP_RETURN_CODE 77)
 
   # State v2 (decor, recall marks) and the Decor messages on the real module, with the SDK's minimal host classes
   # (IHostApplication, IMessage); skipped when the module is absent.

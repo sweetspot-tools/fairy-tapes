@@ -1,0 +1,1230 @@
+/**
+ * Fairy Tapes · Doggystyle — editor behaviour without a window (build target: doggystyle_editor_tests). A real Controller
+ * is the host; EditorTest (a friend of Editor) builds both sides of the panel in a container instead of a frame. The
+ * preferences live in a scratch $XDG_CONFIG_HOME, never the user's. Models: Hotline's and Deep Throat's tests/test_editor.cpp.
+ *
+ * Covered: one control per parameter (kind, place, default), host values reaching the controls on the timer and user
+ * gestures reaching the host once, the Slap Ratio faces (DSP step, 14 px faces at a 16 px pitch, printed value), the NAM IN
+ * button as the inverse of NAM Bypass, the LEVEL meters, the reduction rows and the clip LEDs from the display parameters,
+ * neutral displays when processing stops (Controller::displayBeat), dimming under BYPASS and with NAM IN off, the clip
+ * clear trigger, the model strip (no model, loading, loaded, error) and the model browser it opens, open / close
+ * reference counts, wear and tapes from the level and the seed, recall marks and MARK NOW, SIZE and a host that refuses
+ * it, the 14-character tape field, typed values, the mouse wheel (knobs and Slap Ratio), the hidden display parameters,
+ * the panel readouts against the controller's strings, and the SETTINGS labels in their column.
+ */
+#include "controller.h"
+#include "messages.h"
+#include "params.h"
+#include "state.h"
+#include "ui/back_layout.h"
+#include "ui/back_settings.h"
+#include "ui/decor.h"
+#include "ui/editor.h"
+#include "ui/editor_size.h"
+#include "ui/layout.h"
+#include "ui/model_strip.h"
+#include "ui/panel_view.h"
+#include "ui/prefs.h"
+#include "ui/screw_angles.h"
+#include "ui/tape_view.h"
+#include "ui/tapes.h"
+
+#include "fairy_ui/back_view.h"
+#include "fairy_ui/back_widgets.h"
+#include "fairy_ui/flip_view.h"
+#include "fairy_ui/knob_math.h"
+#include "fairy_ui/limited_text_edit.h"
+#include "fairy_ui/meters.h"
+#include "fairy_ui/model_browser.h"
+#include "fairy_ui/rack_controls.h"
+#include "fairy_ui/recall_marks_view.h"
+#include "fairy_ui/screw_view.h"
+#include "fairy_ui/silkscreen_view.h"
+#include "fairy_ui/wear_view.h"
+
+#include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "vstgui/lib/cfont.h"
+#include "vstgui/lib/coffscreencontext.h"
+
+#include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "vstgui/lib/cframe.h"
+#include "vstgui/lib/controls/ctextedit.h"
+#include "vstgui/lib/cviewcontainer.h"
+#include "vstgui/lib/events.h"
+#include "vstgui/lib/platform/platformfactory.h"
+#include "vstgui/lib/vstguiinit.h"
+#if SMTG_OS_LINUX
+#include "vstgui/lib/platform/linux/linuxfactory.h"
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+// The SDK's VSTGUI init hook asks the module for its factory; there is none in this test.
+extern "C" Steinberg::IPluginFactory* GetPluginFactory() { return nullptr; }
+void* moduleHandle = nullptr;   // normally set by the platform module entry point
+
+namespace FairyTapes::Doggystyle::Ui {
+
+// What the tests may reach inside the editor.
+struct EditorTest {
+  // Both sides of the panel in a container, as open() does in the frame (the parameters are watched from here on).
+  static VSTGUI::SharedPointer<VSTGUI::CViewContainer> buildSides(Editor& ed) {
+    auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
+    ed.refreshDecor();
+    ed.createSides(root);
+    return root;
+  }
+  // Removes the views, as close() does.
+  static void destroy(Editor& ed, VSTGUI::CViewContainer* root) {
+    ed.unwatchParameters();
+    ed.closeValueEdit(false);
+    ed.closeTapeEdit(false);
+    ed.closeBrowser();
+    ed.flip_.reset();
+    root->removeAll(true);
+    ed.resetViewPointers();
+  }
+  static VSTGUI::CViewContainer* front(const Editor& ed) { return ed.front_; }
+  static FairyTapes::Ui::BackView* back(const Editor& ed) { return ed.back_; }
+  static const Prefs& prefs(const Editor& ed) { return ed.prefs_; }
+  static void tick(Editor& ed) { ed.onTimer(); }
+  static void loadAppearance(Editor& ed, const std::filesystem::path& file) { ed.loadAppearance(file); }
+  static void reloadAppearanceOnOpen(Editor& ed) { ed.reloadAppearanceOnOpen(); }
+  static EditorSize appliedSize(const Editor& ed) { return ed.size_; }
+  static void setFrame(Editor& ed, VSTGUI::CFrame* frame) { ed.frame = frame; }
+  static Steinberg::tresult setPlugFrame(Editor& ed, Steinberg::IPlugFrame* frame) {
+    return static_cast<Steinberg::IPlugView&>(ed).setFrame(frame);
+  }
+  static FairyTapes::Ui::RecallMarksView* recallView(const Editor& ed) { return ed.recallView_; }
+  static FairyTapes::Ui::NormalizedControl* control(const Editor& ed, Steinberg::Vst::ParamID id) {
+    return id < kNumParams ? ed.controls_[id] : nullptr;
+  }
+  static void syncAll(Editor& ed) {
+    for (Steinberg::Vst::ParamID id = 0; id < kNumParams; ++id) ed.syncFromController(id);
+  }
+  static PanelView* panel(const Editor& ed) { return ed.panel_; }
+  static FairyTapes::Ui::MeterBar* bar(const Editor& ed, int i) { return ed.bars_[static_cast<std::size_t>(i)]; }
+  static FairyTapes::Ui::MeterBar* grBar(const Editor& ed, int i) { return ed.grBars_[static_cast<std::size_t>(i)]; }
+  static FairyTapes::Ui::ClipLed* clip(const Editor& ed, int i) { return ed.clips_[static_cast<std::size_t>(i)]; }
+  static ModelStrip* strip(const Editor& ed) { return ed.strip_; }
+  static FairyTapes::Ui::ModelBrowser* browser(const Editor& ed) { return ed.browser_; }
+  static FairyTapes::Ui::WearView* wear(const Editor& ed) { return ed.wear_; }
+  static const std::vector<TapeView*>& tapes(const Editor& ed) { return ed.tapes_; }
+  static FairyTapes::Ui::ScrewView* screw(const Editor& ed, int i) { return ed.screws_[static_cast<std::size_t>(i)]; }
+  static VSTGUI::CTextEdit* tapeEdit(const Editor& ed) { return ed.tapeEdit_; }
+  static void closeTapeEdit(Editor& ed, bool confirm) { ed.closeTapeEdit(confirm); }
+  static VSTGUI::CTextEdit* valueEdit(const Editor& ed) { return ed.valueEdit_; }
+  static void closeValueEdit(Editor& ed, bool confirm) { ed.closeValueEdit(confirm); }
+  static const FairyTapes::Ui::SilkscreenModel* silk(const Editor& ed) { return ed.silk_ ? &ed.silk_->model() : nullptr; }
+  // The printed value of `id` ("" when none): the first item that has one.
+  static std::string silkValue(const Editor& ed, int id) {
+    if (const auto* m = silk(ed))
+      for (std::size_t i = 0; i < m->size(); ++i)
+        if (m->item(i).id == id && !m->value(i).empty()) return m->value(i);
+    return {};
+  }
+  // Where the value of `id` is printed: the baseline and centre of the first value text (false when none).
+  static bool silkValueAt(const Editor& ed, int id, double& x, double& y) {
+    if (const auto* m = silk(ed))
+      for (std::size_t i = 0; i < m->size(); ++i) {
+        if (m->item(i).id != id) continue;
+        for (const auto& t : m->parts(i).texts)
+          if (t.role == FairyTapes::Ui::TextRole::Value) {
+            x = t.x;
+            y = t.y;
+            return true;
+          }
+      }
+    return false;
+  }
+  // Whether every silkscreen item of `id` is dimmed (false when there is none).
+  static bool silkDimmed(const Editor& ed, int id) {
+    bool any = false, all = true;
+    if (const auto* m = silk(ed))
+      for (std::size_t i = 0; i < m->size(); ++i)
+        if (m->item(i).id == id) {
+          any = true;
+          all = all && m->dimmed(i);
+        }
+    return any && all;
+  }
+  static bool tagDimmed(const Editor& ed, int key) {
+    if (const auto* m = silk(ed))
+      for (const auto& t : m->tags())
+        if (t.slot.key == key) return t.dimmed;
+    return false;
+  }
+  static std::string tagText(const Editor& ed, int key) {
+    if (const auto* m = silk(ed))
+      for (const auto& t : m->tags())
+        if (t.slot.key == key) return t.text;
+    return {};
+  }
+};
+
+} // namespace FairyTapes::Doggystyle::Ui
+
+using namespace FairyTapes::Doggystyle;
+using namespace FairyTapes::Doggystyle::Ui;
+using VstId = Steinberg::Vst::ParamID;
+
+// Counts the edits the editor sends to the host through the controller, per parameter.
+struct EditCounter : Steinberg::Vst::IComponentHandler {
+  int begins = 0, performs = 0, ends = 0;
+  VstId lastId = 0xffffffffu;
+  double lastValue = -1;
+  void reset() {
+    begins = performs = ends = 0;
+    lastId = 0xffffffffu;
+    lastValue = -1;
+  }
+  int total() const { return begins + performs + ends; }
+  Steinberg::tresult PLUGIN_API beginEdit(VstId) override { ++begins; return Steinberg::kResultOk; }
+  Steinberg::tresult PLUGIN_API performEdit(VstId id, Steinberg::Vst::ParamValue v) override {
+    ++performs;
+    lastId = id;
+    lastValue = v;
+    return Steinberg::kResultOk;
+  }
+  Steinberg::tresult PLUGIN_API endEdit(VstId) override { ++ends; return Steinberg::kResultOk; }
+  Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32) override { return Steinberg::kResultOk; }
+  Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override {
+    QUERY_INTERFACE(iid, obj, Steinberg::FUnknown::iid, Steinberg::Vst::IComponentHandler)
+    QUERY_INTERFACE(iid, obj, Steinberg::Vst::IComponentHandler::iid, Steinberg::Vst::IComponentHandler)
+    *obj = nullptr;
+    return Steinberg::kNoInterface;
+  }
+  Steinberg::uint32 PLUGIN_API addRef() override { return 1000; }
+  Steinberg::uint32 PLUGIN_API release() override { return 1000; }
+};
+
+namespace {
+int g_failed = 0, g_passed = 0;
+Controller* g_ctl = nullptr;
+std::filesystem::path g_prefsHome;   // the scratch $XDG_CONFIG_HOME: an editor made here never reads the user's file
+
+#define ASSERT_TRUE(expr) do { \
+  if (!(expr)) { \
+    std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); \
+    ++g_failed; return; \
+  } \
+} while(0)
+#define RUN_TEST(fn) do { const int before = g_failed; fn(); if (g_failed == before) ++g_passed; else std::fprintf(stderr, "  in %s\n", #fn); } while(0)
+
+bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) < eps; }
+
+double defaultOf(VstId id) {
+  const auto* p = g_ctl->getParameterObject(id);
+  return p ? p->getInfo().defaultNormalizedValue : -1.0;
+}
+
+// The parameters at their defaults, the display values at 0, no recall marks, RECALL MARKS Auto.
+void resetAll() {
+  Decor d = g_ctl->decor();
+  d.recall = {};
+  d.behaviour.recallMode = 0;
+  g_ctl->editDecor(d);
+  double p[kNumParams];
+  fillDefaultParams(p);
+  for (int i = 0; i < kNumParams; ++i) g_ctl->setParamNormalized(static_cast<VstId>(i), p[i]);
+  for (VstId id = kMeterBase; id < kNumDisplayIDs; ++id) g_ctl->setParamNormalized(id, 0.0);
+}
+
+std::filesystem::path userPrefsFile() { return g_prefsHome / "FairyTapes" / "Doggystyle.prefs"; }
+void writePrefs(const std::filesystem::path& file, const std::string& text) {
+  std::filesystem::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+std::string fileText(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+Steinberg::ViewRect windowOf(Editor& ed) {
+  Steinberg::ViewRect r{};
+  ed.getSize(&r);
+  return r;
+}
+
+VSTGUI::CRect boxRect(const FairyTapes::Ui::BackBox& b) { return VSTGUI::CRect(b.x, b.y, b.x + b.w, b.y + b.h); }
+
+template <class T>
+T* childAt(VSTGUI::CViewContainer* c, const VSTGUI::CRect& r) {
+  T* found = nullptr;
+  c->forEachChild([&](VSTGUI::CView* v) {
+    if (auto* t = dynamic_cast<T*>(v); t && !found && v->getViewSize() == r) found = t;
+  });
+  return found;
+}
+
+bool leftClick(VSTGUI::CView* v, VSTGUI::CPoint p) {
+  return v && v->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled;
+}
+
+FairyTapes::Ui::SegmentRow* settingRow(FairyTapes::Ui::BackView* back, int key) {
+  const auto& items = back->content().items;
+  const int i = FairyTapes::Ui::findItem(back->content(), key);
+  if (i < 0) return nullptr;
+  const auto box = FairyTapes::Ui::itemControlBox(items[static_cast<std::size_t>(i)],
+                                                  FairyTapes::Ui::itemRow(items, static_cast<std::size_t>(i)), back->layout());
+  return childAt<FairyTapes::Ui::SegmentRow>(back, boxRect(box));
+}
+
+bool chooseOption(FairyTapes::Ui::BackView* back, int key, int index) {
+  auto* row = settingRow(back, key);
+  if (!row) return false;
+  const VSTGUI::CRect r = row->getViewSize();
+  const int n = static_cast<int>(back->content().items[static_cast<std::size_t>(FairyTapes::Ui::findItem(back->content(), key))].options.size());
+  return leftClick(row, VSTGUI::CPoint(r.left + r.getWidth() * (index + 0.5) / n, r.getCenter().y));
+}
+
+// The processor's model status, as notify() receives it.
+void sendStatus(const ModelStatus& st) {
+  auto* m = new Steinberg::Vst::HostMessage;
+  encodeStatusMessage(m, st);
+  g_ctl->notify(m);
+  m->release();
+}
+
+// The host's side of the view: records every resize request and accepts or refuses it.
+class FakePlugFrame : public Steinberg::IPlugFrame {
+public:
+  bool accept = true;
+  std::vector<Steinberg::ViewRect> requests;
+  int refs = 0;
+  Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView*, Steinberg::ViewRect* r) override {
+    if (r) requests.push_back(*r);
+    return accept ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+  }
+  Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override {
+    QUERY_INTERFACE(iid, obj, Steinberg::FUnknown::iid, Steinberg::IPlugFrame)
+    QUERY_INTERFACE(iid, obj, Steinberg::IPlugFrame::iid, Steinberg::IPlugFrame)
+    *obj = nullptr;
+    return Steinberg::kNoInterface;
+  }
+  Steinberg::uint32 PLUGIN_API addRef() override { return static_cast<Steinberg::uint32>(++refs); }
+  Steinberg::uint32 PLUGIN_API release() override { return static_cast<Steinberg::uint32>(--refs); }
+};
+
+const char* const kRatioNames[] = {"4", "8", "12", "20", "All"};
+
+// ---- Parameters and controls ----------------------------------------------------------------------------------------
+
+// One control view per parameter, of the kind and at the place of its ControlSpec, with the parameter's default (the
+// NAM IN button: its inverse); nothing else on the front carries a parameter tag. The Slap Ratio faces are 44 x 14 at a
+// 16 px pitch, the first centred on (149, 296).
+void test_every_param_bound_to_one_control() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  VSTGUI::CViewContainer* front = EditorTest::front(ed);
+  ASSERT_TRUE(front != nullptr);
+  int count[kNumParams] = {};
+  front->forEachChild([&](VSTGUI::CView* v) {
+    if (auto* c = dynamic_cast<VSTGUI::CControl*>(v))
+      if (c->getTag() >= 0 && c->getTag() < kNumParams) ++count[c->getTag()];
+  });
+  for (const ControlSpec& spec : kControls) {
+    ASSERT_TRUE(count[spec.id] == 1);
+    FairyTapes::Ui::NormalizedControl* v = EditorTest::control(ed, spec.id);
+    ASSERT_TRUE(v != nullptr && v->getTag() == static_cast<int32_t>(spec.id) && front->isChild(v));
+    switch (spec.kind) {
+    case Kind::Knob: ASSERT_TRUE(dynamic_cast<FairyTapes::Ui::RackKnob*>(v) != nullptr); break;
+    case Kind::Toggle: ASSERT_TRUE(dynamic_cast<FairyTapes::Ui::RackToggle*>(v) != nullptr); break;
+    case Kind::LitChoice: ASSERT_TRUE(dynamic_cast<FairyTapes::Ui::RackLitChoice*>(v) != nullptr); break;
+    }
+    const VSTGUI::CRect r = v->getViewSize();
+    const Rect want = viewRect(spec);
+    ASSERT_TRUE(near(r.left, want.x) && near(r.top, want.y) && near(r.getWidth(), want.w) && near(r.getHeight(), want.h));
+    const double def = spec.id == kNamBypass ? (namInFromParam(defaultOf(spec.id)) ? 1.0 : 0.0) : defaultOf(spec.id);
+    ASSERT_TRUE(near(v->getDefaultValue(), def));
+  }
+  auto* ratio = dynamic_cast<FairyTapes::Ui::RackLitChoice*>(EditorTest::control(ed, kSlapRatio));
+  ASSERT_TRUE(ratio != nullptr && ratio->count() == kNumSlapRatios);
+  for (int i = 0; i < kNumSlapRatios; ++i) {
+    const VSTGUI::CRect f = ratio->faceRect(i);
+    ASSERT_TRUE(near(f.getWidth(), kRatioFaceW) && near(f.getHeight(), kRatioFaceH));
+    ASSERT_TRUE(near(f.getCenter().x, kRatioCx) && near(f.getCenter().y, kRatioFace0Y + kRatioPitch * i));
+  }
+  EditorTest::destroy(ed, root);
+  for (const ControlSpec& spec : kControls) ASSERT_TRUE(EditorTest::control(ed, spec.id) == nullptr);
+}
+
+// A host change (automation, preset, undo) on any parameter reaches its control on the next timer run, not before, with
+// its printed value; nothing goes back to the host.
+void test_controls_follow_host_values() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  for (const ControlSpec& spec : kControls) {
+    FairyTapes::Ui::NormalizedControl* v = EditorTest::control(ed, spec.id);
+    ASSERT_TRUE(v != nullptr);
+    const double cur = g_ctl->getParamNormalized(spec.id);
+    const double target = spec.kind == Kind::Knob ? (cur < 0.5 ? 0.8 : 0.2) : (cur < 0.5 ? 1.0 : 0.0);
+    const float before = v->getValueNormalized();
+    g_ctl->setParamNormalized(spec.id, target);
+    ASSERT_TRUE(v->getValueNormalized() == before);   // only flagged: the timer applies it
+    EditorTest::tick(ed);
+    const double shown = spec.id == kNamBypass ? (namInFromParam(target) ? 1.0 : 0.0) : target;
+    if (!near(v->getValueNormalized(), shown)) std::fprintf(stderr, "  param %u did not follow\n", (unsigned)spec.id);
+    ASSERT_TRUE(near(v->getValueNormalized(), shown));
+    if (spec.kind != Kind::Toggle) ASSERT_TRUE(EditorTest::silkValue(ed, static_cast<int>(spec.id)) == panelValueText(spec.id, target));
+  }
+  ASSERT_TRUE(host.total() == 0);   // no echo
+  resetAll();
+  EditorTest::tick(ed);
+  for (const ControlSpec& spec : kControls) {
+    const double def = spec.id == kNamBypass ? (namInFromParam(defaultOf(spec.id)) ? 1.0 : 0.0) : defaultOf(spec.id);
+    ASSERT_TRUE(near(EditorTest::control(ed, spec.id)->getValueNormalized(), def));
+  }
+  ASSERT_TRUE(host.total() == 0);
+  g_ctl->setComponentHandler(nullptr);
+  EditorTest::destroy(ed, root);
+}
+
+// A user gesture (begin, one value, end) reaches the host as exactly one beginEdit / performEdit / endEdit with the
+// parameter's value (NAM IN: the inverse), and the timer runs that follow do not send it back.
+void test_user_edit_calls_begin_perform_end() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  struct Case {
+    VstId id;
+    float value;     // the control's
+    double param;    // what the host gets
+  };
+  for (const Case& k : {Case{kInput, 0.75f, 0.75}, Case{kSlapRatio, 1.f, 1.0}, Case{kBypass, 1.f, 1.0}, Case{kNamBypass, 1.f, 0.0},
+                        Case{kBlend, 0.25f, 0.25}}) {
+    host.reset();
+    FairyTapes::Ui::NormalizedControl* v = EditorTest::control(ed, k.id);
+    ASSERT_TRUE(v != nullptr);
+    v->beginEdit();
+    v->setValueNormalized(k.value);
+    v->valueChanged();
+    v->endEdit();
+    ASSERT_TRUE(host.begins == 1 && host.performs == 1 && host.ends == 1 && host.lastId == k.id);
+    ASSERT_TRUE(near(host.lastValue, k.param) && near(g_ctl->getParamNormalized(k.id), k.param));
+    for (int t = 0; t < 3; ++t) EditorTest::tick(ed);
+    ASSERT_TRUE(host.total() == 3);   // no echo
+    ASSERT_TRUE(near(v->getValueNormalized(), k.value));
+  }
+  ASSERT_TRUE(EditorTest::silkValue(ed, kInput) == "+6.0 dB" && EditorTest::silkValue(ed, kSlapRatio) == "All");
+  ASSERT_TRUE(EditorTest::silkValue(ed, kBlend) == "25 %");
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// The Slap Ratio shows the DSP's step (slapRatioIndexFromNorm) for any host value, its value printed under RATIO at
+// (kRatioCx, kRatioValueY); a click on a face sets that step.
+void test_slap_ratio_faces_follow_steps() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  auto* ratio = dynamic_cast<FairyTapes::Ui::RackLitChoice*>(EditorTest::control(ed, kSlapRatio));
+  ASSERT_TRUE(ratio != nullptr);
+  ASSERT_TRUE(ratio->selectedIndex() == kSlapRatioDefaultFace && EditorTest::silkValue(ed, kSlapRatio) == "12");
+  double x = 0, y = 0;
+  ASSERT_TRUE(EditorTest::silkValueAt(ed, kSlapRatio, x, y) && near(x, kRatioCx) && near(y, kRatioValueY));
+  for (double n : {0.0, 0.1, 0.19, 0.2, 0.25, 0.39, 0.45, 0.5, 0.6, 0.62, 0.75, 0.79, 0.81, 0.95, 1.0}) {
+    g_ctl->setParamNormalized(kSlapRatio, n);
+    EditorTest::tick(ed);
+    const int dsp = slapRatioIndexFromNorm(n);
+    if (ratio->selectedIndex() != dsp) std::fprintf(stderr, "  ratio %.2f: face %d, dsp %d\n", n, ratio->selectedIndex(), dsp);
+    ASSERT_TRUE(ratio->selectedIndex() == dsp);
+    ASSERT_TRUE(EditorTest::silkValue(ed, kSlapRatio) == kRatioNames[dsp]);
+  }
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  for (int i = 0; i < kNumSlapRatios; ++i) {
+    VSTGUI::CPoint p = ratio->faceRect(i).getCenter();
+    if (i == ratio->selectedIndex()) continue;
+    host.reset();
+    ASSERT_TRUE(ratio->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton)) != VSTGUI::kMouseEventNotHandled);
+    ASSERT_TRUE(host.performs == 1 && slapRatioIndexFromNorm(g_ctl->getParamNormalized(kSlapRatio)) == i);
+    ASSERT_TRUE(EditorTest::silkValue(ed, kSlapRatio) == kRatioNames[i]);
+  }
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// NAM IN is lit when the NAM stage runs, i.e. NAM Bypass = 0 (off by default); a click on it writes the inverse.
+void test_nam_in_is_inverse_of_nam_bypass() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  auto* in = dynamic_cast<FairyTapes::Ui::RackToggle*>(EditorTest::control(ed, kNamBypass));
+  ASSERT_TRUE(in != nullptr);
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kNamBypass), 1.0) && in->getValueNormalized() == 0.f);   // default: off
+  g_ctl->setParamNormalized(kNamBypass, 0.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(in->getValueNormalized() == 1.f);
+  g_ctl->setParamNormalized(kNamBypass, 1.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(in->getValueNormalized() == 0.f);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  VSTGUI::CPoint p(in->getViewSize().left + 12, in->getViewSize().top + 11);   // the face
+  ASSERT_TRUE(in->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton)) != VSTGUI::kMouseEventNotHandled);
+  ASSERT_TRUE(host.performs == 1 && host.lastId == kNamBypass && near(host.lastValue, 0.0));
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kNamBypass), 0.0) && in->getValueNormalized() == 1.f);
+  ASSERT_TRUE(in->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton)) != VSTGUI::kMouseEventNotHandled);
+  ASSERT_TRUE(host.performs == 2 && near(host.lastValue, 1.0) && near(g_ctl->getParamNormalized(kNamBypass), 1.0));
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// ---- Displays -------------------------------------------------------------------------------------------------------
+
+// The LEVEL rows, the two reduction rows and the clip LEDs follow the display parameters on the timer.
+void test_meters_follow_display_params() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  const double levels[kMeterRowCount] = {1.0, 0.5, 0.25, 0.75};
+  for (int i = 0; i < kMeterRowCount; ++i) g_ctl->setParamNormalized(kMeterRows[i].id, levels[i]);
+  g_ctl->setParamNormalized(kReductionSlap, 0.5);
+  g_ctl->setParamNormalized(kReductionThump, 0.25);
+  g_ctl->setParamNormalized(kClipOut, 1.0);
+  EditorTest::tick(ed);
+  for (int i = 0; i < kMeterRowCount; ++i) {
+    ASSERT_TRUE(EditorTest::bar(ed, i) != nullptr && near(EditorTest::bar(ed, i)->level(), levels[i]));
+    const Rect want = meterBarRect(kMeterRows[i]);
+    const VSTGUI::CRect r = EditorTest::bar(ed, i)->getViewSize();
+    ASSERT_TRUE(near(r.left, want.x) && near(r.top, want.y) && near(r.getWidth(), want.w));
+  }
+  ASSERT_TRUE(near(EditorTest::grBar(ed, 0)->level(), 0.5) && near(EditorTest::grBar(ed, 1)->level(), 0.25));
+  // the reduction LEDs sit where the layout has them: LED i centred on grLedX(i)
+  for (int g = 0; g < kGrRowCount; ++g) {
+    const VSTGUI::CRect r = EditorTest::grBar(ed, g)->getViewSize();
+    const double pitch = r.getWidth() / kGrLeds;
+    ASSERT_TRUE(near(r.left + pitch * 0.5, grLedX(kGrRows[g], 0)) && near(r.left + pitch * 15.5, grLedX(kGrRows[g], 15)));
+    ASSERT_TRUE(near(r.getCenter().y, kGrRowY));
+  }
+  ASSERT_TRUE(!EditorTest::clip(ed, 0)->isLit() && EditorTest::clip(ed, 1)->isLit());
+  g_ctl->setParamNormalized(kClipIn, 1.0);
+  g_ctl->setParamNormalized(kClipOut, 0.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(EditorTest::clip(ed, 0)->isLit() && !EditorTest::clip(ed, 1)->isLit());
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// Processing stops: after Editor::kDisplayStaleRuns timer runs with no display value from the host the editor shows
+// neutral values (rows falling to empty, clip LEDs off, reduction rows empty). The controller counts every display write
+// (the same value again too), so a steady signal never looks stopped; the first value that arrives again shows at once.
+// An editor opened on a stopped plug-in starts neutral, and the editor's own clear trigger never makes it look live.
+void test_stale_display_goes_neutral_and_recovers() {
+  resetAll();
+  for (int r = 0; r < kMeterRowCount; ++r) g_ctl->setParamNormalized(kMeterRows[r].id, 1.0);   // written long ago
+  g_ctl->setParamNormalized(kClipIn, 1.0);
+  g_ctl->setParamNormalized(kReductionSlap, 1.0);
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  ASSERT_TRUE(Editor::kDisplayStaleRuns == 17);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!EditorTest::clip(ed, 0)->isLit() && EditorTest::grBar(ed, 0)->level() == 0.0 && EditorTest::bar(ed, 0)->level() == 0.0);
+  const uint32_t beat = g_ctl->displayBeat();
+  EditorTest::clip(ed, 0)->onClick();   // the editor's own trigger: not a display value
+  ASSERT_TRUE(g_ctl->displayBeat() == beat);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(EditorTest::bar(ed, 0)->level() == 0.0);
+  auto write = [&]() {
+    for (int r = 0; r < kMeterRowCount; ++r) g_ctl->setParamNormalized(kMeterRows[r].id, 1.0);
+    g_ctl->setParamNormalized(kReductionSlap, 1.0);
+    g_ctl->setParamNormalized(kReductionThump, 0.5);
+    g_ctl->setParamNormalized(kClipIn, 1.0);
+    g_ctl->setParamNormalized(kClipOut, 1.0);
+  };
+  auto live = [&]() {
+    return near(EditorTest::bar(ed, 0)->level(), 1.0) && near(EditorTest::grBar(ed, 0)->level(), 1.0) &&
+           near(EditorTest::grBar(ed, 1)->level(), 0.5) && EditorTest::clip(ed, 0)->isLit() && EditorTest::clip(ed, 1)->isLit();
+  };
+  auto neutral = [&]() {
+    return EditorTest::bar(ed, 0)->level() == 0.0 && EditorTest::grBar(ed, 0)->level() == 0.0 && EditorTest::grBar(ed, 1)->level() == 0.0 &&
+           !EditorTest::clip(ed, 0)->isLit() && !EditorTest::clip(ed, 1)->isLit();
+  };
+  write();
+  EditorTest::tick(ed);
+  ASSERT_TRUE(live());   // the first value shows at once
+  for (int i = 0; i < 50; ++i) {   // the same values over and over: a steady signal, never stale
+    write();
+    EditorTest::tick(ed);
+    ASSERT_TRUE(live());
+  }
+  for (int i = 0; i < Editor::kDisplayStaleRuns - 1; ++i) {
+    EditorTest::tick(ed);
+    ASSERT_TRUE(live());   // not yet: a few missed writes are normal
+  }
+  EditorTest::tick(ed);
+  ASSERT_TRUE(neutral());
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kMeterInL), 1.0));   // the controller's values are left alone
+  write();
+  EditorTest::tick(ed);
+  ASSERT_TRUE(live());   // processing again
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// BYPASS dims everything but itself, the LEVEL rows and the clip LEDs, and blanks the reduction rows (engine values or
+// not); NAM IN off dims the NAM box (Drive, the model strip, its tag) but never the IN button itself.
+void test_bypass_dims_all_but_bypass_and_io_meters() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  PanelView* panel = EditorTest::panel(ed);
+  ModelStrip* strip = EditorTest::strip(ed);
+  ASSERT_TRUE(panel != nullptr && strip != nullptr);
+  auto check = [&](bool bypass, bool namOn) {
+    for (const ControlSpec& c : kControls) {
+      const bool want = dimmedBy(c.id, bypass, namOn);
+      if (EditorTest::control(ed, c.id)->isDimmed() != want) std::fprintf(stderr, "  control %u dimmed %d\n", (unsigned)c.id, !want);
+      if (EditorTest::control(ed, c.id)->isDimmed() != want) return false;
+      if (EditorTest::silkDimmed(ed, static_cast<int>(c.id)) != want) return false;
+    }
+    for (const TagSpec& t : kTags)
+      if (EditorTest::tagDimmed(ed, t.slot.key) != moduleDimmed(t.module, bypass, namOn)) return false;
+    for (Module m : {Module::Input, Module::Level, Module::Output, Module::Slap, Module::Blend, Module::Thump, Module::Nam})
+      if (panel->moduleDimmed(m) != moduleDimmed(m, bypass, namOn)) return false;
+    if (strip->dimmed() != moduleDimmed(Module::Nam, bypass, namOn)) return false;
+    return true;
+  };
+  for (const bool bypass : {false, true})
+    for (const bool namOn : {false, true}) {
+      g_ctl->setParamNormalized(kBypass, bypass ? 1.0 : 0.0);
+      g_ctl->setParamNormalized(kNamBypass, namParamFromIn(namOn));
+      for (VstId id = kMeterBase; id < kClearClips; ++id) g_ctl->setParamNormalized(id, 1.0);
+      EditorTest::tick(ed);
+      ASSERT_TRUE(check(bypass, namOn));
+      ASSERT_TRUE(EditorTest::control(ed, kBypass)->isDimmed() == false);
+      ASSERT_TRUE(EditorTest::control(ed, kNamBypass)->isDimmed() == bypass);
+      // the meters, the clip LEDs: never dimmed, always shown
+      for (int i = 0; i < kMeterRowCount; ++i) ASSERT_TRUE(near(EditorTest::bar(ed, i)->level(), 1.0));
+      for (int i = 0; i < kClipCount; ++i) ASSERT_TRUE(EditorTest::clip(ed, i)->isLit());
+      // the reduction rows: blank under the bypass
+      for (int g = 0; g < kGrRowCount; ++g) ASSERT_TRUE(near(EditorTest::grBar(ed, g)->level(), bypass ? 0.0 : 1.0));
+    }
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// One click on a clip LED sends the clear trigger (kClearClips = 1) through begin / perform / end.
+void test_clip_click_sends_clear() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  for (int i = 0; i < kClipCount; ++i) {
+    host.reset();
+    g_ctl->setParamNormalized(kClearClips, 0.0);
+    FairyTapes::Ui::ClipLed* led = EditorTest::clip(ed, i);
+    ASSERT_TRUE(led != nullptr);
+    const Rect want = clipRect(kClips[i]);
+    ASSERT_TRUE(near(led->getViewSize().left, want.x) && near(led->getViewSize().top, want.y));
+    VSTGUI::CPoint p = led->getViewSize().getCenter();
+    ASSERT_TRUE(leftClick(led, p));
+    ASSERT_TRUE(host.begins == 1 && host.performs == 1 && host.ends == 1 && host.lastId == kClearClips && near(host.lastValue, 1.0));
+    ASSERT_TRUE(near(g_ctl->getParamNormalized(kClearClips), 1.0));
+  }
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// ---- NAM model ------------------------------------------------------------------------------------------------------
+
+// The strip follows the controller's model status: no model, loading, loaded (the name without .nam), error (the
+// processor's message; an overlong path the controller refused shows its error, the previous path stays the loaded one).
+// A click opens the model browser over the window; LOAD goes to Controller::requestModelLoad; FOLDERS... on the back opens
+// the same browser.
+void test_model_strip_states() {
+  resetAll();
+  writePrefs(userPrefsFile(), "modelFolders=set\n");   // an empty folder list: the browser scans nothing of the user's
+  sendStatus(ModelStatus{0, "", "", false});
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  ModelStrip* strip = EditorTest::strip(ed);
+  ASSERT_TRUE(strip != nullptr);
+  const VSTGUI::CRect sr = strip->getViewSize();
+  ASSERT_TRUE(near(sr.left, kModelStrip.x) && near(sr.top, kModelStrip.y) && near(sr.getWidth(), kModelStrip.w) && near(sr.getHeight(), kModelStrip.h));
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::NoModel);
+  sendStatus(ModelStatus{1, "", "", false});
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Loading);
+  sendStatus(ModelStatus{2, "Plexi \xC3\xA8 crunch.nam", "", false});
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Loaded && strip->text() == "Plexi \xC3\xA8 crunch");
+  sendStatus(ModelStatus{3, "", "File not found", false});
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Error && strip->text() == "File not found");
+  sendStatus(ModelStatus{3, "", "", false});
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Error && !strip->text().empty());
+
+  // an overlong path: refused by the controller, the error shows, the previous path is still the one the browser marks
+  g_ctl->requestModelLoad("/models/amp.nam");   // no peer: nothing is sent, the path is remembered
+  sendStatus(ModelStatus{2, "amp.nam", "", false});
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Loaded && strip->text() == "amp");
+  g_ctl->requestModelLoad(std::string(kMaxMessageString + 1, 'a'));
+  EditorTest::tick(ed);
+  ASSERT_TRUE(strip->kind() == ModelStrip::Kind::Error && strip->text() == g_ctl->modelError() && g_ctl->modelPath() == "/models/amp.nam");
+
+  // the click: the browser over the whole window (needs the frame), one at a time; LOAD asks the controller
+  auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), &ed);
+  EditorTest::setFrame(ed, frame);
+  VSTGUI::CPoint at = sr.getCenter();
+  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  FairyTapes::Ui::ModelBrowser* browser = EditorTest::browser(ed);
+  ASSERT_TRUE(browser != nullptr && frame->isChild(browser) && browser->getViewSize() == VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
+  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  ASSERT_TRUE(EditorTest::browser(ed) == browser);   // one at a time
+  ASSERT_TRUE(browser->onLoad && browser->onClose);
+  browser->onLoad("/models/other.nam");
+  ASSERT_TRUE(g_ctl->modelPath() == "/models/other.nam");
+  browser->onClose();
+  EditorTest::tick(ed);   // removed on the timer, outside the browser's own mouse handler
+  ASSERT_TRUE(EditorTest::browser(ed) == nullptr);
+  // FOLDERS... on the back: the same browser
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  const int folders = FairyTapes::Ui::findItem(back->content(), kSetModelFolders);
+  ASSERT_TRUE(folders >= 0 && back->content().items[static_cast<std::size_t>(folders)].onPress);
+  back->content().items[static_cast<std::size_t>(folders)].onPress();
+  ASSERT_TRUE(EditorTest::browser(ed) != nullptr && frame->isChild(EditorTest::browser(ed)));
+  EditorTest::destroy(ed, root);
+  ASSERT_TRUE(EditorTest::browser(ed) == nullptr);
+  EditorTest::setFrame(ed, nullptr);
+  frame->forget();
+  g_ctl->requestModelLoad("");
+  sendStatus(ModelStatus{0, "", "", false});
+  std::filesystem::remove(userPrefsFile());
+  resetAll();
+}
+
+// ---- Lifetime -------------------------------------------------------------------------------------------------------
+
+// The editor from the controller, built and torn down again and again: every view goes with its container, the view's
+// reference count ends at 0, the parameters are no longer watched.
+void test_open_close_refcounts_clean() {
+  std::filesystem::remove(userPrefsFile());
+  for (int i = 0; i < 20; ++i) {
+    Steinberg::IPlugView* view = g_ctl->createView(Steinberg::Vst::ViewType::kEditor);
+    ASSERT_TRUE(view != nullptr);
+    auto* ed = dynamic_cast<Editor*>(view);
+    ASSERT_TRUE(ed != nullptr);
+    Steinberg::ViewRect r{};
+    ASSERT_TRUE(view->getSize(&r) == Steinberg::kResultOk && r.getWidth() == 1000 && r.getHeight() == 470);
+    auto root = EditorTest::buildSides(*ed);
+    PanelView* panel = EditorTest::panel(*ed);
+    ModelStrip* strip = EditorTest::strip(*ed);
+    ASSERT_TRUE(panel != nullptr && strip != nullptr);
+    panel->remember();
+    strip->remember();
+    EditorTest::tick(*ed);
+    g_ctl->setParamNormalized(kBypass, (i & 1) ? 1.0 : 0.0);
+    EditorTest::tick(*ed);
+    EditorTest::destroy(*ed, root);
+    g_ctl->setParamNormalized(kMix, 0.1 * (i % 10));   // no longer watched: nothing reaches the gone views
+    EditorTest::tick(*ed);
+    const auto leftPanel = panel->getNbReference(), leftStrip = strip->getNbReference();
+    panel->forget();
+    strip->forget();
+    ASSERT_TRUE(leftPanel == 1 && leftStrip == 1);   // only the test's reference: the container let them go
+    ASSERT_TRUE(root->getNbReference() == 1);
+    ASSERT_TRUE(view->release() == 0);
+  }
+  ASSERT_TRUE(g_ctl->createView("not an editor") == nullptr);
+  ASSERT_TRUE(g_ctl->createView(nullptr) == nullptr);
+  resetAll();
+}
+
+// ---- Decor ----------------------------------------------------------------------------------------------------------
+
+// Wear: the panel marks of (seed, level), the tapes of layoutFromSeed, the four screws of the seed; a new level changes
+// marks and tapes in place, a new seed (a state, another instance) on the next timer run, screws included.
+void test_wear_level_and_seed_change_marks() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  const uint32_t seed = g_ctl->decor().seed;
+  ASSERT_TRUE(ed.wearSeed() == seed && seed != 0);
+  const Rect panel{0.f, 0.f, 1000.f, 470.f};
+  for (WearLevel level : {WearLevel::Off, WearLevel::Heavy, WearLevel::Light}) {
+    ed.setWearLevel(level);
+    ASSERT_TRUE(EditorTest::wear(ed)->marks().size() == panelWear(seed, level).size());
+    ASSERT_TRUE(EditorTest::tapes(ed).size() == layoutFromSeed(seed, level, panel).tapes.size());
+  }
+  ed.setWearLevel(WearLevel::Heavy);
+  const auto before = EditorTest::wear(ed)->marks();
+  ASSERT_TRUE(!before.empty() && !EditorTest::tapes(ed).empty());
+  for (int i = 0; i < 4; ++i) ASSERT_TRUE(EditorTest::screw(ed, i) != nullptr);
+  Decor d = g_ctl->decor();
+  d.seed = seed ^ 0x5a5a5a5au;
+  g_ctl->editDecor(d);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(ed.wearSeed() == d.seed);
+  const auto& after = EditorTest::wear(ed)->marks();
+  ASSERT_TRUE(after.size() == panelWear(d.seed, WearLevel::Heavy).size());
+  bool differs = after.size() != before.size();
+  for (std::size_t i = 0; !differs && i < after.size(); ++i)
+    differs = after[i].pts.empty() != before[i].pts.empty() || (!after[i].pts.empty() && (after[i].pts[0].x != before[i].pts[0].x || after[i].pts[0].y != before[i].pts[0].y));
+  ASSERT_TRUE(differs);
+  ASSERT_TRUE(EditorTest::tapes(ed).size() == layoutFromSeed(d.seed, WearLevel::Heavy, panel).tapes.size());
+  const auto specs = screwSpecs(d.seed);
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_TRUE(EditorTest::screw(ed, i)->spec().cross == specs[static_cast<std::size_t>(i)].cross);
+    ASSERT_TRUE(EditorTest::screw(ed, i)->spec().missing == specs[static_cast<std::size_t>(i)].missing);
+  }
+  d.seed = seed;
+  g_ctl->editDecor(d);
+  EditorTest::tick(ed);
+  ed.setWearLevel(WearLevel::Light);
+  EditorTest::destroy(ed, root);
+}
+
+// The pen marks on the knobs (knobs only, on their scale), MARK NOW from the back, a knob moved by 2 % or more shows its
+// mark, Alt + double click goes back to it, NOTES LAYER hides them, RECALL MARKS goes to the instance.
+void test_recall_marks_and_mark_now() {
+  std::filesystem::remove(userPrefsFile());
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  ASSERT_TRUE(marks != nullptr && back != nullptr && marks->isVisible());
+  int knobs = 0;
+  for (const ControlSpec& c : kControls) {
+    bool listed = false;
+    for (const auto& k : marks->knobs()) {
+      if (k.id != static_cast<int>(c.id)) continue;
+      listed = true;
+      ASSERT_TRUE(k.cx == knobCentreX(c) && k.cy == knobCentreY(c) && k.capRadius == c.capRadius);
+    }
+    ASSERT_TRUE(listed == (c.kind == Kind::Knob));
+    if (c.kind == Kind::Knob) ++knobs;
+  }
+  ASSERT_TRUE(static_cast<int>(marks->knobs().size()) == knobs && knobs == 12);
+
+  g_ctl->setParamNormalized(kSlapAmount, 0.3);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!marks->markShown(kSlapAmount));   // a fresh instance has no marks
+  const int mark = FairyTapes::Ui::findItem(back->content(), kSetMarkNow);
+  ASSERT_TRUE(mark >= 0 && back->content().items[static_cast<std::size_t>(mark)].onPress);
+  back->content().items[static_cast<std::size_t>(mark)].onPress();   // MARK NOW
+  ASSERT_TRUE(g_ctl->decor().recall.valid && g_ctl->decor().recall.values[kSlapAmount] == 0.3);
+  ASSERT_TRUE(!marks->markShown(kSlapAmount));
+  g_ctl->setParamNormalized(kSlapAmount, 0.31);   // under 2 %
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!marks->markShown(kSlapAmount));
+  g_ctl->setParamNormalized(kSlapAmount, 0.6);
+  g_ctl->setParamNormalized(kSlapRatio, 1.0);    // the Slap Ratio: never a mark
+  g_ctl->setParamNormalized(kNamBypass, 0.0);    // a button: never a mark
+  EditorTest::tick(ed);
+  ASSERT_TRUE(marks->markShown(kSlapAmount) && !marks->markShown(kSlapRatio) && !marks->markShown(kNamBypass));
+
+  auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kSlapAmount));
+  ASSERT_TRUE(knob != nullptr && knob->altDoubleClickTarget);
+  float v = -1.f;
+  ASSERT_TRUE(knob->altDoubleClickTarget(v) && std::fabs(v - 0.3f) < 1e-6f);
+  auto* still = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kThumpRelease));
+  ASSERT_TRUE(still != nullptr && still->altDoubleClickTarget && !still->altDoubleClickTarget(v));
+  knob->setValueNormalized(0.3f);
+  ed.valueChanged(knob);
+  ASSERT_TRUE(!marks->markShown(kSlapAmount));
+
+  ASSERT_TRUE(chooseOption(back, kSetNotes, 0));   // NOTES LAYER: HIDE (a preference)
+  ASSERT_TRUE(!marks->isVisible() && !EditorTest::prefs(ed).notes && fileText(userPrefsFile()).find("notes=Hide") != std::string::npos);
+  ASSERT_TRUE(chooseOption(back, kSetNotes, 1));
+  ASSERT_TRUE(marks->isVisible());
+
+  ASSERT_TRUE(chooseOption(back, kSetRecallMode, 1));   // RECALL MARKS: the instance
+  ASSERT_TRUE(g_ctl->decor().behaviour.recallMode == 1 && back->selected(kSetRecallMode) == 1);
+  Decor d = g_ctl->decor();
+  d.behaviour.recallMode = 0;   // undo / a state: the back follows on the timer
+  g_ctl->editDecor(d);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(back->selected(kSetRecallMode) == 0);
+  EditorTest::destroy(ed, root);
+  std::filesystem::remove(userPrefsFile());
+  resetAll();
+}
+
+// ---- Window ---------------------------------------------------------------------------------------------------------
+
+// SIZE from the preferences and the host factor multiply; the editor made by the controller reads it; on the back a new
+// SIZE asks the host. When the host refuses: the window keeps its size and zoom, the choice stays saved (the next editor
+// opens with it) and is not asked again by another setting; a later request the host accepts goes through.
+void test_size_rejected_by_host_keeps_window() {
+  namespace fs = std::filesystem;
+  writePrefs(userPrefsFile(), "size=125\n");
+  {
+    Steinberg::IPlugView* view = g_ctl->createView(Steinberg::Vst::ViewType::kEditor);
+    ASSERT_TRUE(view != nullptr);
+    Steinberg::ViewRect r{};
+    ASSERT_TRUE(view->getSize(&r) == Steinberg::kResultOk && r.getWidth() == 1250 && r.getHeight() == 588);
+    ASSERT_TRUE(view->release() == 0);
+  }
+  std::filesystem::remove(userPrefsFile());
+  const fs::path dir = g_prefsHome / "dg_size_refused";
+  const fs::path file = dir / "FairyTapes" / "Doggystyle.prefs";
+  fs::remove_all(dir);
+  writePrefs(file, "size=90\n");
+  FakePlugFrame host;
+  host.accept = false;
+  {
+    Editor ed(g_ctl);
+    EditorTest::loadAppearance(ed, file);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 900 && windowOf(ed).getHeight() == 423);
+    ASSERT_TRUE(ed.setContentScaleFactor(2.0f) == Steinberg::kResultTrue);   // not shown yet: nothing to ask
+    ASSERT_TRUE(windowOf(ed).getWidth() == 1800 && windowOf(ed).getHeight() == 846);
+    ASSERT_TRUE(ed.setContentScaleFactor(1.0f) == Steinberg::kResultTrue);
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, &host) == Steinberg::kResultTrue);
+    auto root = EditorTest::buildSides(ed);
+    auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, 1000, 470), &ed);
+    EditorTest::setFrame(ed, frame);
+    frame->setZoom(0.9);
+    FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+    ASSERT_TRUE(back != nullptr && back->selected(kSetSize) == 1);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3));   // 125 %: the host says no
+    ASSERT_TRUE(host.requests.size() == 1 && host.requests[0].getWidth() == 1250 && host.requests[0].getHeight() == 588);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 900 && windowOf(ed).getHeight() == 423);
+    Steinberg::ViewRect asked{};
+    ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue && asked.getWidth() == 900 && asked.getHeight() == 423);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 0.9) < 1e-9);
+    ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S90);
+    ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S125 && back->selected(kSetSize) == 3);   // the choice stands
+    ASSERT_TRUE(loadPrefs(file).size == EditorSize::S125);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(chooseOption(back, kSetWear, back->selected(kSetWear) == 0 ? 1 : 0));   // another setting: not asked again
+    ASSERT_TRUE(host.requests.size() == 1 && loadPrefs(file).size == EditorSize::S125);
+    Editor next(g_ctl);   // the next editor opens with the saved size
+    EditorTest::loadAppearance(next, file);
+    ASSERT_TRUE(windowOf(next).getWidth() == 1250 && EditorTest::appliedSize(next) == EditorSize::S125);
+    host.accept = true;
+    ASSERT_TRUE(chooseOption(back, kSetSize, 2));   // 100 %, accepted
+    ASSERT_TRUE(host.requests.size() == 2 && host.requests[1].getWidth() == 1000);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && std::fabs(frame->getTransform().m11 - 1.0) < 1e-9 && loadPrefs(file).size == EditorSize::S100);
+    EditorTest::destroy(ed, root);
+    EditorTest::setFrame(ed, nullptr);
+    frame->forget();
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, nullptr) == Steinberg::kResultTrue);
+  }
+  ASSERT_TRUE(host.refs == 0);
+  // open() reads Wear and the fonts again but never SIZE
+  {
+    Editor ed(g_ctl);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 1000);
+    writePrefs(userPrefsFile(), "size=75\nwear=Heavy\n");
+    EditorTest::reloadAppearanceOnOpen(ed);
+    std::filesystem::remove(userPrefsFile());
+    ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && EditorTest::appliedSize(ed) == EditorSize::S100);
+    ASSERT_TRUE(ed.wearLevel() == WearLevel::Heavy);
+  }
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+// ---- Text fields ----------------------------------------------------------------------------------------------------
+
+// A click on a tape opens a field that stops at 14 characters; of 40 typed characters the first 14 are kept and stored as
+// printable ASCII through one editDecor; Escape stores nothing.
+void test_tape_field_stops_at_14_chars() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  ed.setWearLevel(WearLevel::Heavy);
+  ASSERT_TRUE(!EditorTest::tapes(ed).empty());
+  TapeView* tape = EditorTest::tapes(ed)[0];
+  const int slot = tape->slot();
+  VSTGUI::CPoint at = tape->tapeRect().getCenter();
+  const uint32_t rev0 = g_ctl->decorRevision();
+  ASSERT_TRUE(tape->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  VSTGUI::CTextEdit* field = EditorTest::tapeEdit(ed);
+  ASSERT_TRUE(field != nullptr && EditorTest::front(ed)->isChild(field));
+  const std::string typed = "  Kick room \xC3\xA9 take 3 - keep it, sure!!!!";
+  auto* limited = dynamic_cast<FairyTapes::Ui::LimitedTextEdit*>(field);
+  ASSERT_TRUE(limited != nullptr && limited->maxChars() == 14 && FairyTapes::Ui::kTapeTextMaxChars == 14);
+  field->setText(typed.c_str());
+  const std::string kept = FairyTapes::Ui::utf8Prefix(typed, 14);
+  ASSERT_TRUE(field->getText() == kept.c_str());
+  ed.valueChanged(field);   // Enter
+  EditorTest::closeTapeEdit(ed, true);
+  ASSERT_TRUE(EditorTest::tapeEdit(ed) == nullptr && !EditorTest::front(ed)->isChild(field));
+  ASSERT_TRUE(g_ctl->decorRevision() == rev0 + 1);   // one editDecor
+  const std::string stored = tapeTextFor(g_ctl->decor(), slot);
+  ASSERT_TRUE(stored == sanitizeTapeText(kept) && !stored.empty() && stored.size() <= 14);
+  for (char c : stored) ASSERT_TRUE(c >= 0x20 && c <= 0x7E);
+  ASSERT_TRUE(tape->text() == stored);
+  ASSERT_TRUE(tape->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  field = EditorTest::tapeEdit(ed);
+  ASSERT_TRUE(field != nullptr && field->getText() == stored.c_str());
+  field->setText("other");
+  VSTGUI::KeyboardEvent esc;
+  esc.type = VSTGUI::EventType::KeyDown;
+  esc.virt = VSTGUI::VirtualKey::Escape;
+  field->onKeyboardEvent(esc);
+  ed.valueChanged(field);
+  EditorTest::closeTapeEdit(ed, false);
+  ASSERT_TRUE(g_ctl->decorRevision() == rev0 + 1 && tapeTextFor(g_ctl->decor(), slot) == stored && tape->text() == stored);
+  Decor d = g_ctl->decor();
+  d.tapeTexts.clear();
+  g_ctl->editDecor(d);
+  ed.setWearLevel(WearLevel::Light);
+  EditorTest::destroy(ed, root);
+}
+
+// A click on the value under a knob opens a field with the number; what is typed goes through the controller's own
+// parsing (getParamValueByString) as one begin / perform / end; a text that is not a number is ignored.
+void test_typed_value_goes_through_the_controller() {
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kInput));
+  ASSERT_TRUE(knob != nullptr && knob->onValueClick);
+  auto open = [&]() {
+    VSTGUI::CPoint at = knob->valueArea().getCenter();
+    knob->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton));
+    return EditorTest::valueEdit(ed);
+  };
+  VSTGUI::CTextEdit* field = open();
+  ASSERT_TRUE(field != nullptr && EditorTest::front(ed)->isChild(field) && field->getText() == "0.0");
+  ASSERT_TRUE(host.total() == 0 && open() == field);   // no drag, one field at a time
+  field->setText("+6");
+  ed.valueChanged(field);
+  EditorTest::closeValueEdit(ed, true);
+  ASSERT_TRUE(EditorTest::valueEdit(ed) == nullptr && !EditorTest::front(ed)->isChild(field));
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kInput), 0.75) && near(knob->getValueNormalized(), 0.75));
+  ASSERT_TRUE(host.begins == 1 && host.performs == 1 && host.ends == 1 && EditorTest::silkValue(ed, kInput) == "+6.0 dB");
+  field = open();
+  ASSERT_TRUE(field != nullptr && field->getText() == "+6.0");
+  field->setText("loud");
+  ed.valueChanged(field);
+  EditorTest::closeValueEdit(ed, true);
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kInput), 0.75) && host.total() == 3);
+  auto* hp = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kDetectorHp));
+  VSTGUI::CPoint hpAt = hp->valueArea().getCenter();
+  hp->onMouseDown(hpAt, VSTGUI::CButtonState(VSTGUI::kLButton));
+  field = EditorTest::valueEdit(ed);
+  ASSERT_TRUE(field != nullptr && field->getText().getString() == panelValueText(kDetectorHp, defaultOf(kDetectorHp)).substr(0, panelValueText(kDetectorHp, defaultOf(kDetectorHp)).find(' ')));
+  field->setText("100");
+  ed.valueChanged(field);
+  EditorTest::closeValueEdit(ed, true);
+  ASSERT_TRUE(near(detectorHpHzFromNorm(g_ctl->getParamNormalized(kDetectorHp)), 100.0, 1e-6) && EditorTest::silkValue(ed, kDetectorHp) == "100 Hz");
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// ---- Wheel ----------------------------------------------------------------------------------------------------------
+
+// The mouse wheel through both sides of the panel, as the frame sends it: every knob moves kWheelStep per notch (Shift a
+// tenth), each notch one host edit, under BYPASS too; the Slap Ratio steps one face per notch (up = the face above, as the
+// preview), stops at the ends without an empty gesture.
+void test_wheel_moves_knob_and_steps_ratio() {
+  std::filesystem::remove(userPrefsFile());
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  auto wheelAt = [&](VSTGUI::CPoint at, double notches, bool shift) {
+    VSTGUI::MouseWheelEvent e;
+    e.mousePosition = at;
+    e.deltaY = notches;
+    if (shift) e.modifiers.add(VSTGUI::ModifierKey::Shift);
+    root->dispatchEvent(e);
+    return e.consumed;
+  };
+  int knobs = 0;
+  for (const bool bypass : {false, true}) {
+    g_ctl->setParamNormalized(kBypass, bypass ? 1.0 : 0.0);
+    for (const ControlSpec& c : kControls) {
+      if (c.kind != Kind::Knob) continue;
+      auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, c.id));
+      ASSERT_TRUE(knob != nullptr);
+      g_ctl->setParamNormalized(c.id, 0.5);
+      EditorTest::tick(ed);
+      ASSERT_TRUE(knob->isDimmed() == dimmedBy(c.id, bypass, namInFromParam(g_ctl->getParamNormalized(kNamBypass))));
+      if (!bypass) ++knobs;
+      host.reset();
+      if (!wheelAt(knob->center(), 1, false)) std::fprintf(stderr, "  knob %u: the wheel did not reach it\n", (unsigned)c.id);
+      ASSERT_TRUE(host.begins == 1 && host.performs == 1 && host.ends == 1 && host.lastId == c.id);
+      ASSERT_TRUE(near(g_ctl->getParamNormalized(c.id), 0.5 + FairyTapes::Ui::kWheelStep));
+      ASSERT_TRUE(wheelAt(knob->center(), -1, true));
+      ASSERT_TRUE(near(g_ctl->getParamNormalized(c.id), 0.5 + FairyTapes::Ui::kWheelStep * (1.0 - FairyTapes::Ui::kFineDragFactor)));
+    }
+  }
+  ASSERT_TRUE(knobs == 12);
+  g_ctl->setParamNormalized(kBypass, 0.0);
+  auto* ratio = dynamic_cast<FairyTapes::Ui::RackLitChoice*>(EditorTest::control(ed, kSlapRatio));
+  ASSERT_TRUE(ratio != nullptr);
+  g_ctl->setParamNormalized(kSlapRatio, kDefaultSlapRatio);
+  EditorTest::tick(ed);
+  const VSTGUI::CPoint over = ratio->faceRect(4).getCenter();   // anywhere over the stack
+  host.reset();
+  ASSERT_TRUE(wheelAt(over, 1, false));   // up: the face above (8)
+  ASSERT_TRUE(host.begins == 1 && host.performs == 1 && host.ends == 1 && host.lastId == kSlapRatio);
+  ASSERT_TRUE(slapRatioIndexFromNorm(g_ctl->getParamNormalized(kSlapRatio)) == 1 && ratio->selectedIndex() == 1);
+  ASSERT_TRUE(EditorTest::silkValue(ed, kSlapRatio) == "8");
+  ASSERT_TRUE(wheelAt(over, -1, false) && wheelAt(over, -1, false));   // down twice: 20
+  ASSERT_TRUE(ratio->selectedIndex() == 3 && host.performs == 3);
+  ASSERT_TRUE(wheelAt(over, -0.5, false) && host.performs == 3);   // half a notch: nothing yet
+  ASSERT_TRUE(wheelAt(over, -0.5, false) && ratio->selectedIndex() == 4 && host.performs == 4);   // the other half: All
+  ASSERT_TRUE(wheelAt(over, -1, false) && host.performs == 4 && ratio->selectedIndex() == 4);   // at the end: no empty gesture
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// ---- Parameters the host sees --------------------------------------------------------------------------------------
+
+// The display parameters are hidden and never automatable (the clear trigger the only writable one); the editor binds no
+// control to them.
+void test_hidden_params_not_automatable() {
+  int display = 0;
+  for (Steinberg::int32 i = 0; i < g_ctl->getParameterCount(); ++i) {
+    Steinberg::Vst::ParameterInfo info{};
+    ASSERT_TRUE(g_ctl->getParameterInfo(i, info) == Steinberg::kResultOk);
+    if (info.id < kNumParams) {
+      ASSERT_TRUE((info.flags & Steinberg::Vst::ParameterInfo::kCanAutomate) != 0 && (info.flags & Steinberg::Vst::ParameterInfo::kIsHidden) == 0);
+      continue;
+    }
+    ++display;
+    ASSERT_TRUE(info.id >= kMeterBase && info.id < kNumDisplayIDs);
+    ASSERT_TRUE((info.flags & Steinberg::Vst::ParameterInfo::kIsHidden) != 0);
+    ASSERT_TRUE((info.flags & Steinberg::Vst::ParameterInfo::kCanAutomate) == 0);
+    ASSERT_TRUE(((info.flags & Steinberg::Vst::ParameterInfo::kIsReadOnly) != 0) == (info.id != kClearClips));
+  }
+  ASSERT_TRUE(display == static_cast<int>(kNumDisplayIDs - kMeterBase));
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  bool bound = false;
+  EditorTest::front(ed)->forEachChild([&](VSTGUI::CView* v) {
+    if (auto* c = dynamic_cast<VSTGUI::CControl*>(v)) bound = bound || c->getTag() >= static_cast<int32_t>(kMeterBase);
+  });
+  ASSERT_TRUE(!bound);
+  EditorTest::destroy(ed, root);
+}
+
+// The panel readout (layout.h panelValueText: the panel's own text, with units) and the host's string (the controller's
+// parameters, without units) say the same number for every knob at every value, and the Slap Ratio the same name: the
+// numbers come from the same mappings (params.h); this pins that they never drift apart.
+void test_panel_value_text_matches_controller() {
+  int checked = 0;
+  for (const ControlSpec& c : kControls) {
+    if (c.kind == Kind::Toggle) continue;
+    for (int k = 0; k <= 40; ++k) {
+      const double n = k / 40.0;
+      Steinberg::Vst::String128 s{};
+      ASSERT_TRUE(g_ctl->getParamStringByValue(c.id, n, s) == Steinberg::kResultOk);
+      std::string host;
+      for (int i = 0; i < 127 && s[i]; ++i) host.push_back(static_cast<char>(s[i]));
+      const std::string panel = panelValueText(c.id, n);
+      if (c.kind == Kind::LitChoice) {
+        ASSERT_TRUE(host == panel);
+      } else {
+        const std::string number = panel.substr(0, panel.find(' '));
+        const double a = std::strtod(number.c_str(), nullptr), b = std::strtod(host.c_str(), nullptr);
+        if (!near(a, b, 1e-9)) std::fprintf(stderr, "  param %u at %.3f: panel \"%s\" host \"%s\"\n", (unsigned)c.id, n, panel.c_str(), host.c_str());
+        ASSERT_TRUE(near(a, b, 1e-9));
+      }
+      ++checked;
+    }
+  }
+  ASSERT_TRUE(checked == 13 * 41);
+}
+
+// SETTINGS: every label (13 px) and hint (10 px, bold Arial as BackView draws them) ends before its row's control.
+void test_settings_text_fits_the_label_column() {
+  const auto content = backContent(Prefs{}, Behaviour{});
+  auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(100, 100), 1.0);
+  ASSERT_TRUE(ctx != nullptr);
+  ctx->beginDraw();
+  bool fits = true;
+  for (std::size_t i = 0; i < content.items.size(); ++i) {
+    const auto& it = content.items[i];
+    const double x0 = FairyTapes::Ui::labelX(it.column, kBackLayout);
+    const auto box = FairyTapes::Ui::itemControlBox(it, FairyTapes::Ui::itemRow(content.items, i), kBackLayout);
+    ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 13, VSTGUI::kBoldFace));
+    const double label = ctx->getStringWidth(it.label.c_str());
+    ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 10, VSTGUI::kBoldFace));
+    const double hint = it.hint.empty() ? 0.0 : ctx->getStringWidth(it.hint.c_str());
+    if (x0 + std::max(label, hint) + 6 > box.x) {
+      std::fprintf(stderr, "  %s: label %.0f px, hint \"%s\" %.0f px, room %.0f px\n", it.label.c_str(), label, it.hint.c_str(), hint,
+                   box.x - x0 - 6);
+      fits = false;
+    }
+  }
+  ctx->endDraw();
+  ASSERT_TRUE(fits);
+}
+
+} // namespace
+
+int main() {
+  char scratch[] = "/tmp/doggystyle_editor_XXXXXX";
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  g_prefsHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
+  VSTGUI::init(nullptr);
+#if SMTG_OS_LINUX
+  if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) lf->setResourcePath("/nonexistent/");   // no grain tile
+#endif
+  Controller ctl;
+  ctl.initialize(nullptr);
+  {
+    Decor d;
+    d.seed = 0x51u;   // a fixed instance seed
+    ctl.editDecor(d);
+  }
+  g_ctl = &ctl;
+  RUN_TEST(test_every_param_bound_to_one_control);
+  RUN_TEST(test_controls_follow_host_values);
+  RUN_TEST(test_user_edit_calls_begin_perform_end);
+  RUN_TEST(test_slap_ratio_faces_follow_steps);
+  RUN_TEST(test_nam_in_is_inverse_of_nam_bypass);
+  RUN_TEST(test_meters_follow_display_params);
+  RUN_TEST(test_stale_display_goes_neutral_and_recovers);
+  RUN_TEST(test_bypass_dims_all_but_bypass_and_io_meters);
+  RUN_TEST(test_clip_click_sends_clear);
+  RUN_TEST(test_model_strip_states);
+  RUN_TEST(test_open_close_refcounts_clean);
+  RUN_TEST(test_wear_level_and_seed_change_marks);
+  RUN_TEST(test_recall_marks_and_mark_now);
+  RUN_TEST(test_size_rejected_by_host_keeps_window);
+  RUN_TEST(test_tape_field_stops_at_14_chars);
+  RUN_TEST(test_typed_value_goes_through_the_controller);
+  RUN_TEST(test_wheel_moves_knob_and_steps_ratio);
+  RUN_TEST(test_hidden_params_not_automatable);
+  RUN_TEST(test_panel_value_text_matches_controller);
+  RUN_TEST(test_settings_text_fits_the_label_column);
+  ctl.terminate();
+  g_ctl = nullptr;
+  VSTGUI::exit();
+  std::error_code ec;
+  std::filesystem::remove_all(g_prefsHome, ec);
+  std::printf("doggystyle_editor_tests: %d passed, %d failed\n", g_passed, g_failed);
+  return g_failed ? 1 : 0;
+}

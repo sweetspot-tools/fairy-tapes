@@ -1,5 +1,7 @@
 /**
- * Fairy Tapes · Doggystyle — VST3 Edit Controller: parameters only, no editor (the host shows its own list).
+ * Fairy Tapes · Doggystyle — VST3 Edit Controller: parameters, the instance decor and the NAM model status for the editor
+ * (ui/editor.h). The host strings of the parameters are their own (toString, without units); the panel prints the same
+ * numbers with units (ui/layout.h panelValueText, pinned to these by the editor tests).
  */
 
 #pragma once
@@ -21,6 +23,8 @@ public:
   Steinberg::tresult PLUGIN_API initialize(Steinberg::FUnknown* context) override;
   Steinberg::tresult PLUGIN_API setComponentState(Steinberg::IBStream* state) override;
   Steinberg::tresult PLUGIN_API setParamNormalized(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue value) override;
+  // The editor (ui/editor.h) for ViewType::kEditor, nullptr for any other name.
+  Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString name) override;
 
   // "Decor" and "ModelStatus" from the processor (after setState and on connect; the status also when a load ends).
   Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) override;

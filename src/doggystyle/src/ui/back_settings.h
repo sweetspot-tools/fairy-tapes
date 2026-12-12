@@ -126,7 +126,7 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& 
   mark.hint = "marks at the current values";
   c.items.push_back(mark);
   BackItem folders = buttonItem(kSetModelFolders, B, "NAM MODELS", "FOLDERS\xE2\x80\xA6", "");
-  folders.hint = "folders, kept for you (every project)";
+  folders.hint = "folders for every project";
   c.items.push_back(folders);
   c.notes = {
       "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.",

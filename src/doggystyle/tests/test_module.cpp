@@ -264,7 +264,12 @@ void checkController(IPluginFactory* f) {
   CHECK(ctl->getParamValueByString(kThumpAttack, typed, v) == kResultOk);
   CHECK(std::fabs(ctl->normalizedParamToPlain(kThumpAttack, v) - 30.0) < 1e-6);
   CHECK(std::fabs(ctl->plainParamToNormalized(FairyTapes::Doggystyle::kInput, -12.0)) < 1e-9);
-  CHECK(ctl->createView(ViewType::kEditor) == nullptr);   // no editor: the host's parameter list
+  if (IPlugView* view = ctl->createView(ViewType::kEditor)) {   // the editor (ui/editor.h)
+    CHECK(view->release() == 0);
+  } else {
+    CHECK(false);
+  }
+  CHECK(ctl->createView("not an editor") == nullptr);
 
   PluginState st{};
   defaultState(st);
@@ -655,7 +660,10 @@ int main() {
   }
   char scratch[] = "/tmp/doggystyle_module_XXXXXX";
   if (!mkdtemp(scratch)) return 1;
-  const fs::path copy = fs::path(scratch) / fs::path(DOGGYSTYLE_MODULE).filename();
+  // Inside a bundle's folders, as a host loads it: VSTGUI finds Contents/Resources three levels above the binary.
+  const fs::path moduleDir = fs::path(scratch) / "Doggystyle.vst3" / "Contents" / "x86_64-linux";
+  fs::create_directories(moduleDir);
+  const fs::path copy = moduleDir / fs::path(DOGGYSTYLE_MODULE).filename();
   fs::copy_file(DOGGYSTYLE_MODULE, copy);
   void* h = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!h) {
@@ -678,7 +686,7 @@ int main() {
       checkDisplay(f);
       checkClearClips(f);
       checkDisplayFiniteOnNan(f);
-      checkModelConfig(f, scratch);
+      checkModelConfig(f, moduleDir);
       test_load_model_message_loads_fixture(f);
       test_missing_file_reports_error_and_passes_signal(f, scratch);
       test_empty_path_unloads(f);
