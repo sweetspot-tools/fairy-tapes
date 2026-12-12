@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <new>
 #include <string>
 #include <tuple>
@@ -792,6 +793,96 @@ struct FakeMessage {
   Attrs* getAttributes() { return &attrs; }
 };
 
+// A message with several attributes, as the model messages need (state, name, error, gpu).
+struct MapMessage {
+  struct Attrs {
+    std::map<std::string, Bytes> bins;
+    int setBinary(const char* id, const void* data, unsigned size) {
+      bins[id].assign(static_cast<const std::uint8_t*>(data), static_cast<const std::uint8_t*>(data) + size);
+      return 0;
+    }
+    int getBinary(const char* id, const void*& data, unsigned& size) {
+      const auto it = bins.find(id);
+      if (it == bins.end()) return 1;
+      data = it->second.data();
+      size = static_cast<unsigned>(it->second.size());
+      return 0;
+    }
+  } attrs;
+  std::string id;
+  void setMessageID(const char* s) { id = s; }
+  const char* getMessageID() { return id.c_str(); }
+  Attrs* getAttributes() { return &attrs; }
+};
+
+void test_load_message_roundtrip_non_ascii_and_oversize_rejected() {
+  ASSERT_TRUE(std::string(kMsgLoadModel) == "LoadModel" && kMaxMessageString == 4096);
+  const std::string path = "/home/u/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC \xF0\x9F\x8E\xB8/amp.nam";
+  MapMessage m;
+  encodeLoadMessage(&m, path);
+  ASSERT_TRUE(m.id == kMsgLoadModel);
+  std::string out = "x";
+  ASSERT_TRUE(decodeLoadMessage(&m, out) && out == path);
+  MapMessage empty;
+  encodeLoadMessage(&empty, "");   // empty = unload
+  out = "x";
+  ASSERT_TRUE(decodeLoadMessage(&empty, out) && out.empty());
+  MapMessage max;
+  encodeLoadMessage(&max, std::string(kMaxMessageString, 'a'));
+  ASSERT_TRUE(decodeLoadMessage(&max, out) && out.size() == kMaxMessageString);
+  MapMessage big;
+  encodeLoadMessage(&big, std::string(kMaxMessageString + 1, 'a'));
+  out = "untouched";
+  ASSERT_TRUE(!decodeLoadMessage(&big, out) && out == "untouched");
+  MapMessage other;
+  other.id = "Other";
+  other.attrs.setBinary("path", "a", 1);
+  ASSERT_TRUE(!decodeLoadMessage(&other, out));
+  MapMessage none;
+  none.id = kMsgLoadModel;   // no "path" attribute
+  ASSERT_TRUE(!decodeLoadMessage(&none, out));
+  ASSERT_TRUE(!decodeLoadMessage(static_cast<MapMessage*>(nullptr), out));
+}
+
+void test_status_message_roundtrip() {
+  ASSERT_TRUE(std::string(kMsgModelStatus) == "ModelStatus");
+  ModelStatus out;
+  MapMessage a;
+  encodeStatusMessage(&a, ModelStatus{2, "Amp \xC3\xA8.nam", "", true});
+  ASSERT_TRUE(a.id == kMsgModelStatus && decodeStatusMessage(&a, out));
+  ASSERT_TRUE(out.state == 2 && out.name == "Amp \xC3\xA8.nam" && out.error.empty() && out.gpu);
+  MapMessage f;
+  encodeStatusMessage(&f, ModelStatus{3, "", "File not found", false});
+  out.gpu = true;
+  ASSERT_TRUE(decodeStatusMessage(&f, out));
+  ASSERT_TRUE(out.state == 3 && out.name.empty() && out.error == "File not found" && !out.gpu);
+  MapMessage old;   // a sender without the gpu flag means CPU
+  old.id = kMsgModelStatus;
+  old.attrs.setBinary("state", "1", 1);
+  old.attrs.setBinary("name", "", 0);
+  old.attrs.setBinary("error", "", 0);
+  out.gpu = true;
+  ASSERT_TRUE(decodeStatusMessage(&old, out) && out.state == 1 && !out.gpu);
+  MapMessage bad = old;
+  bad.attrs.setBinary("state", "4", 1);
+  ASSERT_TRUE(!decodeStatusMessage(&bad, out));
+  bad.attrs.setBinary("state", "22", 2);
+  ASSERT_TRUE(!decodeStatusMessage(&bad, out));
+  MapMessage other;
+  other.id = "Nope";
+  ASSERT_TRUE(!decodeStatusMessage(&other, out));
+  MapMessage none;
+  none.id = kMsgModelStatus;
+  ASSERT_TRUE(!decodeStatusMessage(&none, out));
+  MapMessage longErr;
+  encodeStatusMessage(&longErr, ModelStatus{3, "", std::string(kMaxMessageString + 1, 'e'), false});
+  ASSERT_TRUE(decodeStatusMessage(&longErr, out) && out.error.size() == kMaxMessageString);   // cut, not lost
+  MapMessage hugeErr = longErr;   // a hostile sender: over the limit on the wire
+  hugeErr.attrs.setBinary("error", std::string(kMaxMessageString + 1, 'e').data(), kMaxMessageString + 1);
+  out.state = 0;
+  ASSERT_TRUE(!decodeStatusMessage(&hugeErr, out) && out.state == 0);
+}
+
 void test_decor_message_roundtrip_and_oversize_rejected() {
   const Decor in = sampleState().decor;
   FakeMessage m;
@@ -1263,6 +1354,8 @@ int main() {
   RUN_TEST(test_state_sanitizes_angles_and_texts);
   RUN_TEST(test_ensure_seed_never_zero);
   RUN_TEST(test_decor_message_roundtrip_and_oversize_rejected);
+  RUN_TEST(test_load_message_roundtrip_non_ascii_and_oversize_rejected);
+  RUN_TEST(test_status_message_roundtrip);
   RUN_TEST(test_apply_recall_on_load_auto_marks_loaded_values);
   RUN_TEST(test_params_to_parallel_params_mapping);
   RUN_TEST(test_chain_nam_bypassed_is_transparent);

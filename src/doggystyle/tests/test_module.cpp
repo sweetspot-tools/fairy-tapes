@@ -5,6 +5,7 @@
  */
 
 #include "cids.h"
+#include "messages.h"
 #include "params.h"
 #include "state.h"
 #include "version.h"
@@ -14,9 +15,11 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/hosting/hostclasses.h"
 
 #include <atomic>
 #include <cmath>
@@ -27,11 +30,13 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <new>
 #include <string>
 #include <vector>
 #include <dlfcn.h>
+#include <thread>
 #include <unistd.h>
 
 #if !defined(DOGGYSTYLE_MODULE) || !defined(NAM_DRIVE_FIXTURES)
@@ -127,13 +132,13 @@ void writeStateTo(MemoryStream& s, const PluginState& st) {
 struct Plug {
   IComponent* comp = nullptr;
   IAudioProcessor* proc = nullptr;
-  explicit Plug(IPluginFactory* f) {
+  explicit Plug(IPluginFactory* f, FUnknown* context = nullptr) {
     TUID cid;
     kProcessorUID.toTUID(cid);
     f->createInstance(cid, IComponent::iid, (void**)&comp);
     if (comp) comp->queryInterface(IAudioProcessor::iid, (void**)&proc);
     CHECK(comp && proc);
-    if (comp) CHECK(comp->initialize(nullptr) == kResultOk);
+    if (comp) CHECK(comp->initialize(context) == kResultOk);
   }
   void start() {
     ProcessSetup setup{kRealtime, kSample32, kBlock, 48000.0};
@@ -500,6 +505,146 @@ void checkModelConfig(IPluginFactory* f, const fs::path& moduleDir) {
   }
   fs::remove(config);
 }
+// ---- NAM model messages -----------------------------------------------------------------------------------------
+
+HostApplication g_host;
+
+/// The controller's side of the connection: keeps the "ModelStatus" messages (they come from the load worker thread).
+struct Recorder : IConnectionPoint {
+  std::mutex mutex;
+  std::vector<ModelStatus> got;
+  tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+  tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+  tresult PLUGIN_API notify(IMessage* m) override {
+    ModelStatus st;
+    if (decodeStatusMessage(m, st)) { std::lock_guard<std::mutex> lk(mutex); got.push_back(st); }
+    return kResultOk;
+  }
+  ModelStatus last() { std::lock_guard<std::mutex> lk(mutex); return got.empty() ? ModelStatus{-1, "", "", false} : got.back(); }
+  std::size_t count() { std::lock_guard<std::mutex> lk(mutex); return got.size(); }
+  bool waitState(int state, int ms = 5000) {
+    for (int t = 0; t < ms; t += 5) {
+      if (last().state == state) return true;
+      usleep(5000);
+    }
+    return last().state == state;
+  }
+};
+
+/// A plug-in with a recorder as peer; `send` plays the controller's "LoadModel".
+struct ModelPlug {
+  Plug p;
+  Recorder rec;
+  IConnectionPoint* cp = nullptr;
+  explicit ModelPlug(IPluginFactory* f) : p(f, &g_host) {
+    if (!p.comp) return;
+    p.comp->queryInterface(IConnectionPoint::iid, (void**)&cp);
+    CHECK(cp && cp->connect(&rec) == kResultOk);
+    p.start();
+  }
+  ~ModelPlug() {
+    if (cp) { cp->disconnect(&rec); cp->release(); }
+  }
+  void send(const std::string& path) {
+    TUID iid;
+    std::memcpy(iid, IMessage::iid, sizeof(TUID));
+    IMessage* msg = nullptr;
+    CHECK(g_host.createInstance(iid, iid, (void**)&msg) == kResultOk && msg);
+    if (!msg) return;
+    encodeLoadMessage(msg, path);
+    if (cp) cp->notify(msg);
+    msg->release();
+  }
+};
+
+bool sameAudio(const std::vector<float>& a, const std::vector<float>& b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (std::fabs(a[i] - b[i]) > 1e-6f) return false;
+  return true;
+}
+
+/// `blocks` blocks of `in` with the NAM on; the last output. The same history on every plug-in makes outputs comparable.
+std::vector<float> runWithNam(Plug& p, const std::vector<float>& in, int blocks = 3) {
+  Changes changes;
+  changes.q.id = kNamBypass;
+  changes.q.value = 0.0;
+  std::vector<float> out;
+  for (int i = 0; i < blocks; ++i) out = p.run(in, &changes);
+  return out;
+}
+
+void test_load_model_message_loads_fixture(IPluginFactory* f) {
+  const std::string model = (fs::path(NAM_DRIVE_FIXTURES) / "linear_delay3.nam").string();
+  const auto in = tone(kBlock, 0.25f);
+  ModelPlug none(f);
+  const auto without = runWithNam(none.p, in);
+  ModelPlug m(f);
+  if (!m.cp) return;
+  CHECK(m.rec.count() >= 1);   // the status sent on connect
+  m.send(model);
+  CHECK(m.rec.waitState(2));
+  const ModelStatus st = m.rec.last();
+  CHECK(st.state == 2 && st.name == "linear_delay3.nam" && st.error.empty());
+  CHECK(m.p.state().modelPath == model);
+  CHECK(differs(runWithNam(m.p, in), without));   // the model is in the chain
+}
+
+void test_missing_file_reports_error_and_passes_signal(IPluginFactory* f, const fs::path& scratch) {
+  const auto in = tone(kBlock, 0.25f);
+  ModelPlug ref(f);
+  const auto without = runWithNam(ref.p, in);
+  const fs::path notNam = scratch / "not-a-model.nam";
+  std::ofstream(notNam) << "this is not a NAM model";
+  const fs::path txt = scratch / "readme.txt";
+  std::ofstream(txt) << "text";
+  const std::string wrongPaths[] = {
+    (scratch / "missing.nam").string(),
+    notNam.string(),   // exists, but is not a model
+    txt.string(),      // not a .nam
+    (scratch / "caff\xC3\xA8 \xE2\x82\xAC \xF0\x9F\x8E\xB8" / "missing.nam").string(),   // non-ASCII, missing
+  };
+  for (const auto& path : wrongPaths) {
+    ModelPlug m(f);
+    if (!m.cp) return;
+    m.send(path);
+    CHECK(m.rec.waitState(3));
+    const ModelStatus st = m.rec.last();
+    CHECK(st.state == 3 && st.name.empty() && !st.error.empty());
+    CHECK(m.p.state().modelPath == path);
+    CHECK(sameAudio(runWithNam(m.p, in), without));   // passthrough: same output as with no model
+  }
+  // A path over the limit never reaches NamDrive: refused whole, nothing changes.
+  ModelPlug big(f);
+  if (!big.cp) return;
+  const std::size_t before = big.rec.count();
+  big.send(std::string(kMaxMessageString + 1, 'a') + ".nam");
+  usleep(50000);
+  CHECK(big.rec.count() == before && big.p.state().modelPath.empty());
+  CHECK(sameAudio(runWithNam(big.p, in), without));
+}
+
+void test_empty_path_unloads(IPluginFactory* f) {
+  const std::string model = (fs::path(NAM_DRIVE_FIXTURES) / "linear_delay3.nam").string();
+  const auto in = tone(kBlock, 0.25f);
+  ModelPlug ref(f);
+  const auto without = runWithNam(ref.p, in, 6);   // as many blocks as the plug-in under test runs, compressors included
+  ModelPlug m(f);
+  if (!m.cp) return;
+  m.send(model);
+  CHECK(m.rec.waitState(2));
+  CHECK(differs(runWithNam(m.p, in, 2), without));
+  m.send("");
+  CHECK(m.rec.waitState(0));
+  const ModelStatus st = m.rec.last();
+  CHECK(st.state == 0 && st.name.empty() && st.error.empty());
+  CHECK(m.p.state().modelPath.empty());
+  runWithNam(m.p, in, 1);   // the audio thread adopts the "no model" at the start of a block
+  CHECK(sameAudio(runWithNam(m.p, in, 3), without));
+}
 } // namespace
 
 int main() {
@@ -534,6 +679,9 @@ int main() {
       checkClearClips(f);
       checkDisplayFiniteOnNan(f);
       checkModelConfig(f, scratch);
+      test_load_model_message_loads_fixture(f);
+      test_missing_file_reports_error_and_passes_signal(f, scratch);
+      test_empty_path_unloads(f);
       f->release();
     }
     CHECK(exitFn());

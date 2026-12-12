@@ -134,7 +134,11 @@ if(NOT WIN32)
   add_executable(doggystyle_module_test tests/test_module.cpp
     ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
     ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
-    ${VST3_SDK_PATH}/base/source/fstreamer.cpp)
+    ${VST3_SDK_PATH}/base/source/fstreamer.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
   target_include_directories(doggystyle_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(doggystyle_module_test PRIVATE
     DOGGYSTYLE_MODULE="${DOGGYSTYLE_MODULE_PATH}"

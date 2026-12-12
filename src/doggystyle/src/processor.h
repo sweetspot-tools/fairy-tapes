@@ -19,6 +19,7 @@ namespace FairyTapes::Doggystyle {
 class Processor : public Steinberg::Vst::AudioEffect {
 public:
   Processor();
+  ~Processor() override;
 
   Steinberg::tresult PLUGIN_API initialize(Steinberg::FUnknown* context) override;
   Steinberg::tresult PLUGIN_API setActive(Steinberg::TBool state) override;
@@ -29,6 +30,7 @@ public:
   Steinberg::tresult PLUGIN_API setState(Steinberg::IBStream* state) override;
   Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) override;
   Steinberg::tresult PLUGIN_API connect(Steinberg::Vst::IConnectionPoint* other) override;
+  Steinberg::tresult PLUGIN_API disconnect(Steinberg::Vst::IConnectionPoint* other) override;
   Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) override;
 
 private:
@@ -36,6 +38,7 @@ private:
   void publishDisplay(Steinberg::Vst::ProcessData& data, const DisplayValues& block);
   void sendDecor();                             // message thread; tells the controller the decor
   void requestModel(const std::string& path);   // message thread; UTF-8, empty = no model
+  void sendModelStatus();                       // any non-audio thread; tells the controller how the load is going
   void loadModel();                             // asks NamDrive for modelPath_ at the current rate
 
   double params_[kNumParams];
@@ -48,6 +51,7 @@ private:
   bool clearClipsRequested_ = false;
   bool clearClipsAck_ = false;
   bool prepared_ = false;
+  std::mutex peerMutex_;    // the load worker sends the status while connect/disconnect change the peer
   std::mutex decorMutex_;   // setState/getState/notify may come from different non-audio threads
   Decor decor_;             // seed generated in the constructor or when a state has none; process() never touches it
 };

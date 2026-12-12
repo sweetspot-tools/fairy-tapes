@@ -18,10 +18,15 @@ Processor::Processor() {
   ensureSeed(decor_);   // a fresh instance saves a seed with its first getState
 }
 
+Processor::~Processor() {
+  chain_.nam().setLoadCallback(nullptr);   // the worker thread must not call back into a half-destroyed processor
+}
+
 Steinberg::tresult PLUGIN_API Processor::initialize(Steinberg::FUnknown* context) {
   const auto result = AudioEffect::initialize(context);
   if (result != Steinberg::kResultOk)
     return result;
+  chain_.nam().setLoadCallback([this] { sendModelStatus(); });
   addAudioInput(STR16("Main Input"), Steinberg::Vst::SpeakerArr::kStereo);
   addAudioOutput(STR16("Main Output"), Steinberg::Vst::SpeakerArr::kStereo);
 
@@ -37,7 +42,9 @@ Steinberg::tresult PLUGIN_API Processor::initialize(Steinberg::FUnknown* context
 }
 
 void Processor::requestModel(const std::string& path) {
-  if (path == modelPath_)
+  // The same model already loading or loaded is not reloaded; the same path after a failure or an unload is retried.
+  const auto st = chain_.nam().loadState();
+  if (path == modelPath_ && (st == Shared::DSP::NamDrive::LoadState::Loaded || st == Shared::DSP::NamDrive::LoadState::Loading))
     return;
   modelPath_ = path;
   // NamDrive builds the model for the rate it knows at the time of the request: before the first setActive it would
@@ -212,6 +219,7 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
   applyRecallOnLoad(st);  // RECALL MARKS Auto: the values just loaded (the controller does the same with its copy)
   std::copy(st.params, st.params + kNumParams, params_);
   requestModel(st.modelPath.empty() ? configModel_ : st.modelPath);
+  sendModelStatus();
   {
     std::lock_guard<std::mutex> lk(decorMutex_);
     decor_ = std::move(st.decor);
@@ -240,6 +248,7 @@ Steinberg::tresult PLUGIN_API Processor::getState(Steinberg::IBStream* state) {
 }
 
 void Processor::sendDecor() {
+  std::lock_guard<std::mutex> peerLock(peerMutex_);
   if (!getPeer())
     return;
   Steinberg::Vst::IMessage* msg = allocateMessage();
@@ -255,13 +264,47 @@ void Processor::sendDecor() {
   msg->release();
 }
 
+void Processor::sendModelStatus() {
+  std::lock_guard<std::mutex> lk(peerMutex_);
+  if (!getPeer())
+    return;
+  Steinberg::Vst::IMessage* msg = allocateMessage();
+  if (!msg)
+    return;
+  const auto& nam = chain_.nam();
+  ModelStatus st;
+  st.state = static_cast<int>(nam.loadState());
+  st.name = nam.loadedModelName();
+  st.error = nam.lastError();
+  st.gpu = st.state == 2 && nam.isGpuActive();
+  encodeStatusMessage(msg, st);
+  sendMessage(msg);
+  msg->release();
+}
+
 Steinberg::tresult PLUGIN_API Processor::connect(Steinberg::Vst::IConnectionPoint* other) {
-  const auto r = AudioEffect::connect(other);
-  sendDecor();   // the controller learns the seed of this instance
+  Steinberg::tresult r;
+  {
+    std::lock_guard<std::mutex> lk(peerMutex_);
+    r = AudioEffect::connect(other);
+  }
+  sendDecor();         // the controller learns the seed of this instance
+  sendModelStatus();   // and how the model is doing
   return r;
 }
 
+Steinberg::tresult PLUGIN_API Processor::disconnect(Steinberg::Vst::IConnectionPoint* other) {
+  std::lock_guard<std::mutex> lk(peerMutex_);
+  return AudioEffect::disconnect(other);
+}
+
 Steinberg::tresult PLUGIN_API Processor::notify(Steinberg::Vst::IMessage* message) {
+  std::string path;
+  if (decodeLoadMessage(message, path)) {
+    requestModel(path);
+    sendModelStatus();   // "Loading" right away; the worker reports the outcome through the callback
+    return Steinberg::kResultOk;
+  }
   Decor d;
   if (decodeDecorMessage(message, d)) {   // an editor edit, or the seed the controller had to generate
     std::lock_guard<std::mutex> lk(decorMutex_);

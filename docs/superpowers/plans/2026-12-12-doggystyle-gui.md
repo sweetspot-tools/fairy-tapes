@@ -135,11 +135,11 @@
 - Produces in `messages.h` (copia adattata da `src/the-stripper/src/messages.h`): `kMsgLoadModel = "LoadModel"`, `kMsgModelStatus = "ModelStatus"`, `kMaxMessageString = 4096`, `struct ModelStatus { int state; std::string name, error; bool gpu; }` (state 0 nessuno, 1 in caricamento, 2 caricato, 3 errore), `encodeLoadMessage` / `decodeLoadMessage` / `encodeStatusMessage` / `decodeStatusMessage`.
 - Processor: `notify` per `LoadModel` → `requestModel(path)` e `sendModelStatus()`; `connect` e il callback di `NamDrive::setLoadCallback` mandano lo stato; il percorso dello stato vince su `doggystyle.json` come oggi. Controller: `requestModelLoad(const std::string&)`, `modelPath()`, `modelName()`, `modelError()`, `modelGpu()`, `modelState()`; `setComponentState` legge il percorso del v1/v2.
 
-- [ ] **Step 1: Test che falliscono:** `test_load_message_roundtrip_non_ascii_and_oversize_rejected`, `test_status_message_roundtrip`, `test_controller_model_state_follows_status` (con messaggi finti come i test dello Stripper), nel modulo vero `test_load_model_message_loads_fixture` (fixture `linear_delay3.nam`: stato Loaded, nome corretto), `test_missing_file_reports_error_and_passes_signal` (uscita uguale a quella senza NAM), `test_empty_path_unloads`.
+- [x] **Step 1: Test che falliscono:** `test_load_message_roundtrip_non_ascii_and_oversize_rejected`, `test_status_message_roundtrip`, `test_controller_model_state_follows_status` (con messaggi finti come i test dello Stripper), nel modulo vero `test_load_model_message_loads_fixture` (fixture `linear_delay3.nam`: stato Loaded, nome corretto), `test_missing_file_reports_error_and_passes_signal` (uscita uguale a quella senza NAM), `test_empty_path_unloads`.
   Expected: FAIL.
-- [ ] **Step 2: Implementare** secondo le Interfaces; nessun cambio al comportamento di oggi senza editor.
-- [ ] **Step 3: Eseguire.** Run: `ctest -R doggystyle --output-on-failure`. Expected: PASS.
-- [ ] **Step 4: Commit** `feat(doggystyle): NAM model load and status messages`.
+- [x] **Step 2: Implementare** secondo le Interfaces; nessun cambio al comportamento di oggi senza editor.
+- [x] **Step 3: Eseguire.** Run: `ctest -R doggystyle --output-on-failure`. Expected: PASS.
+- [x] **Step 4: Commit** `feat(doggystyle): NAM model load and status messages`.
 
 ---
 

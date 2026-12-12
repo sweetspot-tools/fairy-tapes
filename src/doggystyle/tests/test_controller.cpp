@@ -8,14 +8,17 @@
 #include "controller.h"
 #include "messages.h"
 
+#include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <vector>
 
 using namespace Steinberg;
@@ -53,6 +56,7 @@ struct Handler : IComponentHandler, IComponentHandler2 {
 // The processor side: records the decor messages the controller sends.
 struct Peer : IConnectionPoint {
   std::vector<Decor> got;
+  std::vector<std::string> loads;   // paths of the "LoadModel" messages
   tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
   uint32 PLUGIN_API addRef() override { return 1; }
   uint32 PLUGIN_API release() override { return 1; }
@@ -60,7 +64,9 @@ struct Peer : IConnectionPoint {
   tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
   tresult PLUGIN_API notify(IMessage* m) override {
     Decor d;
+    std::string path;
     if (decodeDecorMessage(m, d)) got.push_back(d);
+    else if (decodeLoadMessage(m, path)) loads.push_back(path);
     return kResultOk;
   }
 };
@@ -174,12 +180,119 @@ void test_decor_generates_seed_once_and_sends_it() {
   c.terminate();
 }
 
+tresult sendStatus(Controller& c, const ModelStatus& st) {
+  IMessage* m = newMessage();
+  CHECK(m);
+  if (!m) return kResultFalse;
+  encodeStatusMessage(m, st);
+  const tresult r = c.notify(m);
+  m->release();
+  return r;
+}
+
+void test_controller_model_state_follows_status() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  CHECK(c.modelState() == 0 && c.modelPath().empty() && c.modelName().empty() && c.modelError().empty() && !c.modelGpu());
+  CHECK(sendStatus(c, ModelStatus{2, "amp \xC3\xA8.nam", "", true}) == kResultOk);
+  CHECK(c.modelState() == 2 && c.modelName() == "amp \xC3\xA8.nam" && c.modelError().empty() && c.modelGpu());
+  CHECK(sendStatus(c, ModelStatus{3, "", "File not found", false}) == kResultOk);
+  CHECK(c.modelState() == 3 && c.modelName().empty() && c.modelError() == "File not found" && !c.modelGpu());
+  CHECK(sendStatus(c, ModelStatus{1, "old.nam", "", true}) == kResultOk);
+  CHECK(c.modelState() == 1 && !c.modelGpu());   // the GPU flag only counts for a loaded model
+  CHECK(sendStatus(c, ModelStatus{0, "", "", false}) == kResultOk);
+  CHECK(c.modelState() == 0 && c.modelName().empty());
+
+  // A status does not touch the decor, a decor message does not touch the model, a malformed status is refused.
+  Decor d;
+  d.seed = 5;
+  CHECK(send(c, d) == kResultOk);
+  CHECK(c.modelState() == 0 && c.decor().seed == 5);
+  CHECK(sendStatus(c, ModelStatus{2, "a.nam", "", false}) == kResultOk);
+  CHECK(c.decor().seed == 5);
+  IMessage* bad = newMessage();
+  CHECK(bad);
+  if (bad) {
+    bad->setMessageID(kMsgModelStatus);   // no attributes
+    CHECK(c.notify(bad) != kResultOk);
+    CHECK(c.modelState() == 2 && c.modelName() == "a.nam");
+    bad->release();
+  }
+  c.terminate();
+}
+
+void test_controller_request_model_load_sends_and_marks_loading() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  c.requestModelLoad("/a/b.nam");   // no peer yet: remembered, nothing to crash on
+  CHECK(c.modelPath() == "/a/b.nam" && c.modelState() == 1);
+  Peer peer;
+  CHECK(c.connect(&peer) == kResultOk);
+  CHECK(sendStatus(c, ModelStatus{3, "", "boom", false}) == kResultOk);
+  const std::string utf8 = "/home/u/Modelli \xC3\xA8/\xE2\x82\xAC.nam";
+  c.requestModelLoad(utf8);
+  CHECK(c.modelPath() == utf8 && c.modelState() == 1 && c.modelError().empty() && !c.modelGpu());
+  CHECK(peer.loads.size() == 1 && peer.loads[0] == utf8);
+  CHECK(sendStatus(c, ModelStatus{2, "\xE2\x82\xAC.nam", "", false}) == kResultOk);
+  CHECK(c.modelState() == 2 && c.modelName() == "\xE2\x82\xAC.nam");
+  c.requestModelLoad("");   // unload
+  CHECK(c.modelPath().empty() && c.modelState() == 0 && c.modelName().empty());
+  CHECK(peer.loads.size() == 2 && peer.loads[1].empty());
+  c.disconnect(&peer);
+  c.terminate();
+}
+
+void test_controller_component_state_reads_model_path() {
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  PluginState st;
+  defaultState(st);
+  st.decor.seed = 3;
+  st.modelPath = "/x/\xC3\xA8.nam";
+  std::vector<uint8_t> bytes;
+  serializeState(st, bytes);
+  struct Mem : IBStream {
+    std::vector<uint8_t> data;
+    size_t pos = 0;
+    tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API read(void* b, int32 n, int32* got) override {
+      const size_t k = n <= 0 ? 0 : std::min<size_t>(static_cast<size_t>(n), data.size() - pos);
+      if (k) std::memcpy(b, data.data() + pos, k);
+      pos += k;
+      if (got) *got = static_cast<int32>(k);
+      return kResultOk;
+    }
+    tresult PLUGIN_API write(void*, int32, int32*) override { return kResultFalse; }
+    tresult PLUGIN_API seek(int64 p, int32 mode, int64* r) override {
+      pos = static_cast<size_t>(mode == kIBSeekSet ? p : mode == kIBSeekCur ? static_cast<int64>(pos) + p : static_cast<int64>(data.size()) + p);
+      if (r) *r = static_cast<int64>(pos);
+      return kResultOk;
+    }
+    tresult PLUGIN_API tell(int64* p) override { if (p) *p = static_cast<int64>(pos); return kResultOk; }
+  } mem;
+  mem.data = bytes;
+  CHECK(c.setComponentState(&mem) == kResultOk);
+  CHECK(c.modelPath() == st.modelPath);
+  st.modelPath.clear();
+  serializeState(st, bytes);
+  mem.data = bytes;
+  mem.pos = 0;
+  CHECK(c.setComponentState(&mem) == kResultOk);
+  CHECK(c.modelPath().empty());
+  c.terminate();
+}
+
 } // namespace
 
 int main() {
   test_notify_adopts_decor_and_bumps_revision();
   test_edit_decor_sanitizes_dirties_and_sends();
   test_decor_generates_seed_once_and_sends_it();
+  test_controller_model_state_follows_status();
+  test_controller_request_model_load_sends_and_marks_loading();
+  test_controller_component_state_reads_model_path();
   std::printf("doggystyle_controller_tests: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

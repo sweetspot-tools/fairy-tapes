@@ -154,10 +154,20 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   }
   ++decorRevision_;
   if (generated) sendDecor(copy);
+  {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelPath_ = st.modelPath;
+  }
   return Steinberg::kResultOk;
 }
 
 Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* message) {
+  ModelStatus ms;
+  if (decodeStatusMessage(message, ms)) {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelStatus_ = std::move(ms);
+    return Steinberg::kResultOk;
+  }
   Decor d;
   if (!decodeDecorMessage(message, d))
     return EditController::notify(message);
@@ -169,6 +179,34 @@ Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* messa
   ++decorRevision_;
   return Steinberg::kResultOk;
 }
+
+void Controller::requestModelLoad(const std::string& path) {
+  if (path.size() > kMaxMessageString)   // the processor would refuse it whole
+    return;
+  {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelPath_ = path;
+    modelStatus_.state = path.empty() ? 0 : 1;   // "loading" until the processor answers
+    modelStatus_.gpu = false;
+    modelStatus_.error.clear();
+    if (path.empty())
+      modelStatus_.name.clear();
+  }
+  if (!getPeer())
+    return;
+  Steinberg::Vst::IMessage* msg = allocateMessage();
+  if (!msg)
+    return;
+  encodeLoadMessage(msg, path);
+  sendMessage(msg);
+  msg->release();
+}
+
+std::string Controller::modelPath() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelPath_; }
+std::string Controller::modelName() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.name; }
+std::string Controller::modelError() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.error; }
+bool Controller::modelGpu() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.state == 2 && modelStatus_.gpu; }
+int Controller::modelState() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.state; }
 
 Decor Controller::decor() {
   bool generated = false;
