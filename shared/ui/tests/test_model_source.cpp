@@ -1,8 +1,8 @@
 /**
- * Fairy Tapes · The Stripper — local model source: folder scan, filtering, name display (header-only, no VSTGUI).
+ * Fairy Tapes · shared UI — local model source: folder scan, filtering, name display (header-only, no VSTGUI).
  */
 
-#include "ui/model_source.h"
+#include "fairy_ui/model_source.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -10,7 +10,7 @@
 #include <random>
 #include <string>
 
-using namespace FairyTapes::TheStripper::Ui;
+using namespace FairyTapes::Ui;
 namespace fs = std::filesystem;
 
 namespace {
@@ -25,7 +25,7 @@ void touch(const fs::path& p, const std::string& content = "x") {
 struct TempDir {
   fs::path root;
   TempDir() {
-    root = fs::temp_directory_path() / ("stripper_models_" + std::to_string(std::random_device{}()));
+    root = fs::temp_directory_path() / ("fairy_ui_models_" + std::to_string(std::random_device{}()));
     fs::create_directories(root);
   }
   ~TempDir() { std::error_code ec; fs::remove_all(root, ec); }
@@ -85,6 +85,44 @@ void test_scan_does_not_follow_directory_symlinks() {
   CHECK(found.size() == 1);
 }
 
+void test_scan_stops_at_limits() {
+  TempDir t;
+  // more files than maxEntries, spread over several folders and sub-folders: the scan stops at the limit
+  for (int i = 0; i < 12; ++i) touch(t.root / "a" / ("a" + std::to_string(i) + ".nam"));
+  for (int i = 0; i < 12; ++i) touch(t.root / "b" / "sub" / ("b" + std::to_string(i) + ".nam"));
+  const auto limited = scanFolders({(t.root / "a").string(), (t.root / "b").string()}, /*maxEntries*/ 10);
+  CHECK(limited.size() == 10);
+  CHECK(scanFolders({(t.root / "b").string()}, 3).size() == 3);
+  CHECK(scanFolders({t.root.string()}, 0).empty());
+
+  // a chain deeper than maxDepth: nothing below the limit is listed, default limit is 8 levels
+  fs::path chain = t.root / "chain";
+  for (int level = 0; level <= 12; ++level) {
+    touch(chain / ("level" + std::to_string(level) + ".nam"));
+    chain /= "d" + std::to_string(level);
+  }
+  const auto shallow = scanFolders({(t.root / "chain").string()}, 100, /*maxDepth*/ 2);
+  CHECK(shallow.size() == 3);   // levels 0, 1, 2
+  const auto deflt = scanFolders({(t.root / "chain").string()});
+  CHECK(deflt.size() == 9);     // levels 0..8
+  for (const auto& e : deflt) CHECK(e.name != "level9.nam" && e.name != "level12.nam");
+}
+
+void test_scan_survives_symlink_loop() {
+  TempDir t;
+  touch(t.root / "a" / "x.nam");
+  touch(t.root / "b" / "y.nam");
+  std::error_code ec;
+  fs::create_directory_symlink(t.root / "b", t.root / "a" / "to_b", ec);
+  if (ec) return;   // platform without symlinks
+  fs::create_directory_symlink(t.root / "a", t.root / "b" / "to_a", ec);
+  fs::create_directory_symlink(t.root / "a", t.root / "a" / "self", ec);
+  fs::create_symlink(t.root / "a" / "nowhere", t.root / "a" / "dangling.nam", ec);   // broken link named like a model
+  const auto found = scanFolders({t.root.string()});   // terminates; each real file once
+  CHECK(found.size() == 2);
+  CHECK(scanFolders({(t.root / "a").string(), (t.root / "b").string()}).size() == 2);
+}
+
 void test_filter() {
   std::vector<ModelEntry> all = {{"JCM_clean.nam", "/m/JCM_clean.nam", "/m", 1}, {"Plexi_crunch.nam", "/m/Plexi_crunch.nam", "/m", 1},
                                  {"TS_drive.nam", "/p/TS_drive.nam", "/p", 1}};
@@ -137,6 +175,8 @@ int main() {
   test_scan_tolerates_missing_and_duplicate_folders();
   test_scan_respects_limits();
   test_scan_does_not_follow_directory_symlinks();
+  test_scan_stops_at_limits();
+  test_scan_survives_symlink_loop();
   test_filter();
   test_display_name();
   test_truncate_by_measured_width();

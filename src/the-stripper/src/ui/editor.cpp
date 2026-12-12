@@ -2,8 +2,8 @@
 #include "ui/editor.h"
 
 #include "controller.h"
-#include "ui/model_browser.h"
-#include "ui/model_source.h"
+#include "fairy_ui/model_browser.h"
+#include "fairy_ui/model_source.h"
 #include "ui/model_strip.h"
 #include "ui/silkscreen_items.h"
 #include "ui/recall_marks.h"
@@ -104,6 +104,23 @@ double defaultNorm(Controller* ctl, ParamID id) {
 }
 
 } // namespace
+
+FairyTapes::Ui::ModelFolderStore modelFolderStore() {
+  FairyTapes::Ui::ModelFolderStore store;
+  store.load = []() -> std::optional<std::vector<std::string>> {
+    const Preferences prefs = loadPreferences(preferencesPath("TheStripper"));
+    if (!prefs.modelFoldersConfigured) return std::nullopt;
+    return prefs.modelFolders;
+  };
+  store.save = [](const std::vector<std::string>& folders) {
+    const auto file = preferencesPath("TheStripper");
+    Preferences prefs = loadPreferences(file);   // keep the other preferences as they are
+    prefs.modelFoldersConfigured = true;
+    prefs.modelFolders = folders;
+    savePreferences(file, prefs);
+  };
+  return store;
+}
 
 Editor::Editor(Controller* controller)
 : VSTGUIEditor(nullptr), ctl_(controller) {
@@ -499,7 +516,7 @@ void Editor::updateModel() {
   if (strip_) {
     using Kind = ModelStrip::Kind;
     if (state == 1) strip_->setModel(Kind::Loading, {});
-    else if (state == 2 && !name.empty()) strip_->setModel(Kind::Loaded, displayName(name));
+    else if (state == 2 && !name.empty()) strip_->setModel(Kind::Loaded, FairyTapes::Ui::displayName(name));
     else if (state == 3) strip_->setModel(Kind::Error, error.empty() ? "Could not load model" : error);
     else strip_->setModel(Kind::NoModel, {});
   }
@@ -577,7 +594,7 @@ void Editor::closeTapeEdit() {
 
 void Editor::openBrowser() {
   if (!frame || browser_) return;
-  browser_ = new ModelBrowser(CRect(0, 0, kWidth, kHeight), ctl_->modelPath());
+  browser_ = new FairyTapes::Ui::ModelBrowser(CRect(0, 0, kWidth, kHeight), ctl_->modelPath(), modelFolderStore());
   browser_->onLoad = [this](const std::string& path) { ctl_->requestModelLoad(path); };
   browser_->onClose = [this] { browserClosing_ = true; };
   frame->addView(browser_);
@@ -645,7 +662,7 @@ void Editor::refreshModules() {
   tapeOn_ = seen_[kDriveTapeOn] >= 0.5 || std::isnan(seen_[kDriveTapeOn]);
   if (strip_) {
     strip_->setDimmed(moduleDimmed(Module::Drive, state) || stripDimmed(namOn_));   // dims with the Drive and with the NAM switch
-    stripTip_ = stripTooltip(modelState_, modelName_, modelError_);
+    stripTip_ = FairyTapes::Ui::stripTooltip(modelState_, modelName_, modelError_);
     strip_->setTooltipText(stripTip_.c_str());
   }
   if (silk_) {

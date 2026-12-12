@@ -7,7 +7,7 @@
 #pragma once
 
 #include "state.h"
-#include "ui/model_source.h"
+#include "fairy_ui/model_source.h"
 #include "fairy_ui/tape_label.h"
 #include "fairy_ui/tape_paper.h"
 #include "fairy_ui/wear.h"

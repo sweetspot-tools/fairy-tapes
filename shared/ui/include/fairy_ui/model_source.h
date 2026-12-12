@@ -1,5 +1,5 @@
 /**
- * Fairy Tapes · The Stripper — sources of .nam models for the picker popup (spec 3.1), plus the model-name helpers.
+ * Fairy Tapes · shared UI — sources of .nam models for the picker popup (spec 3.1), plus the model-name helpers.
  * Header-only and free of VSTGUI so it is unit tested. The local folder scan is blocking: the editor runs it on a
  * worker thread.
  */
@@ -18,9 +18,7 @@
 #include <system_error>
 #include <vector>
 
-namespace FairyTapes::TheStripper::Ui {
-
-using FairyTapes::Ui::truncateToWidth;   // moved to the common tape kit
+namespace FairyTapes::Ui {
 
 struct ModelEntry {
   std::string name;     // file name with extension
@@ -128,4 +126,4 @@ inline std::size_t utf8Length(const std::string& s) {
   return n;
 }
 
-} // namespace FairyTapes::TheStripper::Ui
+} // namespace FairyTapes::Ui

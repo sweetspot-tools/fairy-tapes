@@ -7,7 +7,7 @@
 #include "ui/back_content.h"
 #include "ui/buttons_tab.h"
 #include "fairy_ui/back_view.h"
-#include "ui/model_browser.h"
+#include "fairy_ui/model_browser.h"
 
 #include "pluginterfaces/base/ipluginbase.h"
 #include "vstgui/lib/cbitmap.h"
@@ -60,7 +60,7 @@ struct EditorPreview {
       root->addView(back);
     }
     if (browser) {
-      auto* popup = new ModelBrowser(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), ctl.modelPath());
+      auto* popup = new FairyTapes::Ui::ModelBrowser(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight), ctl.modelPath(), modelFolderStore());
       root->addView(popup);
       for (int i = 0; i < 400; ++i) {   // wait for the folder scan
         popup->poll();

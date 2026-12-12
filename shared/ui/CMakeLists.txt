@@ -92,10 +92,16 @@ add_executable(fairy_ui_flip_tests tests/test_flip.cpp)
 target_link_libraries(fairy_ui_flip_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_flip_tests COMMAND fairy_ui_flip_tests)
 
+# NAM model source: folder scan (limits, symlink loops), filtering, name display.
+add_executable(fairy_ui_model_source_tests tests/test_model_source.cpp)
+target_link_libraries(fairy_ui_model_source_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)   # truncateToWidth comes from the common tape kit
+add_test(NAME fairy_ui_model_source_tests COMMAND fairy_ui_model_source_tests)
+
 # Code-drawn VSTGUI controls and optional bitmap skin.
 add_library(fairy_ui_widgets STATIC src/controls.cpp src/skin.cpp src/meters.cpp src/rack_controls.cpp
   src/draw_util.cpp src/wear_view.cpp src/silkscreen_view.cpp src/tape_draw.cpp src/screw_view.cpp
-  src/back_widgets.cpp src/back_view.cpp src/flip_view.cpp src/recall_marks_view.cpp src/limited_text_edit.cpp)
+  src/back_widgets.cpp src/back_view.cpp src/flip_view.cpp src/recall_marks_view.cpp src/limited_text_edit.cpp
+  src/browser_widgets.cpp src/model_browser.cpp)
 target_include_directories(fairy_ui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fairy_ui_widgets PUBLIC fairy_ui vstgui_support)
 # Linked into plugin modules (shared objects).

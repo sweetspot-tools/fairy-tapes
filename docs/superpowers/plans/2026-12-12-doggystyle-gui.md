@@ -52,14 +52,15 @@
   - `fairy_ui/user_dirs.h`: `std::filesystem::path userHomeFrom(...)` e `userHome()` (stesse firme di oggi in `preferences.h`).
 - Consumes: `fairy_ui/tape_font.h`, `fairy_ui/draw_util.h`.
 
-- [ ] **Step 1: Baseline.** Costruire `the_stripper`, `the_stripper_tests`, `the_stripper_model_source_tests`, `the_stripper_preferences_tests` e salvare l'esito di `ctest -R the_stripper`. Expected: PASS.
-- [ ] **Step 2: `git mv` dei file** e cambio di namespace in `FairyTapes::Ui`; `test_model_source.cpp` passa in `shared/ui/tests` come target `fairy_ui_model_source_tests` (link `fairy_ui fairy_ui_tape_fonts_preload`), con `using namespace FairyTapes::Ui`. Le funzioni `userHome*` si spostano in `user_dirs.h`; `preferences.h` le richiama con `using`, così `test_preferences.cpp` resta invariato.
-- [ ] **Step 3: Interfaccia delle cartelle.** `ModelBrowser` smette di includere `preferences.h`: `sharedFolders()` e `saveSharedFolders()` diventano le due funzioni di `ModelFolderStore`; con `load()` = `std::nullopt` il browser propone `defaultFolders()` come oggi.
-- [ ] **Step 4: Stripper.** `editor.cpp` crea il browser con uno store che usa `loadPreferences` / `savePreferences` su `preferencesPath("TheStripper")` e i campi `modelFoldersConfigured` / `modelFolders`. CMake: i `.cpp` spostati entrano in `fairy_ui_widgets`; il modulo dello Stripper non li elenca più.
-- [ ] **Step 5: Test.** In `fairy_ui_model_source_tests` un nuovo `test_scan_stops_at_limits` (cartella con più di `maxEntries` file e una catena più profonda di `maxDepth`: la scansione si ferma e restituisce al più `maxEntries` voci) e `test_scan_survives_symlink_loop` (link ciclico: termina). Eseguire.
+- [x] **Step 1: Baseline.** Costruire `the_stripper`, `the_stripper_tests`, `the_stripper_model_source_tests`, `the_stripper_preferences_tests` e salvare l'esito di `ctest -R the_stripper`. Expected: PASS.
+- [x] **Step 2: `git mv` dei file** e cambio di namespace in `FairyTapes::Ui`; `test_model_source.cpp` passa in `shared/ui/tests` come target `fairy_ui_model_source_tests` (link `fairy_ui fairy_ui_tape_fonts_preload`), con `using namespace FairyTapes::Ui`. Le funzioni `userHome*` si spostano in `user_dirs.h`; `preferences.h` le richiama con `using`, così `test_preferences.cpp` resta invariato.
+- [x] **Step 3: Interfaccia delle cartelle.** `ModelBrowser` smette di includere `preferences.h`: `sharedFolders()` e `saveSharedFolders()` diventano le due funzioni di `ModelFolderStore`; con `load()` = `std::nullopt` il browser propone `defaultFolders()` come oggi.
+- [x] **Step 4: Stripper.** `editor.cpp` crea il browser con uno store che usa `loadPreferences` / `savePreferences` su `preferencesPath("TheStripper")` e i campi `modelFoldersConfigured` / `modelFolders`. CMake: i `.cpp` spostati entrano in `fairy_ui_widgets`; il modulo dello Stripper non li elenca più.
+- [x] **Step 5: Test.** In `fairy_ui_model_source_tests` un nuovo `test_scan_stops_at_limits` (cartella con più di `maxEntries` file e una catena più profonda di `maxDepth`: la scansione si ferma e restituisce al più `maxEntries` voci) e `test_scan_survives_symlink_loop` (link ciclico: termina). Eseguire.
   Run: `ctest -R "fairy_ui_model_source|the_stripper" --output-on-failure`
   Expected: PASS, gli stessi test dello Stripper di prima (18/18 più i nuovi).
-- [ ] **Step 6: Commit** `refactor(ui): model browser moves to shared/ui behind a folder store`; aggiungere a `THIRD_PARTY.md`/docs nulla (solo codice nostro). Aggiornare nel piano dello Stripper una riga "browser spostato in `shared/ui`".
+- [x] **Step 6: Commit** `refactor(ui): model browser moves to shared/ui behind a folder store`; aggiungere a `THIRD_PARTY.md`/docs nulla (solo codice nostro). Aggiornare nel piano dello Stripper una riga "browser spostato in `shared/ui`".
+- Nota (2026-12-12): `PushButton` esiste già in `fairy_ui/back_widgets.h` con un altro disegno: il pulsante del popup si chiama `BrowserButton`. La baseline dello Stripper era 17/17 (non 18); dopo lo spostamento 16 `the_stripper_*` + `fairy_ui_model_source_tests`. I due test nuovi sulla scansione passavano già (i limiti esistevano).
 
 ---
 

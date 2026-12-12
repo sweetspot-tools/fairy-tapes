@@ -1,7 +1,7 @@
 // The Stripper GUI: the paper-tape strip with the model name. Tape colours from the approved preview.
 #include "ui/model_strip.h"
 
-#include "ui/model_source.h"
+#include "fairy_ui/model_source.h"
 #include "ui/tape_kit.h"
 
 #include "vstgui/lib/cdrawcontext.h"
