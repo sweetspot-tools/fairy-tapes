@@ -25,6 +25,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <memory>
 #include <new>
 #include <string>
@@ -79,6 +81,36 @@ struct Changes : IParameterChanges {
   IParamValueQueue* PLUGIN_API addParameterData(const Steinberg::Vst::ParamID&, int32&) override { return nullptr; }
 };
 
+/// Output parameter changes: remembers every point written, in order, per id.
+struct OutQueue : IParamValueQueue {
+  Steinberg::Vst::ParamID id = 0;
+  std::vector<ParamValue>* points = nullptr;
+  tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  Steinberg::Vst::ParamID PLUGIN_API getParameterId() override { return id; }
+  int32 PLUGIN_API getPointCount() override { return static_cast<int32>(points->size()); }
+  tresult PLUGIN_API getPoint(int32 i, int32& off, ParamValue& v) override { off = 0; v = (*points)[static_cast<std::size_t>(i)]; return kResultOk; }
+  tresult PLUGIN_API addPoint(int32, ParamValue v, int32& index) override { index = 0; points->push_back(v); return kResultOk; }
+};
+struct OutChanges : IParameterChanges {
+  std::map<Steinberg::Vst::ParamID, std::vector<ParamValue>> written;
+  OutQueue queue;
+  tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  int32 PLUGIN_API getParameterCount() override { return static_cast<int32>(written.size()); }
+  IParamValueQueue* PLUGIN_API getParameterData(int32) override { return nullptr; }
+  IParamValueQueue* PLUGIN_API addParameterData(const Steinberg::Vst::ParamID& id, int32& index) override {
+    index = 0;
+    queue.id = id;
+    queue.points = &written[id];
+    return &queue;
+  }
+  bool has(Steinberg::Vst::ParamID id) const { return written.count(id) != 0; }
+  ParamValue last(Steinberg::Vst::ParamID id) const { return written.at(id).back(); }
+};
+
 using EntryFn = bool (*)(void*);
 using ExitFn = bool (*)();
 using FactoryFn = IPluginFactory* (*)();
@@ -105,7 +137,8 @@ struct Plug {
     if (proc) proc->release();
   }
   /// Processes `in` (both channels) in place into `out`; `changes` is applied with the block.
-  std::vector<float> run(const std::vector<float>& in, IParameterChanges* changes = nullptr) {
+  std::vector<float> run(const std::vector<float>& in, IParameterChanges* changes = nullptr,
+                         IParameterChanges* outChanges = nullptr) {
     std::vector<float> l = in, r = in, ol(in.size()), orr(in.size());
     float* ins[2] = {l.data(), r.data()};
     float* outs[2] = {ol.data(), orr.data()};
@@ -119,6 +152,7 @@ struct Plug {
     d.inputs = &ib;
     d.outputs = &ob;
     d.inputParameterChanges = changes;
+    d.outputParameterChanges = outChanges;
     CHECK(proc->process(d) == kResultOk);
     return ol;
   }
@@ -179,10 +213,10 @@ void checkController(IPluginFactory* f) {
   CHECK(f->createInstance(cid, IEditController::iid, (void**)&ctl) == kResultOk);
   if (!ctl) return;
   CHECK(ctl->initialize(nullptr) == kResultOk);
-  CHECK(ctl->getParameterCount() == kNumParams);
+  CHECK(ctl->getParameterCount() == kNumParams + static_cast<int32>(kNumDisplayIDs - kMeterBase));
   double d[kNumParams];
   fillDefaultParams(d);
-  for (int32 i = 0; i < ctl->getParameterCount(); ++i) {
+  for (int32 i = 0; i < kNumParams; ++i) {
     ParameterInfo info{};
     CHECK(ctl->getParameterInfo(i, info) == kResultOk);
     CHECK(info.id == static_cast<Steinberg::Vst::ParamID>(i));
@@ -191,6 +225,18 @@ void checkController(IPluginFactory* f) {
     CHECK(((info.flags & ParameterInfo::kIsBypass) != 0) == (i == kBypass));
     if (i == kSlapRatio) CHECK(info.stepCount == 4 && (info.flags & ParameterInfo::kIsList));
     if (i == kBypass || i == kNamBypass) CHECK(info.stepCount == 1);
+  }
+  // The display parameters: hidden, read-only except the clear-clips trigger, never automatable.
+  for (Steinberg::Vst::ParamID id = kMeterBase; id < kNumDisplayIDs; ++id) {
+    ParameterInfo info{};
+    bool found = false;
+    for (int32 i = kNumParams; i < ctl->getParameterCount() && !found; ++i)
+      found = ctl->getParameterInfo(i, info) == kResultOk && info.id == id;
+    CHECK(found);
+    CHECK((info.flags & ParameterInfo::kIsHidden) != 0);
+    CHECK((info.flags & ParameterInfo::kCanAutomate) == 0);
+    CHECK(((info.flags & ParameterInfo::kIsReadOnly) != 0) == (id != kClearClips));
+    if (id >= kClipIn) CHECK(info.stepCount == 1);
   }
   const char* ratios[] = {"4", "8", "12", "20", "All"};
   for (int i = 0; i < 5; ++i) CHECK(text(ctl, kSlapRatio, i / 4.0) == ratios[i]);
@@ -280,6 +326,74 @@ void checkProcessor(IPluginFactory* f) {
   badStreamer.writeInt32(99);
   bad.seek(0, IBStream::kIBSeekSet, nullptr);
   CHECK(p.comp->setState(&bad) != kResultOk);
+}
+
+/// The processor writes the hidden display parameters (and only those) about every 16 ms; kClearClips is acknowledged.
+void checkDisplay(IPluginFactory* f) {
+  const auto sineAt = [](double amp, std::size_t n) {
+    std::vector<float> x(n);
+    for (std::size_t i = 0; i < n; ++i)
+      x[i] = static_cast<float>(amp * std::sin(6.283185307 * 440.0 * double(i) / 48000.0));
+    return x;
+  };
+  {
+    Plug p(f);
+    if (!p.comp || !p.proc) return;
+    p.start();
+    OutChanges out;
+    const auto in = sineAt(0.5, kBlock);   // -6 dBFS
+    for (int b = 0; b < 40; ++b) p.run(in, nullptr, &out);
+    CHECK(out.has(kMeterInL) && out.has(kMeterOutL));
+    if (out.has(kMeterInL)) CHECK(out.last(kMeterInL) > 0.0);
+    if (out.has(kMeterOutL)) CHECK(out.last(kMeterOutL) > 0.0);
+    CHECK(out.has(kReductionSlap) && out.has(kReductionThump) && out.has(kClipIn) && out.has(kClipOut));
+    for (const auto& [id, points] : out.written)
+      CHECK(id >= kMeterBase && id < kClearClips);   // never a persistent parameter, never kClearClips unprompted
+    // The input peak is -6 dB: about 0.82 of the -60..+6 dB range.
+    if (out.has(kMeterInL)) CHECK(std::fabs(out.last(kMeterInL) - (54.0 / 66.0)) < 0.03);
+    // Written about once per 16 ms: 40 blocks of 256 samples (213 ms) -> 14 writes, not 40.
+    if (out.has(kMeterInL)) CHECK(out.written[kMeterInL].size() >= 10 && out.written[kMeterInL].size() <= 16);
+  }
+}
+
+void checkClearClips(IPluginFactory* f) {
+  Plug p(f);
+  if (!p.comp || !p.proc) return;
+  p.start();
+  const auto hot = tone(kBlock, 2.0f);   // +6 dBFS in: clips
+  OutChanges out;
+  p.run(hot, nullptr, &out);
+  CHECK(out.has(kClipIn) && out.last(kClipIn) == 1.0);
+  const auto quiet = tone(kBlock, 0.01f);
+  Changes clear;
+  clear.q.id = kClearClips;
+  clear.q.value = 1.0;
+  OutChanges out2;
+  p.run(quiet, &clear, &out2);
+  for (int b = 0; b < 4; ++b) p.run(quiet, nullptr, &out2);   // the next write is due after 16 ms
+  CHECK(out2.has(kClearClips) && out2.last(kClearClips) == 0.0);   // acknowledged
+  CHECK(out2.has(kClipIn) && out2.last(kClipIn) == 0.0);           // and the flags are down
+  CHECK(out2.has(kClipOut) && out2.last(kClipOut) == 0.0);
+  CHECK(out2.written[kClearClips].size() == 1);                     // acknowledged once
+  // Below 0.5 does nothing.
+  p.run(hot, nullptr, nullptr);
+  clear.q.value = 0.2;
+  OutChanges out4;
+  p.run(hot, &clear, &out4);
+  CHECK(!out4.has(kClearClips));
+}
+
+void checkDisplayFiniteOnNan(IPluginFactory* f) {
+  Plug p(f);
+  if (!p.comp || !p.proc) return;
+  p.start();
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  OutChanges out;
+  p.run(std::vector<float>(kBlock, nan), nullptr, &out);
+  p.run(tone(kBlock, 0.5f), nullptr, &out);
+  for (const auto& [id, points] : out.written)
+    for (const ParamValue v : points) CHECK(std::isfinite(v) && v >= 0.0 && v <= 1.0);
+  CHECK(out.has(kMeterInL));
 }
 
 /// doggystyle.json next to the binary: loaded at initialize, kept unless the project has its own model.
@@ -372,6 +486,9 @@ int main() {
       checkFactory(f);
       checkController(f);
       checkProcessor(f);
+      checkDisplay(f);
+      checkClearClips(f);
+      checkDisplayFiniteOnNan(f);
       checkModelConfig(f, scratch);
       f->release();
     }

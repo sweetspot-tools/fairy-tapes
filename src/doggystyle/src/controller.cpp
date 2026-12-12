@@ -105,7 +105,27 @@ Steinberg::tresult PLUGIN_API Controller::initialize(Steinberg::FUnknown* contex
   percent(STR16("NAM Drive"), kNamDrive);
   unit(STR16("Output"), kOutput, STR16("dB"), -kGainRangeDb, kGainRangeDb, false, 1);
 
+  // Display parameters (processor -> editor), outside the persistent table.
+  const auto display = ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden;
+  parameters.addParameter(STR16("Meter In L"), nullptr, 0, 0.0, display, kMeterInL);
+  parameters.addParameter(STR16("Meter In R"), nullptr, 0, 0.0, display, kMeterInR);
+  parameters.addParameter(STR16("Meter Out L"), nullptr, 0, 0.0, display, kMeterOutL);
+  parameters.addParameter(STR16("Meter Out R"), nullptr, 0, 0.0, display, kMeterOutR);
+  parameters.addParameter(STR16("Slap Reduction"), nullptr, 0, 0.0, display, kReductionSlap);
+  parameters.addParameter(STR16("Thump Reduction"), nullptr, 0, 0.0, display, kReductionThump);
+  parameters.addParameter(STR16("Clip In"), nullptr, 1, 0.0, display, kClipIn);
+  parameters.addParameter(STR16("Clip Out"), nullptr, 1, 0.0, display, kClipOut);
+  // Writable (no kIsReadOnly): the editor sets it to 1 to clear the clip LEDs, the processor answers 0.
+  parameters.addParameter(STR16("Clear Clips"), nullptr, 1, 0.0, ParameterInfo::kIsHidden, kClearClips);
+
   return Steinberg::kResultOk;
+}
+
+Steinberg::tresult PLUGIN_API Controller::setParamNormalized(Steinberg::Vst::ParamID id,
+                                                             Steinberg::Vst::ParamValue value) {
+  if (id >= kMeterBase && id < kClearClips)
+    displayBeat_.fetch_add(1, std::memory_order_relaxed);
+  return EditController::setParamNormalized(id, value);
 }
 
 Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream* state) {

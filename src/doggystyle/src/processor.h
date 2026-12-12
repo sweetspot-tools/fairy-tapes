@@ -7,6 +7,7 @@
 
 #include "chain.h"
 #include "cids.h"
+#include "display.h"
 #include "params.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
 #include <string>
@@ -28,6 +29,7 @@ public:
 
 private:
   void updateParamsFromChanges(Steinberg::Vst::IParameterChanges* changes);
+  void publishDisplay(Steinberg::Vst::ProcessData& data, const DisplayValues& block);
   void requestModel(const std::string& path);   // message thread; UTF-8, empty = no model
   void loadModel();                             // asks NamDrive for modelPath_ at the current rate
 
@@ -36,6 +38,10 @@ private:
   std::string configModel_;   // from doggystyle.json, used while the project has no model of its own
   std::string modelPath_;     // saved in the state
   double modelRate_ = 0.0;    // rate set by setActive; 0 until then, and no model is requested before it
+  DisplayRateLimiter displayLimiter_;
+  DisplayAccumulator displayAcc_;
+  bool clearClipsRequested_ = false;
+  bool clearClipsAck_ = false;
   bool prepared_ = false;
 };
 

@@ -4,6 +4,7 @@
 #include "base/source/fstreamer.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 
@@ -55,6 +56,9 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
       if (!modelPath_.empty())
         loadModel();
     }
+    displayLimiter_.prepare(processSetup.sampleRate);
+    displayAcc_.take();
+    clearClipsRequested_ = clearClipsAck_ = false;
     prepared_ = true;
   } else {
     prepared_ = false;
@@ -83,10 +87,63 @@ void Processor::updateParamsFromChanges(Steinberg::Vst::IParameterChanges* chang
     const Steinberg::Vst::ParamID id = queue->getParameterId();
     Steinberg::Vst::ParamValue value = 0.;
     Steinberg::int32 offset = 0;
-    if (id < static_cast<Steinberg::Vst::ParamID>(kNumParams) &&
-        queue->getPoint(queue->getPointCount() - 1, offset, value) == Steinberg::kResultOk)
+    if (queue->getPoint(queue->getPointCount() - 1, offset, value) != Steinberg::kResultOk)
+      continue;
+    if (id == kClearClips) {   // writable display parameter: not part of the persistent table
+      if (value >= 0.5)
+        clearClipsRequested_ = true;
+      continue;
+    }
+    if (id < static_cast<Steinberg::Vst::ParamID>(kNumParams))
       params_[id] = value;
   }
+}
+
+namespace {
+
+// Peak (linear, NaN samples ignored) and clip flag (|x| >= 1, infinities included) of one channel.
+void scan(const float* x, int n, float& peak, bool& clip) {
+  float p = 0.0f;
+  for (int i = 0; i < n; ++i) {
+    const float a = std::fabs(x[i]);
+    if (a > p)
+      p = a;   // false for NaN
+  }
+  peak = p;
+  clip = clip || p >= 1.0f;
+}
+
+float peakDb(float linear) {
+  return linear > 1e-6f ? std::min(20.0f * std::log10(linear), 120.0f) : kDisplayFloorDb;
+}
+
+} // namespace
+
+void Processor::publishDisplay(Steinberg::Vst::ProcessData& data, const DisplayValues& block) {
+  displayAcc_.add(block);
+  auto* out = data.outputParameterChanges;
+  if (!out)
+    return;
+  const auto put = [out](Steinberg::Vst::ParamID id, double v) {
+    Steinberg::int32 index = 0;
+    if (auto* queue = out->addParameterData(id, index))
+      queue->addPoint(0, v, index);
+  };
+  if (clearClipsAck_) {
+    clearClipsAck_ = false;
+    put(kClearClips, 0.0);   // acknowledge: the editor's trigger goes back to 0
+  }
+  if (!displayLimiter_.advance(data.numSamples))
+    return;
+  const DisplayValues d = displayAcc_.take();
+  put(kMeterInL, meterNormFromDb(d.inPeakDb[0]));
+  put(kMeterInR, meterNormFromDb(d.inPeakDb[1]));
+  put(kMeterOutL, meterNormFromDb(d.outPeakDb[0]));
+  put(kMeterOutR, meterNormFromDb(d.outPeakDb[1]));
+  put(kReductionSlap, reductionNormFromDb(d.slapReductionDb));
+  put(kReductionThump, reductionNormFromDb(d.thumpReductionDb));
+  put(kClipIn, d.clipIn ? 1.0 : 0.0);
+  put(kClipOut, d.clipOut ? 1.0 : 0.0);
 }
 
 Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& data) {
@@ -113,8 +170,28 @@ Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& da
   for (int c = 0; c < 2; ++c)
     if (out.channelBuffers32[c] != in->channelBuffers32[c])
       std::memmove(out.channelBuffers32[c], in->channelBuffers32[c], bytes);
+  if (clearClipsRequested_) {
+    displayAcc_.clearClips();
+    clearClipsRequested_ = false;
+    clearClipsAck_ = true;
+  }
+  // The input is read before the chain runs: hosts may hand the same buffers for input and output.
+  DisplayValues block{{kDisplayFloorDb, kDisplayFloorDb}, {kDisplayFloorDb, kDisplayFloorDb}, 0.f, 0.f, false, false};
+  float peak = 0.0f;
+  for (int c = 0; c < 2; ++c) {
+    scan(in->channelBuffers32[c], data.numSamples, peak, block.clipIn);
+    block.inPeakDb[c] = peakDb(peak);
+  }
   chain_.setParams(params_);
   chain_.process(out.channelBuffers32[0], out.channelBuffers32[1], data.numSamples);
+  for (int c = 0; c < 2; ++c) {
+    scan(out.channelBuffers32[c], data.numSamples, peak, block.clipOut);
+    block.outPeakDb[c] = peakDb(peak);
+  }
+  const BranchReduction red = chain_.takeReductionDb();
+  block.slapReductionDb = std::isfinite(red.slapDb) ? red.slapDb : 0.0f;
+  block.thumpReductionDb = std::isfinite(red.thumpDb) ? red.thumpDb : 0.0f;
+  publishDisplay(data, block);
   out.silenceFlags = 0;
   return Steinberg::kResultOk;
 }

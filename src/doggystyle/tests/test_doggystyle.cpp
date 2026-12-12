@@ -5,6 +5,7 @@
 
 #include "params.h"
 #include "chain.h"
+#include "display.h"
 #include "model_config.h"
 #include "state.h"
 #include "dsp/detector_hp.h"
@@ -12,15 +13,29 @@
 #include "dsp/thump_comp.h"
 #include "dsp/parallel_comp.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <string>
 #include <tuple>
 #include <vector>
+
+// Counts heap allocations while g_countAllocs is set.
+static std::atomic<bool> g_countAllocs{false};
+static std::atomic<int> g_allocs{0};
+void* operator new(std::size_t n) {
+  if (g_countAllocs) ++g_allocs;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -906,6 +921,98 @@ void test_parameter_jumps_do_not_click() {
   }
 }
 
+
+// --- Display parameters ---------------------------------------------------------------------------------------------
+
+void test_display_ids_after_params() {
+  ASSERT_TRUE(kMeterBase == 1000);
+  ASSERT_TRUE(kMeterBase > static_cast<Steinberg::Vst::ParamID>(kNumParams));
+  ASSERT_TRUE(kMeterInL == kMeterBase && kClearClips + 1 == kNumDisplayIDs);
+  ASSERT_TRUE(kReductionSlap == kMeterInL + 4 && kClipIn == kReductionThump + 1 && kClipOut == kClipIn + 1);
+  ASSERT_TRUE(kClearClips == kClipOut + 1);
+}
+
+void test_meter_norm_roundtrip() {
+  ASSERT_NEAR(meterNormFromDb(kMeterMinDb), 0.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(kMeterMaxDb), 1.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(-200.0), 0.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(40.0), 1.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(std::nan("")), 0.0, 1e-12);
+  ASSERT_NEAR(meterDbFromNorm(std::nan("")), kMeterMinDb, 1e-12);
+  for (double db = -60.0; db <= 6.0; db += 3.0)
+    ASSERT_NEAR(meterDbFromNorm(meterNormFromDb(db)), db, 1e-9);
+}
+
+void test_reduction_norm_endpoints() {
+  ASSERT_NEAR(reductionNormFromDb(0.0), 0.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(24.0), 1.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(12.0), 0.5, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(100.0), 1.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(-3.0), 0.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(std::nan("")), 0.0, 1e-12);
+  ASSERT_NEAR(reductionDbFromNorm(1.0), 24.0, 1e-12);
+  ASSERT_NEAR(reductionDbFromNorm(0.25), 6.0, 1e-12);
+  ASSERT_NEAR(reductionDbFromNorm(std::nan("")), 0.0, 1e-12);
+}
+
+void test_rate_limiter_every_16ms() {
+  DisplayRateLimiter lim;
+  lim.prepare(48000.0);
+  int writes = 0, first = -1;
+  for (int b = 0; b < 120; ++b)
+    if (lim.advance(64)) {
+      if (first < 0) first = b;
+      ++writes;
+    }
+  ASSERT_TRUE(first == 0);
+  ASSERT_TRUE(writes == 10);   // blocks 0, 12, 24 ... 108
+  ASSERT_TRUE(!lim.advance(0));
+  ASSERT_TRUE(!lim.advance(-5));
+}
+
+void test_accumulator_max_and_clear() {
+  DisplayAccumulator acc;
+  const DisplayValues idle = acc.take();
+  ASSERT_TRUE(idle.inPeakDb[0] <= -100.f && idle.outPeakDb[1] <= -100.f);
+  ASSERT_TRUE(idle.slapReductionDb == 0.f && idle.thumpReductionDb == 0.f && !idle.clipIn && !idle.clipOut);
+
+  DisplayValues a{{-20.f, -30.f}, {-10.f, -40.f}, 3.f, 1.f, false, true};
+  DisplayValues b{{-25.f, -6.f}, {-12.f, -2.f}, 2.f, 5.f, true, false};
+  acc.add(a);
+  acc.add(b);
+  DisplayValues r = acc.take();
+  ASSERT_NEAR(r.inPeakDb[0], -20.f, 1e-6);
+  ASSERT_NEAR(r.inPeakDb[1], -6.f, 1e-6);
+  ASSERT_NEAR(r.outPeakDb[0], -10.f, 1e-6);
+  ASSERT_NEAR(r.outPeakDb[1], -2.f, 1e-6);
+  ASSERT_NEAR(r.slapReductionDb, 3.f, 1e-6);
+  ASSERT_NEAR(r.thumpReductionDb, 5.f, 1e-6);
+  ASSERT_TRUE(r.clipIn && r.clipOut);
+  r = acc.take();   // take() starts over
+  ASSERT_TRUE(r.inPeakDb[0] <= -100.f && !r.clipIn && !r.clipOut && r.slapReductionDb == 0.f);
+
+  acc.add(a);
+  acc.clearClips();
+  r = acc.take();
+  ASSERT_TRUE(!r.clipIn && !r.clipOut);
+  ASSERT_NEAR(r.inPeakDb[0], -20.f, 1e-6);   // peaks and reductions survive a clip clear
+  ASSERT_NEAR(r.slapReductionDb, 3.f, 1e-6);
+}
+
+void test_accumulator_no_allocation() {
+  DisplayAccumulator acc;
+  const DisplayValues v{{-20.f, -30.f}, {-10.f, -40.f}, 3.f, 1.f, true, true};
+  g_allocs = 0;
+  g_countAllocs = true;
+  for (int i = 0; i < 100; ++i) {
+    acc.add(v);
+    acc.take();
+    acc.clearClips();
+  }
+  g_countAllocs = false;
+  ASSERT_TRUE(g_allocs == 0);
+}
+
 } // namespace
 
 int main() {
@@ -968,6 +1075,12 @@ int main() {
   RUN_TEST(test_reduction_taken_once);
   RUN_TEST(test_reduction_finite_on_nan_input);
   RUN_TEST(test_reduction_zero_and_one_sample_blocks);
+  RUN_TEST(test_display_ids_after_params);
+  RUN_TEST(test_meter_norm_roundtrip);
+  RUN_TEST(test_reduction_norm_endpoints);
+  RUN_TEST(test_rate_limiter_every_16ms);
+  RUN_TEST(test_accumulator_max_and_clear);
+  RUN_TEST(test_accumulator_no_allocation);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;

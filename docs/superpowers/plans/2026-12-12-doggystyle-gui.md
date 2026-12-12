@@ -94,13 +94,13 @@
 - Controller: registra i display con `kIsReadOnly | kIsHidden` (`kClearClips`: solo `kIsHidden`, step 1); `setParamNormalized` conta in `std::atomic<uint32_t> displayBeat_` ogni scrittura di un ID in `[kMeterBase, kClearClips)`; `uint32_t displayBeat() const`.
 - Processor: dopo `chain_.process`, accumula picchi in/out (su `in`/`out` del blocco), clip (|x| ≥ 1.0) e `chain_.takeReductionDb()`; scrive i punti di uscita quando il limitatore lo consente; `kClearClips ≥ 0.5` azzera clip e accumulatore e risponde con 0.
 
-- [ ] **Step 1: Test che falliscono** (`test_doggystyle.cpp`): `test_display_ids_after_params` (nessuna sovrapposizione con `kNumParams`), `test_meter_norm_roundtrip`, `test_reduction_norm_endpoints` (0 dB → 0, 24 dB → 1, NaN → 0), `test_rate_limiter_every_16ms` (a 48 kHz blocchi da 64: una scrittura ogni 12 blocchi, la prima subito), `test_accumulator_max_and_clear`, `test_accumulator_no_allocation` (contatore di `operator new` attorno a `add`/`take`).
-- [ ] **Step 2: Test sul modulo vero** (`test_module.cpp`): `test_display_params_written_and_hidden` (dopo 40 blocchi con un seno a -6 dBFS i punti di `kMeterInL` e `kMeterOutL` arrivano e sono > 0; i parametri nascosti non hanno `kCanAutomate`), `test_clear_clips_resets_and_acks`, `test_display_values_finite_on_nan` (un blocco NaN non produce NaN nei punti scritti).
+- [x] **Step 1: Test che falliscono** (`test_doggystyle.cpp`): `test_display_ids_after_params` (nessuna sovrapposizione con `kNumParams`), `test_meter_norm_roundtrip`, `test_reduction_norm_endpoints` (0 dB → 0, 24 dB → 1, NaN → 0), `test_rate_limiter_every_16ms` (a 48 kHz blocchi da 64: una scrittura ogni 12 blocchi, la prima subito), `test_accumulator_max_and_clear`, `test_accumulator_no_allocation` (contatore di `operator new` attorno a `add`/`take`).
+- [x] **Step 2: Test sul modulo vero** (`test_module.cpp`): `test_display_params_written_and_hidden` (dopo 40 blocchi con un seno a -6 dBFS i punti di `kMeterInL` e `kMeterOutL` arrivano e sono > 0; i parametri nascosti non hanno `kCanAutomate`), `test_clear_clips_resets_and_acks`, `test_display_values_finite_on_nan` (un blocco NaN non produce NaN nei punti scritti).
   Run: `cmake --build <scratch>/build --target doggystyle_tests doggystyle_module_test && ctest -R doggystyle --output-on-failure`
   Expected: FAIL.
-- [ ] **Step 3: Implementare** secondo le Interfaces. Il suono non cambia: il test del checksum del Task 2 resta verde.
-- [ ] **Step 4: Eseguire.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(doggystyle): display parameters for meters, branch reduction and clips`.
+- [x] **Step 3: Implementare** secondo le Interfaces. Il suono non cambia: il test del checksum del Task 2 resta verde.
+- [x] **Step 4: Eseguire.** Expected: PASS.
+- [x] **Step 5: Commit** `feat(doggystyle): display parameters for meters, branch reduction and clips`.
 
 ---
 
