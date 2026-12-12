@@ -209,6 +209,31 @@ if(UNIX AND NOT APPLE)
   add_test(NAME doggystyle_editor_tests COMMAND doggystyle_editor_tests)
 endif()
 
+# Developer tool: draws the editor offscreen into a PNG (no host needed): the README images and a check of the look against
+# the approved preview. Not built by default.
+add_executable(doggystyle_render EXCLUDE_FROM_ALL
+  tools/render_editor.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp
+  ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
+  src/controller.cpp
+  src/controller_view.cpp
+  src/ui/decor.cpp
+  src/ui/editor.cpp
+  src/ui/model_strip.cpp
+  src/ui/panel_view.cpp
+  src/ui/prefs.cpp
+  src/ui/tape_view.cpp
+)
+target_include_directories(doggystyle_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+target_compile_definitions(doggystyle_render PRIVATE
+  DOGGYSTYLE_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets/")
+target_link_libraries(doggystyle_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
+
 # The real module (factory, parameters, process, state, doggystyle.json); skipped when it has not been built.
 if(NOT WIN32)
   if(APPLE)
