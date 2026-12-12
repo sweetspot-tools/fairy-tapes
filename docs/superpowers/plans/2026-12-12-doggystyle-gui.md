@@ -217,3 +217,7 @@
 - [ ] **Step 7: Prova in host (a cura dell'utente):** Reaper e Cubase, apertura e chiusura ripetute, automazione, meter con segnale vero, scelta del modello, SIZE, segni di richiamo; build Windows e macOS alla prima CI su `master`. Resta aperto nel piano.
 
 Note di chiusura (2026-12-12): nel Task 9 sono emersi e risolti due difetti dell'editor, la seconda riga di nota della LEGEND sul bordo e la striscia dopo `Path too long` (vedi spec dell'editor §12). The Stripper ricostruito e verificato dopo la modifica di `RackLitChoice` (`ctest`: 56/56 con Doggystyle, Stripper, `fairy_ui` e `nam_drive`). Lo Step 7 resta aperto: è dell'utente.
+
+### Revisione dei minori (2026-12-12)
+
+- [x] Thread della scansione dei modelli in `shared/ui` (`ModelScan`): mai staccato, annullato e atteso alla chiusura del browser (spec §12); vale anche per The Stripper.

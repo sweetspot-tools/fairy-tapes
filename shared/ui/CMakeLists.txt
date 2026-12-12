@@ -92,9 +92,9 @@ add_executable(fairy_ui_flip_tests tests/test_flip.cpp)
 target_link_libraries(fairy_ui_flip_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_flip_tests COMMAND fairy_ui_flip_tests)
 
-# NAM model source: folder scan (limits, symlink loops), filtering, name display.
+# NAM model source: folder scan (limits, symlink loops, cancel), the scan thread's lifetime, filtering, name display.
 add_executable(fairy_ui_model_source_tests tests/test_model_source.cpp)
-target_link_libraries(fairy_ui_model_source_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)   # truncateToWidth comes from the common tape kit
+target_link_libraries(fairy_ui_model_source_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload Threads::Threads)   # truncateToWidth comes from the common tape kit
 add_test(NAME fairy_ui_model_source_tests COMMAND fairy_ui_model_source_tests)
 
 # Code-drawn VSTGUI controls and optional bitmap skin.

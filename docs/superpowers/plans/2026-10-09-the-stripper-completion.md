@@ -411,3 +411,7 @@ Decisione del 2026-10-24 (spec §11, voce "Drive: NAM → TAPE"). Preview approv
 ### Nota (2026-12-12): browser dei modelli in `shared/ui`
 
 - [x] Il browser dei modelli NAM (`model_source.h`, `browser_widgets.*`, `model_browser.*`, namespace `FairyTapes::Ui`) è stato spostato in `shared/ui` dietro `ModelFolderStore`, per riusarlo in Doggystyle; The Stripper passa uno store basato sul suo `TheStripper.prefs` (`modelFolders`). Il pulsante del popup si chiama `BrowserButton` (esiste già un `PushButton` nel retro, con un altro disegno). Il test `model_source` è ora `fairy_ui_model_source_tests`; `userHome*` sta in `fairy_ui/user_dirs.h` e `preferences.h` lo riesporta. Nessun cambio di comportamento.
+
+### Nota (2026-12-12): thread della scansione e `modelPath_`
+
+- [x] Il browser dei modelli (`shared/ui`) non stacca più il thread della scansione: `ModelScan` lo annulla a ogni voce e lo aspetta alla chiusura del browser, così nessun thread resta nel modulo dopo la chiusura dell'editor (spec dell'editor di Doggystyle §12).

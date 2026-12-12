@@ -3,6 +3,7 @@
 
 #include "fairy_ui/browser_widgets.h"
 #include "fairy_ui/draw_util.h"
+#include "fairy_ui/model_scan.h"
 #include "fairy_ui/user_dirs.h"
 
 #include "vstgui/lib/cdrawcontext.h"
@@ -12,21 +13,11 @@
 #include "vstgui/lib/controls/ctextedit.h"
 
 #include <cstdlib>
-#include <mutex>
-#include <thread>
 
 namespace FairyTapes::Ui {
 
 
 using namespace VSTGUI;
-
-// Shared with the scan thread so the view can go away while a scan is still running.
-struct ScanState {
-  std::mutex mutex;
-  std::vector<ModelEntry> result;
-  bool done = false;
-  bool cancelled = false;
-};
 
 namespace {
 
@@ -63,7 +54,7 @@ constexpr double kFoldersX = 20, kFoldersW = 230, kModelsX = 264, kModelsW = 476
 } // namespace
 
 ModelBrowser::ModelBrowser(const CRect& frameSize, std::string loadedPath, ModelFolderStore store)
-: CViewContainer(frameSize), loadedPath_(std::move(loadedPath)), store_(std::move(store)) {
+: CViewContainer(frameSize), loadedPath_(std::move(loadedPath)), store_(std::move(store)), scan_(std::make_unique<ModelScan>()) {
   std::optional<std::vector<std::string>> saved;
   if (store_.load) saved = store_.load();
   folders_ = saved ? std::move(*saved) : defaultFolders();
@@ -72,10 +63,7 @@ ModelBrowser::ModelBrowser(const CRect& frameSize, std::string loadedPath, Model
 }
 
 ModelBrowser::~ModelBrowser() {
-  if (scan_) {
-    std::lock_guard<std::mutex> lock(scan_->mutex);
-    scan_->cancelled = true;
-  }
+  scan_->stop();   // cancels the scan and waits for its thread (it stops at the next directory entry)
 }
 
 CRect ModelBrowser::popup() const {
@@ -194,29 +182,17 @@ void ModelBrowser::valueChanged(CControl* control) {
 }
 
 void ModelBrowser::rescan() {
-  if (scan_) {
-    std::lock_guard<std::mutex> lock(scan_->mutex);
-    scan_->cancelled = true;
-  }
-  auto state = std::make_shared<ScanState>();
-  scan_ = state;
   scanning_ = true;
   status_ = "Scanning...";
   invalid();
-  const std::vector<std::string> folders = folders_;
-  std::thread([state, folders] {
-    std::vector<ModelEntry> found = scanFolders(folders);
-    std::lock_guard<std::mutex> lock(state->mutex);
-    if (!state->cancelled) state->result = std::move(found);
-    state->done = true;
-  }).detach();
+  scan_->start(folders_);   // a scan still running is cancelled and waited for first
 }
 
 void ModelBrowser::poll() {
-  if (!scanning_ || !scan_) return;
-  std::lock_guard<std::mutex> lock(scan_->mutex);
-  if (!scan_->done) return;
-  all_ = std::move(scan_->result);
+  if (!scanning_) return;
+  auto found = scan_->take();
+  if (!found) return;
+  all_ = std::move(*found);
   scanning_ = false;
   applyFilter();
 }

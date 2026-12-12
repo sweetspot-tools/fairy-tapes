@@ -1,5 +1,7 @@
 // Model picker popup (LOCAL tab) as a modal overlay inside the editor frame. Shared by the plug-ins that load NAM models.
-// The folder scan runs on a worker thread; the editor calls poll() from its UI timer to pick up the result.
+// The folder scan runs on a worker thread (ModelScan, fairy_ui/model_scan.h); the editor calls poll() from its UI timer to
+// pick up the result. The browser owns that thread: a rescan and the destructor cancel it and wait for it (it stops at the
+// next directory entry), so no scan outlives the browser and the host may unload the module once the editor is closed.
 #pragma once
 
 #include "fairy_ui/model_source.h"
@@ -29,7 +31,7 @@ struct ModelFolderStore {
 
 class BrowserButton;
 class ListBox;
-struct ScanState;
+class ModelScan;
 
 class ModelBrowser : public VSTGUI::CViewContainer, public VSTGUI::IControlListener {
 public:
@@ -79,7 +81,7 @@ private:
   VSTGUI::CTextEdit* search_ = nullptr;
   BrowserButton* loadButton_ = nullptr;
   BrowserButton* removeButton_ = nullptr;
-  std::shared_ptr<ScanState> scan_;
+  std::unique_ptr<ModelScan> scan_;
 };
 
 } // namespace FairyTapes::Ui

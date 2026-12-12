@@ -45,19 +45,22 @@ inline bool hasNamExtension(const std::filesystem::path& p) { return lowerAscii(
 
 // Recursive scan of the folders for .nam files, sorted by name (case-insensitive). Missing folders and unreadable
 // entries are skipped, directory symlinks are not followed, the same file is listed once. `maxDepth` counts the
-// levels below each folder (0 = only the folder itself).
+// levels below each folder (0 = only the folder itself). `cancelled`, when given, is asked before each folder and each
+// directory entry: once it says yes the scan returns an empty list at once.
 inline std::vector<ModelEntry> scanFolders(const std::vector<std::string>& folders, std::size_t maxEntries = 5000,
-                                           int maxDepth = 8) {
+                                           int maxDepth = 8, const std::function<bool()>& cancelled = {}) {
   namespace fs = std::filesystem;
   std::vector<ModelEntry> out;
   std::set<std::string> seen;
   for (const auto& folder : folders) {
+    if (cancelled && cancelled()) return {};
     if (folder.empty() || out.size() >= maxEntries) continue;
     std::error_code ec;
     const fs::path root = fs::absolute(fromUtf8(folder), ec);
     if (ec || !fs::is_directory(root, ec)) continue;
     fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
     for (; !ec && it != end && out.size() < maxEntries; it.increment(ec)) {
+      if (cancelled && cancelled()) return {};   // asked at every entry, so a cancelled scan ends quickly
       if (it.depth() > maxDepth) {
         it.disable_recursion_pending();
         continue;

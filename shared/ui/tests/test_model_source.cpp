@@ -2,13 +2,18 @@
  * Fairy Tapes · shared UI — local model source: folder scan, filtering, name display (header-only, no VSTGUI).
  */
 
+#include "fairy_ui/model_scan.h"
 #include "fairy_ui/model_source.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <random>
 #include <string>
+#include <thread>
 
 using namespace FairyTapes::Ui;
 namespace fs = std::filesystem;
@@ -123,6 +128,77 @@ void test_scan_survives_symlink_loop() {
   CHECK(scanFolders({(t.root / "a").string(), (t.root / "b").string()}).size() == 2);
 }
 
+// A tree with many plain files (and a few models) in many folders: a scan of it takes a while.
+void bigTree(const fs::path& root, int dirs, int filesPerDir) {
+  for (int d = 0; d < dirs; ++d) {
+    const fs::path dir = root / ("d" + std::to_string(d));
+    fs::create_directories(dir);
+    for (int f = 0; f < filesPerDir; ++f) std::ofstream(dir / ("f" + std::to_string(f) + (f % 50 == 0 ? ".nam" : ".txt")));
+  }
+}
+
+// The scan asks whether it was cancelled at every directory entry: it stops at once and returns nothing.
+void test_scan_checks_cancel_per_entry() {
+  TempDir t;
+  bigTree(t.root, 20, 30);   // 620 entries, 20 models
+  int asked = 0;
+  const auto stopped = scanFolders({t.root.string()}, 5000, 8, [&] { return ++asked > 10; });
+  CHECK(stopped.empty());
+  CHECK(asked >= 11 && asked <= 12);   // stopped at the first "yes"
+  asked = 0;
+  const auto whole = scanFolders({t.root.string()}, 5000, 8, [&] { ++asked; return false; });
+  CHECK(whole.size() == 20);
+  CHECK(asked >= 620);   // once per entry at least
+  CHECK(scanFolders({t.root.string()}, 5000, 8, [] { return true; }).empty());
+}
+
+// A scan that finishes hands its result over once.
+void test_model_scan_result() {
+  TempDir t;
+  touch(t.root / "a.nam");
+  touch(t.root / "sub" / "b.nam");
+  {
+    ModelScan scan;
+    CHECK(!scan.take());
+    scan.start({t.root.string()});
+    std::optional<std::vector<ModelEntry>> got;
+    for (int i = 0; i < 500 && !got; ++i) {
+      got = scan.take();
+      if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(got && got->size() == 2);
+    CHECK(!scan.take());   // once
+  }
+  CHECK(ModelScan::liveThreads() == 0);
+}
+
+// Destroyed in the middle of a long scan (the editor or the browser closed, the host about to unload the module): the
+// destructor waits for the worker, which stops at the next entry, so it returns quickly and no scan thread is left running
+// module code. A new scan started over a running one replaces it the same way: never two at once.
+void test_model_scan_destroyed_mid_scan_leaves_no_thread() {
+  TempDir t;
+  bigTree(t.root, 200, 200);   // 40 000 files
+  using Clock = std::chrono::steady_clock;
+  for (int round = 0; round < 5; ++round) {
+    auto scan = std::make_unique<ModelScan>();
+    scan->start({t.root.string()});
+    CHECK(ModelScan::liveThreads() == 1);
+    const auto t0 = Clock::now();
+    scan.reset();
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    CHECK(ModelScan::liveThreads() == 0);
+    CHECK(ms < 250.0);
+  }
+  {
+    ModelScan scan;
+    for (int i = 0; i < 5; ++i) {
+      scan.start({t.root.string()});
+      CHECK(ModelScan::liveThreads() == 1);
+    }
+  }
+  CHECK(ModelScan::liveThreads() == 0);
+}
+
 void test_filter() {
   std::vector<ModelEntry> all = {{"Amp_clean.nam", "/m/Amp_clean.nam", "/m", 1}, {"Crunch_amp.nam", "/m/Crunch_amp.nam", "/m", 1},
                                  {"Boost_drive.nam", "/p/Boost_drive.nam", "/p", 1}};
@@ -177,6 +253,9 @@ int main() {
   test_scan_does_not_follow_directory_symlinks();
   test_scan_stops_at_limits();
   test_scan_survives_symlink_loop();
+  test_scan_checks_cancel_per_entry();
+  test_model_scan_result();
+  test_model_scan_destroyed_mid_scan_leaves_no_thread();
   test_filter();
   test_display_name();
   test_truncate_by_measured_width();
