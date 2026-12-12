@@ -1,5 +1,6 @@
 /** Fairy Tapes · shared UI — tape fonts as vector paths: glyph data, measuring, layout with variation, fitting (no VSTGUI).
- * Ported from The Stripper (src/the-stripper/tests/test_tape_font.cpp). Build target: fairy_ui_tape_font_tests. */
+ * Ported from The Stripper (src/the-stripper/tests/test_tape_font.cpp). The fonts are read from their data files
+ * (FAIRY_UI_FONTS_DIR = shared/ui/assets/fonts/). Build target: fairy_ui_tape_font_tests. */
 
 #include "fairy_ui/tape_font.h"
 
@@ -155,6 +156,8 @@ void test_fit_tape_line_never_exceeds_the_width() {
 } // namespace
 
 int main() {
+  CHECK(loadTapeFontsFromDirectory(FAIRY_UI_FONTS_DIR) == 3);
+  for (TapeFontId f : kFonts) CHECK(tapeFontLoaded(f));
   test_fonts_have_the_needed_glyphs();
   test_glyph_streams_are_well_formed();
   test_digit_height_normalisation();

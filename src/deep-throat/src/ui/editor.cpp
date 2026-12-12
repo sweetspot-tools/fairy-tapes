@@ -22,8 +22,11 @@
 #include "fairy_ui/controls.h"
 #include "fairy_ui/draw_util.h"
 #include "fairy_ui/knob_math.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
+#include "fairy_ui/recall_marks.h"
+#include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/sanitize.h"
 #include "fairy_ui/screw_view.h"
 #include "fairy_ui/silkscreen_view.h"
@@ -46,6 +49,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -56,6 +60,7 @@ using FairyTapes::Ui::BackContent;
 using FairyTapes::Ui::BackItemKind;
 using FairyTapes::Ui::BackView;
 using FairyTapes::Ui::ClipLed;
+using FairyTapes::Ui::LimitedTextEdit;
 using FairyTapes::Ui::MeterBar;
 using FairyTapes::Ui::MeterKind;
 using FairyTapes::Ui::NormalizedControl;
@@ -64,6 +69,8 @@ using FairyTapes::Ui::RackKnob;
 using FairyTapes::Ui::RackLed;
 using FairyTapes::Ui::RackLitChoice;
 using FairyTapes::Ui::RackToggle;
+using FairyTapes::Ui::RecallKnob;
+using FairyTapes::Ui::RecallMarksView;
 using FairyTapes::Ui::ScrewView;
 using FairyTapes::Ui::SilkscreenView;
 using FairyTapes::Ui::TapeAlign;
@@ -87,28 +94,20 @@ constexpr int32_t kTapeEditTag = 9000;    // + slot; outside the parameter ids
 constexpr CCoord kTapeEditMinWidth = 120, kTapeEditHeight = 24;
 constexpr uint32_t kBackWearSalt = 0x77u;   // the back's wear: another pattern from the same seed (the preview's 0x77)
 
-// The text field of a typed value or of a tape (The Stripper's pattern): Escape cancels, Enter or leaving the field
-// confirms.
-// CTextEdit itself would still report the typed text when Escape comes through the platform field.
-class ValueEdit : public CTextEdit {
-public:
-  using CTextEdit::CTextEdit;
-  bool cancelled = false;
-
-  void onKeyboardEvent(KeyboardEvent& event) override {
-    if (event.type == EventType::KeyDown && event.virt == VirtualKey::Escape) cancelled = true;
-    CTextEdit::onKeyboardEvent(event);
-  }
-
-protected:
-  ~ValueEdit() noexcept override = default;
-  void platformOnKeyboardEvent(KeyboardEvent& event) override {
-    if (event.type == EventType::KeyDown && event.virt == VirtualKey::Escape) cancelled = true;
-    CTextEdit::platformOnKeyboardEvent(event);
-  }
-};
+// A typed value has no character limit (as before); a tape's field stops at kTapeTextMaxChars while typing.
+constexpr std::size_t kNoCharLimit = std::numeric_limits<std::size_t>::max();
 
 CRect toCRect(const Rect& r) { return CRect(r.x, r.y, r.x + r.w, r.y + r.h); }
+
+bool sameRecall(const RecallMarks& a, const RecallMarks& b) { return a.valid == b.valid && a.values == b.values; }
+
+// The knobs of the layout, where their scales are: the recall marks view draws on them.
+std::vector<RecallKnob> recallKnobs() {
+  std::vector<RecallKnob> out;
+  for (const ControlSpec& c : kControls)
+    if (c.kind == Kind::Knob) out.push_back({static_cast<int>(c.id), knobCentreX(c), knobCentreY(c), c.capRadius});
+  return out;
+}
 
 constexpr uint32_t bit(ParamID id) { return 1u << id; }
 
@@ -203,6 +202,15 @@ void drawModesTab(CDrawContext* ctx, const CRect& area, int activeColumn) {
               kDimWhite);
 }
 
+// The user's preferences file; empty when the folder is unknown or the environment cannot be read.
+std::filesystem::path userPrefsFile() {
+  try {
+    return prefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
 bool dynamicTextInput(ParamID id) {
   return id == kMode || id == kEqAmount || id == kTone || id == kCompRatio || id == kCompDist || id == kCompHpf;
 }
@@ -211,10 +219,14 @@ bool dynamicTextInput(ParamID id) {
 
 Editor::Editor(Steinberg::Vst::EditController* controller)
 : VSTGUIEditor(controller), owner_(dynamic_cast<Controller*>(controller)) {
-  const PixelSize px = scaledEditorSize(scale_);
+  const PixelSize px = windowSize();
   setRect(Steinberg::ViewRect(0, 0, px.width, px.height));
   // Parameter dependents need the global update handler (VST3Editor creates it the same way).
   Steinberg::UpdateHandler::instance();
+  // The tape fonts' outlines are data files in the bundle's Resources (not in the binary): read them once, before any
+  // writing is laid out; without them the writing falls back to the system font.
+  FairyTapes::Ui::loadBundledTapeFonts();
+  loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
 }
 
 Editor::~Editor() {
@@ -232,7 +244,7 @@ Steinberg::tresult PLUGIN_API Editor::isPlatformTypeSupported(Steinberg::FIDStri
 
 Steinberg::tresult PLUGIN_API Editor::checkSizeConstraint(Steinberg::ViewRect* rect) {
   if (!rect) return Steinberg::kInvalidArgument;
-  const PixelSize px = scaledEditorSize(scale_);
+  const PixelSize px = windowSize();
   rect->right = rect->left + px.width;
   rect->bottom = rect->top + px.height;
   return Steinberg::kResultTrue;
@@ -245,16 +257,37 @@ Steinberg::tresult PLUGIN_API Editor::setContentScaleFactor(ScaleFactor factor) 
 #else
   const double s = sanitizeContentScale(factor);
   if (s == scale_) return Steinberg::kResultTrue;
-  scale_ = s;
-  const PixelSize px = scaledEditorSize(s);
-  Steinberg::ViewRect r(rect.left, rect.top, rect.left + px.width, rect.top + px.height);
-  setRect(r);   // getSize reports the scaled size even before the view is attached
-  if (frame) {
-    frame->setZoom(s);   // views keep their logical coordinates
-    if (plugFrame) plugFrame->resizeView(this, &r);   // the host answers with onSize
-  }
+  applyWindowSize(s, size_);   // a host that refuses leaves the window as it is
   return Steinberg::kResultTrue;
 #endif
+}
+
+bool Editor::applyWindowSize(double scale, EditorSize size) {
+  const double previousScale = scale_, previousZoom = FairyTapes::Ui::frameZoom(scale_, size_);
+  const EditorSize previousSize = size_;
+  const Steinberg::ViewRect previous = rect;
+  scale_ = scale;   // the host may ask for the size (checkSizeConstraint, getSize) while it answers: these are the new ones
+  size_ = size;
+  const PixelSize px = windowSize();
+  Steinberg::ViewRect r(rect.left, rect.top, rect.left + px.width, rect.top + px.height);
+  setRect(r);   // getSize reports the scaled size even before the view is attached
+  if (frame) frame->setZoom(FairyTapes::Ui::frameZoom(scale_, size_));   // views keep their logical coordinates
+  const bool changed = r.right != previous.right || r.bottom != previous.bottom;
+  if (changed && root_ && plugFrame && plugFrame->resizeView(this, &r) != Steinberg::kResultOk) {
+    // The host keeps its window: so do we (size, zoom and what getSize reports), and the caller keeps its preference.
+    scale_ = previousScale;
+    size_ = previousSize;
+    setRect(previous);
+    if (frame) frame->setZoom(previousZoom);
+    return false;
+  }
+  return true;   // shown: the host answers with onSize
+}
+
+void Editor::setSize(EditorSize size) {
+  prefs_.size = size;
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+  if (size != size_) applyWindowSize(scale_, size);   // refused: the window stays; the preference applies at the next open
 }
 
 bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
@@ -272,18 +305,15 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   config = &x11Config;
 #endif
 
-  // Appearance from the user preferences (missing or bad file: defaults); the seed comes from the instance decor.
-  std::filesystem::path prefsFile;
-  try {
-    prefsFile = prefsPath();
-  } catch (...) {
-  }
-  loadAppearance(prefsFile);
+  // Appearance from the user preferences again (missing or bad file: defaults; SIZE stays as made); the seed comes from
+  // the instance decor.
+  reloadAppearanceOnOpen();
 
   frame = new CFrame(CRect(0, 0, kWidth, kHeight), this);
   frame->setBackgroundColor(kFrameBackground);
   createSides(frame);
-  if (scale_ != 1.0) frame->setZoom(scale_);   // VSTGUIEditor::attached then reports the scaled size
+  const double zoom = FairyTapes::Ui::frameZoom(scale_, size_);
+  if (zoom != 1.0) frame->setZoom(zoom);   // VSTGUIEditor::attached then reports the scaled size
   if (!frame->open(parent, platformType, config)) {
     close();
     return false;
@@ -321,6 +351,7 @@ void Editor::resetViewPointers() {
   readouts_ = nullptr;
   lamp_ = nullptr;
   wear_ = nullptr;
+  recallView_ = nullptr;
   tapes_.clear();
   screws_.fill(nullptr);
   controls_.fill(nullptr);
@@ -343,7 +374,7 @@ void Editor::createSides(CViewContainer* host) {
   createViews(front_);
   host->addView(front_);
   buildBack(host);
-  flip_ = FairyTapes::Ui::PanelFlip(host, front_, back_, scale_);
+  flip_ = FairyTapes::Ui::PanelFlip(host, front_, back_, FairyTapes::Ui::frameZoom(scale_, size_));   // snapshots at the window's zoom
 }
 
 void Editor::createViews(CViewContainer* parent) {
@@ -381,6 +412,9 @@ void Editor::createViews(CViewContainer* parent) {
   // 4-6: wear, paper tapes, screws (inserted under the SCOPE); then the SCOPE, under the controls (it never overlaps one).
   wear_ = new WearView(all, wearMarks(seed_, wearLevel_));
   parent->addView(wear_);
+  recallView_ = new RecallMarksView(all, recallKnobs(), seed_);   // the pen marks: over the wear, below tapes and controls
+  parent->addView(recallView_);
+  applyNotesLayer();
   scope_ = new ScopeView(toCRect(kScopeRect));
   parent->addView(scope_);
   placeScrews();    // inserted before the SCOPE
@@ -396,6 +430,12 @@ void Editor::createViews(CViewContainer* parent) {
       auto* knob = new RackKnob(rect, this, tag, spec.capRadius, &skin_);
       const ParamID id = spec.id;
       knob->onValueClick = [this, id] { editValue(id); };
+      knob->altDoubleClickTarget = [this, id](float& value) {   // Alt/Ctrl + double click: back to the mark, if it shows
+        double target = 0.0;
+        if (!recall_.target(id, currentNorm(id), target)) return false;   // no mark showing: the plain double click
+        value = static_cast<float>(target);
+        return true;
+      };
       control = knob;
       break;
     }
@@ -413,6 +453,7 @@ void Editor::createViews(CViewContainer* parent) {
     parent->addView(control);
     controls_[spec.id] = control;
   }
+  applyControlWear();   // grain and wear of the caps and faces
 
   // LEVEL: the LED rows and the clip LEDs; a click on a clip LED clears both.
   for (int i = 0; i < kMeterRowCount; ++i) {
@@ -438,7 +479,11 @@ void Editor::createViews(CViewContainer* parent) {
   backLink_->onClick = [this] { startFlip(true); };
   parent->addView(backLink_);
 
+  // Displays start stale: only a display value written from now on (processing running) shows; no flash of old ones.
+  if (owner_) displayBeat_ = owner_->displayBeat();
+  displayIdleRuns_ = owner_ ? kDisplayStaleRuns : 0;   // no beat to watch without Deep Throat's controller
   watchParameters();   // every control, value, text and dimming from the controller
+  updateRecallMarks();
 }
 
 // One click clears both clip LEDs: the hidden writable trigger goes to the processor, which clears the flags and answers
@@ -454,22 +499,35 @@ void Editor::clearClips() {
 // The display values (neutral until the host forwards the processor's output): one SCOPE point, the LEVEL rows with their
 // peak hold, the clip LEDs and the BREATH lamp. Read on every timer run: the processor writes them every 16 ms.
 // As the preview: a breath (lamp, scope band) shows only with Breath IN on and no Bypass (the engine reports the raw
-// detector), and the GR row is empty under Bypass (Comp IN off already reads 0 from the engine).
+// detector), the Rider gain line rests on 0 dB under Bypass or with RIDER IN off (the engine keeps riding under Bypass),
+// and the GR row is empty under Bypass (Comp IN off already reads 0 from the engine).
 void Editor::updateDisplays() {
   auto* ctl = getController();
-  const bool breathShown = !dim_.bypass && !moduleOut(Module::Breath, dim_);
+  // Processing stopped (no display value from the host for kDisplayStaleRuns runs): neutral values, not the last ones.
+  if (owner_) {
+    const uint32_t beat = owner_->displayBeat();
+    if (beat != displayBeat_) {
+      displayBeat_ = beat;
+      displayIdleRuns_ = 0;
+    } else if (displayIdleRuns_ < kDisplayStaleRuns) {
+      ++displayIdleRuns_;
+    }
+  }
+  const bool live = displayIdleRuns_ < kDisplayStaleRuns;
+  const bool breathShown = live && !dim_.bypass && !moduleOut(Module::Breath, dim_);
+  const bool riderShown = live && !dim_.bypass && !moduleOut(Module::Rider, dim_);   // else the line rests on 0 dB
   ScopePoint p;
-  p.voice = static_cast<float>(displayNorm(ctl, kDispVoice, 0.0));
-  p.rider = static_cast<float>(displayNorm(ctl, kDispRider, 0.5));
+  p.voice = live ? static_cast<float>(displayNorm(ctl, kDispVoice, 0.0)) : 0.f;
+  p.rider = riderShown ? static_cast<float>(displayNorm(ctl, kDispRider, 0.5)) : 0.5f;
   p.breath = breathShown ? static_cast<float>(displayNorm(ctl, kDispBreath, 0.0)) : 0.f;
   if (scope_) scope_->push(p);
   for (int i = 0; i < kMeterRowCount; ++i) {
     const MeterRow& row = kMeterRows[i];
-    const double v = row.gainReduction && dim_.bypass ? 0.0 : displayNorm(ctl, row.id, 0.0);
-    if (MeterBar* bar = bars_[static_cast<std::size_t>(i)]) bar->setLevel(v, kTimerSeconds);
+    const double v = !live || (row.gainReduction && dim_.bypass) ? 0.0 : displayNorm(ctl, row.id, 0.0);
+    if (MeterBar* bar = bars_[static_cast<std::size_t>(i)]) bar->setLevel(v, kTimerSeconds);   // the held peak falls
   }
   for (int i = 0; i < kClipCount; ++i)
-    if (ClipLed* clip = clips_[static_cast<std::size_t>(i)]) clip->setLit(displayNorm(ctl, kClips[i].id, 0.0) >= 0.5);
+    if (ClipLed* clip = clips_[static_cast<std::size_t>(i)]) clip->setLit(live && displayNorm(ctl, kClips[i].id, 0.0) >= 0.5);
   if (lamp_) lamp_->setLampLit(p.breath > 0.5f);
 }
 
@@ -544,6 +602,7 @@ void Editor::syncFromController(ParamID id) {
 
 void Editor::applySideEffects(ParamID id, double norm) {
   if (silk_ && isKnobParam(id)) silk_->setValueText(static_cast<int>(id), formatKnobValue(id, norm));
+  if (recallView_ && isKnobParam(id)) recallView_->setValues(static_cast<int>(id), norm, recall_.value(id));
   const bool on = norm >= 0.5;
   if (id == kBypass) {
     dim_.bypass = on;
@@ -568,7 +627,7 @@ void Editor::refreshDynamicTexts() {
   if (silk_) {
     silk_->setTag(kTagModeName, modeTagLine1(m));
     silk_->setTag(kTagModeInfo, modeTagLine2(m));
-    silk_->setTag(kTagBreath, detectorTag(m));
+    silk_->setTag(kTagBreath, detectorTag(m, latency_));
     silk_->setTag(kTagDeEss, deEssNote(m));
     silk_->setValueText(kCompRatio, ratioText(compRatioChoiceFromNorm(controllerNorm(ctl, kCompRatio)), m));
     silk_->setValueText(kCompDist, distText(compDistChoiceFromNorm(controllerNorm(ctl, kCompDist)), m));
@@ -581,6 +640,7 @@ void Editor::refreshDynamicTexts() {
     readouts_->setText(ReadoutId::ToneMud, toneGainText(m, 0, tone));
     readouts_->setText(ReadoutId::TonePresence, toneGainText(m, 1, tone));
     readouts_->setText(ReadoutId::ToneAir, toneGainText(m, 2, tone));
+    readouts_->setText(ReadoutId::LiveDetector, liveDetectorText(latency_));
   }
 }
 
@@ -597,7 +657,7 @@ void Editor::refreshDimming() {
   }
   auto partDimmed = [this](Module m) { return dim_.bypass || moduleOut(m, dim_); };
   if (readouts_)
-    for (const Readout& r : kReadouts) readouts_->setDimmed(r.id, partDimmed(r.module));
+    for (const Readout& r : kReadouts) readouts_->setDimmed(r.id, r.module != Module::None && partDimmed(r.module));   // MODE never
   if (lamp_) lamp_->setLampDimmed(partDimmed(Module::Breath));
   if (silk_)
     for (const TagSpec& t : kTags) silk_->setTagDimmed(t.tag.key, t.module != Module::None && partDimmed(t.module));   // MODE tags never
@@ -615,7 +675,8 @@ void Editor::editValue(ParamID id) {
   if (!knob) return;
   CRect area = knob->valueArea();
   area.inset(-4, -2);
-  auto* edit = new ValueEdit(area, this, kValueEditTag, editFieldText(id, controllerNorm(getController(), id)).c_str());
+  auto* edit = new LimitedTextEdit(area, this, kValueEditTag, editFieldText(id, controllerNorm(getController(), id)).c_str(),
+                                   kNoCharLimit);
   edit->setFont(makeOwned<CFontDesc>("Arial", 12, kBoldFace));
   edit->setFontColor(FairyTapes::Ui::kAmber);
   edit->setBackColor(CColor(0x05, 0x05, 0x05));
@@ -630,7 +691,7 @@ void Editor::editValue(ParamID id) {
 void Editor::closeValueEdit(bool confirm) {
   if (!valueEdit_) return;
   CTextEdit* edit = valueEdit_;
-  if (!confirm) static_cast<ValueEdit*>(edit)->cancelled = true;
+  if (!confirm) static_cast<LimitedTextEdit*>(edit)->cancel();
   if (frame && frame->getFocusView() == edit) frame->setFocusView(nullptr);   // the field reports unless cancelled
   valueEdit_ = nullptr;
   valueEditId_ = kNumParams;
@@ -654,19 +715,29 @@ void Editor::commitTypedValue(ParamID id, const std::string& typed) {
 }
 
 // ---- Appearance and instance decor: wear, paper tapes, screws ------------------------------------------------------
-void Editor::loadAppearance(const std::filesystem::path& file) {
+void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
   Prefs p;
   try {
     if (!file.empty()) p = loadPrefs(file);
   } catch (...) {
     p = Prefs{};
   }
+  const EditorSize sizeChoice = prefs_.size;
   prefsFile_ = file;
-  prefs_ = p;   // the fields the editor does not show (notes) are kept for the next save
+  prefs_ = p;
+  if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
   setWearLevel(p.wear);
   setTapeFont(p.tapeFont);
   setValuesFont(p.handwrittenValues);
+  applyNotesLayer();
+  if (withSize) applyWindowSize(scale_, p.size);
+  if (back_) {
+    back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+    back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
+  }
 }
+
+void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
 
 const std::vector<WearMark>& Editor::wearMarks(uint32_t seed, WearLevel level) {
   if (!marksValid_ || seed != marksSeed_ || level != marksLevel_) {
@@ -686,6 +757,12 @@ void Editor::refreshDecor() {
   decorKnown_ = true;
   const bool textsChanged = d.tapeTexts != tapeTexts_;
   tapeTexts_ = d.tapeTexts;
+  if (d.behaviour.latency != latency_) applyLatency(d.behaviour.latency);   // state recall, undo, another editor
+  if (d.behaviour.recallMode != recallMode_) applyRecallMode(d.behaviour.recallMode);
+  if (!sameRecall(d.recall, recall_)) {   // a project load, MARK NOW, undo
+    recall_ = d.recall;
+    updateRecallMarks();
+  }
   for (int i = 0; i < kNumScrewViews; ++i) screwAngles_[static_cast<std::size_t>(i)] = d.screwAngles[i];
   if (d.seed != 0 && d.seed != seed_) {
     seed_ = d.seed;
@@ -722,7 +799,26 @@ void Editor::setValuesFont(bool handwritten) {
   applyHandwriting();
 }
 
+// Wear of the knobs and buttons (caps and faces, with their grain), from a per-control seed, at the panel's level (as
+// Pillow Talk and Happy Ending): without it the controls show neither grain nor wear (DESIGN_SYSTEM "Materiale e texture").
+void Editor::applyControlWear() {
+  if (recallView_) recallView_->setSeed(seed_);   // the wobble of the pen follows the instance
+  const double amount = seed_ == 0 ? 0.0 : FairyTapes::Ui::wearAmount(wearLevel_);
+  for (std::size_t id = 0; id < controls_.size(); ++id) {
+    NormalizedControl* control = controls_[id];
+    if (!control) continue;
+    const uint32_t seed = seed_ ^ static_cast<uint32_t>(id * 2654435761u);
+    if (auto* k = dynamic_cast<RackKnob*>(control)) k->setWear(seed, amount);
+    else if (auto* t = dynamic_cast<RackToggle*>(control)) t->setWear(seed, amount);
+    else if (auto* c = dynamic_cast<RackCycle*>(control)) c->setWear(seed, amount);
+    else if (auto* l = dynamic_cast<RackLitChoice*>(control)) l->setWear(seed, amount);
+    else continue;
+    control->invalid();
+  }
+}
+
 void Editor::applyWear() {
+  applyControlWear();
   if (wear_) wear_->setMarks(wearMarks(seed_, wearLevel_));
   applyBackWear();
   rebuildTapes();
@@ -774,7 +870,9 @@ void Editor::editTape(TapeView* tape) {
   box = CRect(c.x - w / 2, c.y - kTapeEditHeight / 2, c.x + w / 2, c.y + kTapeEditHeight / 2);
   if (box.left < 0) box.offset(-box.left, 0);   // stays in the window
   if (box.right > kWidth) box.offset(kWidth - box.right, 0);
-  auto* edit = new ValueEdit(box, this, kTapeEditTag + tape->slot(), tape->text().c_str());
+  // The field stops at the tape's limit while typing (what is confirmed is sanitised again by withTapeText).
+  auto* edit = new LimitedTextEdit(box, this, kTapeEditTag + tape->slot(), tape->text().c_str(),
+                                   FairyTapes::Ui::kTapeTextMaxChars);
   edit->setFont(makeOwned<CFontDesc>("Arial", 13, kBoldFace));
   edit->setFontColor(CColor(0x2b, 0x26, 0x20));
   edit->setBackColor(CColor(0xd9, 0xcf, 0xa6));
@@ -801,10 +899,10 @@ void Editor::commitTapeText(int slot, const std::string& typed) {
 void Editor::closeTapeEdit(bool confirm) {
   if (!tapeEdit_) return;
   CTextEdit* edit = tapeEdit_;
-  if (!confirm) static_cast<ValueEdit*>(edit)->cancelled = true;
+  if (!confirm) static_cast<LimitedTextEdit*>(edit)->cancel();
   if (frame && frame->getFocusView() == edit) {
     frame->setFocusView(nullptr);   // the field reports unless cancelled
-  } else if (confirm && !tapeEditReported_ && !static_cast<ValueEdit*>(edit)->cancelled) {
+  } else if (confirm && !tapeEditReported_ && !static_cast<LimitedTextEdit*>(edit)->cancelled()) {
     commitTapeText(tapeEditSlot_, edit->getText().getString());   // no focus to lose (no window yet): confirmed here
   }
   tapeEdit_ = nullptr;
@@ -848,12 +946,12 @@ void Editor::screwTurned(int index, double shownDeg) {
 void Editor::valueChanged(CControl* control) {
   if (!control) return;
   if (control == valueEdit_) {   // a typed value: read unless Escape was pressed
-    if (!static_cast<ValueEdit*>(valueEdit_)->cancelled) commitTypedValue(valueEditId_, valueEdit_->getText().getString());
+    if (!static_cast<LimitedTextEdit*>(valueEdit_)->cancelled()) commitTypedValue(valueEditId_, valueEdit_->getText().getString());
     return;
   }
   if (control == tapeEdit_) {   // the writing on a tape: stored unless Escape was pressed
     tapeEditReported_ = true;
-    if (!static_cast<ValueEdit*>(tapeEdit_)->cancelled) commitTapeText(tapeEditSlot_, tapeEdit_->getText().getString());
+    if (!static_cast<LimitedTextEdit*>(tapeEdit_)->cancelled()) commitTapeText(tapeEditSlot_, tapeEdit_->getText().getString());
     return;
   }
   const auto tag = control->getTag();
@@ -879,10 +977,14 @@ void Editor::controlEndEdit(CControl* control) {
 // ---- The back of the panel ------------------------------------------------------------------------------------------
 void Editor::buildBack(CViewContainer* host) {
   if (!host) return;
-  BackContent content = backContent(prefs_);
+  Behaviour behaviour;
+  behaviour.latency = latency_;
+  behaviour.recallMode = recallMode_;
+  BackContent content = backContent(prefs_, behaviour);
   for (auto& item : content.items) {
     if (item.kind == BackItemKind::Button) {
-      item.onPress = [this] { reroll(); };
+      if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
+      else item.onPress = [this] { reroll(); };
     } else {
       const int key = item.key;
       item.onChange = [this, key](int index) { changeSetting(key, index); };
@@ -899,6 +1001,53 @@ void Editor::buildBack(CViewContainer* host) {
   applyBackWear();
 }
 
+void Editor::applyLatency(LatencyMode latency) {
+  latency_ = latency;
+  Behaviour b;
+  b.latency = latency;
+  if (back_) back_->setSelected(kSetLatency, selectedFor(kSetLatency, prefs_, b));
+  refreshDynamicTexts();   // the BREATH tag and the LIVE text in MODE (no views yet: nothing to do)
+}
+
+void Editor::applyRecallMode(uint32_t mode) {
+  Behaviour b;
+  b.recallMode = mode;
+  recallMode_ = static_cast<uint32_t>(selectedFor(kSetRecallMode, prefs_, b));   // an unknown index reads as Auto
+  if (back_) back_->setSelected(kSetRecallMode, static_cast<int>(recallMode_));
+}
+
+// ---- Recall marks (shared fairy_ui/recall_marks.h; The Stripper's rules) --------------------------------------------
+double Editor::currentNorm(ParamID id) const { return controllerNorm(getController(), id); }
+
+// MARK NOW: the marks are the current values, kept in the instance decor (saved with the project, sent to the processor).
+void Editor::markRecallNow() {
+  double cur[kNumParams];
+  for (ParamID id = 0; id < kNumParams; ++id) cur[id] = currentNorm(id);
+  recall_.markNow(cur);
+  if (owner_) {
+    Decor d = owner_->decor();
+    d.recall = recall_;
+    owner_->editDecor(d);
+    decorRevision_ = owner_->decorRevision();
+  }
+  updateRecallMarks();
+}
+
+// The pen marks: the current value of every knob against its mark.
+void Editor::updateRecallMarks() {
+  if (!recallView_) return;
+  recallView_->setMarksExist(recall_.valid);
+  for (const RecallKnob& k : recallView_->knobs()) {
+    const auto id = static_cast<ParamID>(k.id);
+    recallView_->setValues(k.id, currentNorm(id), recall_.value(id));
+  }
+}
+
+// NOTES LAYER (a preference): the recall marks are the notes layer of Deep Throat.
+void Editor::applyNotesLayer() {
+  if (recallView_ && recallView_->isVisible() != prefs_.notes) recallView_->setVisible(prefs_.notes);
+}
+
 void Editor::applyBackWear() {
   if (back_) back_->setWear(FairyTapes::Ui::generateWear(seed_ ^ kBackWearSalt, wearLevel_, kWidth, kHeight));
 }
@@ -911,6 +1060,21 @@ void Editor::startFlip(bool toBack) {
 }
 
 void Editor::changeSetting(int key, int index) {
+  Behaviour b;
+  b.latency = latency_;
+  b.recallMode = recallMode_;
+  if (applyBehaviourSetting(key, index, b)) {
+    if (b.latency == latency_ && b.recallMode == recallMode_) return;   // the same choice again: nothing to save or restart
+    if (owner_) {   // saved with the project, sent to the processor; a new LATENCY: the controller asks for the restart
+      Decor d = owner_->decor();
+      d.behaviour = b;
+      owner_->editDecor(d);
+      decorRevision_ = owner_->decorRevision();
+    }
+    if (b.latency != latency_) applyLatency(b.latency);
+    applyRecallMode(b.recallMode);
+    return;
+  }
   Prefs p = prefs_;
   if (!applySetting(key, index, p)) return;
   if (!prefsFile_.empty()) {
@@ -923,6 +1087,9 @@ void Editor::changeSetting(int key, int index) {
   setWearLevel(p.wear);
   setTapeFont(p.tapeFont);
   setValuesFont(p.handwrittenValues);
+  applyNotesLayer();
+  if (key == kSetNotes && back_) back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
+  if (key == kSetSize) setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
 }
 
 } // namespace FairyTapes::DeepThroat::Ui

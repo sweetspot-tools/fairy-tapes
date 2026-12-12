@@ -13,6 +13,7 @@
 #include "dsp/tape_saturation.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -177,9 +178,8 @@ void test_eqTypeFromStripMode() {
 // ---------------------------------------------------------------------------
 
 void test_kNumParams_count() {
-  // 33 up to kDriveAmount (state v7), plus kLimiterPound and kGateThreshold (v8), kDriveNamOn (v9) and the TAPE
-  // switch and amount (v12) appended after it
-  ASSERT_TRUE(kNumParams == 38);
+  ASSERT_TRUE(kNumParams == 39);
+  ASSERT_TRUE(kNumParamsV12 == 38);
   ASSERT_TRUE(kNumParamsV11 == 36);
   ASSERT_TRUE(kNumParamsV8 == 35);
   ASSERT_TRUE(kNumParamsV7 == 33);
@@ -199,8 +199,9 @@ void test_param_enum_ordering() {
   ASSERT_TRUE(kCompressorMode == 14);
   ASSERT_TRUE(kEqHPFFreq == 15);
   ASSERT_TRUE(kEqSaturation == 31);
-  ASSERT_TRUE(kDriveAmount == kNumParams - 6);   // kLimiterPound, kGateThreshold, kDriveNamOn and the two TAPE params come after it
+  ASSERT_TRUE(kDriveAmount == 32);
   ASSERT_TRUE(kDriveTapeOn == 36 && kDriveTapeAmount == 37);
+  ASSERT_TRUE(kCompressTransient == 38);
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +256,197 @@ void test_fourkeq_passthrough_flat() {
   // With flat gains and no filters, output should be close to input (impulse passes through)
   ASSERT_APPROX_EPS(left[0], 1.0f, 0.05f);
   ASSERT_APPROX_EPS(right[0], 1.0f, 0.05f);
+}
+
+std::complex<double> fourkImpulseResponse(double sampleRate, const DSP::FourKEQParams& params, double frequency) {
+  // The nearly open LPF has a long, low-level tail close to Nyquist.
+  constexpr int length = 65536;
+  DSP::FourKEQ eq;
+  eq.prepare(sampleRate, length);
+  std::vector<float> left(length, 0.f), right(length, 0.f);
+  left[0] = right[0] = 1.f;
+  eq.process(left.data(), right.data(), length, params);
+
+  constexpr double twoPi = 6.283185307179586;
+  double real = 0.0, imag = 0.0;
+  for (int i = 0; i < length; ++i) {
+    const double phase = twoPi * frequency * i / sampleRate;
+    real += left[i] * std::cos(phase);
+    imag -= left[i] * std::sin(phase);
+  }
+  return {real, imag};
+}
+
+double fourkImpulseGainDb(double sampleRate, const DSP::FourKEQParams& params, double frequency) {
+  return 20.0 * std::log10(std::abs(fourkImpulseResponse(sampleRate, params, frequency)));
+}
+
+double fourkHighShelfGainDb(double sampleRate, float corner, float gain, double frequency) {
+  DSP::FourKEQParams params;
+  params.hfFreq = corner;
+  params.hfGain = gain;
+  return fourkImpulseGainDb(sampleRate, params, frequency);
+}
+
+void test_fourkeq_lpf_cutoff_is_continuous() {
+  DSP::FourKEQParams params;
+  params.bandsEnabled = false;
+  params.lpfEnabled = true;
+  for (const bool black : {false, true}) {
+    params.eqTypeBlack = black;
+    const double expectedGain = black ? -1.938 : -3.012;
+    for (const double sampleRate : {44100.0, 48000.0}) {
+      const auto pivot = static_cast<float>(sampleRate * 0.3);
+      for (const float offset : {-1.f, 1.f}) {
+        params.lpfFreq = pivot + offset;
+        ASSERT_APPROX_EPS(fourkImpulseGainDb(sampleRate, params, pivot), expectedGain, 0.01);
+      }
+    }
+    params.lpfFreq = 16000.f;
+    for (const double sampleRate : {44100.0, 48000.0, 96000.0})
+      ASSERT_APPROX_EPS(fourkImpulseGainDb(sampleRate, params, 16000), expectedGain, 0.01);
+  }
+}
+
+void test_fourkeq_lpf_opens_progressively() {
+  DSP::FourKEQParams params;
+  params.bandsEnabled = false;
+  params.lpfEnabled = true;
+  params.lpfFreq = 18000.f;
+  const double startDb = fourkImpulseGainDb(96000, params, 18000);
+  ASSERT_APPROX_EPS(startDb, -3.012, 0.01);
+  params.lpfFreq = 19000.f;
+  const double middleDb = fourkImpulseGainDb(96000, params, 18000);
+  ASSERT_APPROX_EPS(middleDb, -0.93, 0.04);
+  params.lpfFreq = 19999.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(96000, params, 18000), 0.0, 0.01);
+
+  // At low sample rates the dial can go beyond Nyquist. The response
+  // should still open progressively, including above the rate's Nyquist.
+  params.lpfFreq = 17000.f;
+  ASSERT_TRUE(fourkImpulseGainDb(32000, params, 15900) < -3.0);
+  params.lpfFreq = 19999.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(32000, params, 15900), 0.0, 0.01);
+}
+
+void test_fourkeq_lpf_at_max_is_transparent_and_leaves_no_tail() {
+  constexpr int length = 64;
+  DSP::FourKEQParams params;
+  params.bandsEnabled = false;
+  params.lpfEnabled = true;
+  for (const bool black : {false, true}) {
+    params.eqTypeBlack = black;
+    for (const double sampleRate : {8000.0, 32000.0, 44100.0, 48000.0, 96000.0, 192000.0}) {
+      DSP::FourKEQ eq;
+      eq.prepare(sampleRate, length);
+      params.lpfFreq = 3000.f;
+      std::vector<float> left(length, 0.f), right(length, 0.f);
+      left.back() = 0.8f;
+      right.back() = -0.5f;
+      eq.process(left.data(), right.data(), length, params);
+
+      params.lpfFreq = 20000.f;
+      const std::vector<float> directL(length, 0.25f), directR(length, -0.5f);
+      left = directL;
+      right = directR;
+      eq.process(left.data(), right.data(), length, params);
+      ASSERT_TRUE(left == directL && right == directR);
+
+      params.lpfFreq = 3000.f;
+      const std::vector<float> silence(length, 0.f);
+      left = right = silence;
+      eq.process(left.data(), right.data(), length, params);
+      ASSERT_TRUE(left == silence && right == silence);
+    }
+  }
+}
+
+void test_brown_high_shelf_frequency_is_continuous() {
+  // The old piecewise warping moved the shelf back by 958 Hz across these adjacent settings.
+  const double below = fourkHighShelfGainDb(48000, 11999.f, 12.f, 12000);
+  const double above = fourkHighShelfGainDb(48000, 12001.f, 12.f, 12000);
+  ASSERT_APPROX_EPS(below, above, 0.01);
+}
+
+void test_brown_high_shelf_tracks_approved_curve_across_sample_rates() {
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 12.f, 2000), 2.32, 0.12);
+  for (const double sampleRate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+    ASSERT_APPROX_EPS(fourkHighShelfGainDb(sampleRate, 16000.f, 12.f, 4328), 6.0, 0.10);
+    ASSERT_APPROX_EPS(fourkHighShelfGainDb(sampleRate, 16000.f, 12.f, 16000), 10.91, 0.15);
+  }
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, -12.f, 16000), -10.91, 0.10);
+}
+
+void test_brown_high_shelf_transition_moves_with_gain_and_frequency() {
+  const double halfBoostAtTop = fourkHighShelfGainDb(48000, 16000.f, 12.f, 4328);
+  const double halfBoostAtEightK = fourkHighShelfGainDb(48000, 8000.f, 12.f, 2164);
+  ASSERT_APPROX_EPS(halfBoostAtEightK, halfBoostAtTop, 0.05);
+
+  // With less boost the shelf crosses its half-gain level at a higher frequency.
+  ASSERT_TRUE(fourkHighShelfGainDb(48000, 16000.f, 6.f, 4328) < 2.7);
+  ASSERT_APPROX_EPS(fourkHighShelfGainDb(48000, 16000.f, 6.f, 5400), 3.0, 0.10);
+}
+
+void test_brown_low_shelf_tracks_approved_gain_and_phase() {
+  constexpr double radiansToDegrees = 57.29577951308232;
+  DSP::FourKEQParams params;
+  params.lfFreq = 100.f;
+  for (const double sampleRate : {44100.0, 48000.0, 96000.0}) {
+    params.lfGain = 0.f;
+    const auto flat = fourkImpulseResponse(sampleRate, params, 200);
+    for (const float sign : {-1.f, 1.f}) {
+      params.lfGain = 3.f * sign;
+      const auto small = fourkImpulseResponse(sampleRate, params, 200) / flat;
+      ASSERT_APPROX_EPS(20.0 * std::log10(std::abs(small)), 0.72 * sign, 0.05);
+
+      params.lfGain = 6.f * sign;
+      const auto moderate = fourkImpulseResponse(sampleRate, params, 200) / flat;
+      ASSERT_APPROX_EPS(20.0 * std::log10(std::abs(moderate)), 1.76 * sign, 0.05);
+      ASSERT_APPROX_EPS(std::arg(moderate) * radiansToDegrees, -17.68 * sign, 0.50);
+    }
+  }
+}
+
+void test_brown_low_shelf_transition_moves_with_gain_and_frequency() {
+  DSP::FourKEQParams params;
+  params.lfFreq = 100.f;
+  params.lfGain = 6.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(48000, params, 127), 3.0, 0.05);
+  params.lfGain = 12.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(48000, params, 163), 6.0, 0.07);
+  params.lfFreq = 200.f;
+  ASSERT_APPROX_EPS(fourkImpulseGainDb(48000, params, 326), 6.0, 0.07);
+}
+
+// A sample-rate change re-designs every filter at the new rate on the next block, with the same parameters (the host can
+// change the rate mid-session: prepare is called again, no parameter moves). Compared with a fresh instance at the new rate.
+void test_fourkeq_new_sample_rate_redesigns_the_filters() {
+  DSP::FourKEQParams p;
+  p.hpfEnabled = true;
+  p.hpfFreq = 200.0f;
+  p.lpfEnabled = true;
+  p.lpfFreq = 5000.0f;
+  p.lmGain = 6.0f;
+  p.lmFreq = 1000.0f;
+  p.eqTypeBlack = true;
+  constexpr int N = 4096;
+  auto impulse = [&](DSP::FourKEQ& eq) {
+    std::vector<float> l(N, 0.0f), r(N, 0.0f);
+    l[0] = r[0] = 1.0f;
+    eq.process(l.data(), r.data(), N, p);
+    return l;
+  };
+  DSP::FourKEQ moved;
+  moved.prepare(44100.0, N);
+  impulse(moved);            // coefficients designed at 44.1 kHz
+  moved.prepare(96000.0, N);
+  moved.reset();             // same state as a fresh instance: only the coefficients can differ
+  DSP::FourKEQ fresh;
+  fresh.prepare(96000.0, N);
+  const auto a = impulse(moved), b = impulse(fresh);
+  double worst = 0.0;
+  for (int i = 0; i < N; ++i) worst = std::max(worst, static_cast<double>(std::fabs(a[i] - b[i])));
+  ASSERT_TRUE(worst < 1e-6);
 }
 
 void test_fourkeq_brown_vs_black_differ() {
@@ -536,6 +728,50 @@ void test_blockparty_ironbar_clip() {
 // ---------------------------------------------------------------------------
 // 10. DeNoise Gate/Expander DSP
 // ---------------------------------------------------------------------------
+
+// The Threshold text (host and editor) says where DeNoise really closes (2026-11-02, spec 11): the DSP threshold is (v/4)^4 in
+// amplitude, so the scale runs from -inf (v = 0) to about -48 dBFS (v = 1); before, the text said -72 + 72 v dB.
+void test_gate_threshold_text_matches_the_dsp() {
+  ASSERT_TRUE(gateThresholdText(1.0) == "-48 dB");
+  ASSERT_TRUE(gateThresholdText(0.5) == "-72 dB");
+  ASSERT_TRUE(gateThresholdText(0.0) == "-inf dB");
+  ASSERT_TRUE(std::isinf(gateThresholdDb(0.0)) && gateThresholdDb(0.0) < 0.0);
+  ASSERT_APPROX_EPS(gateThresholdDb(1.0), -48.16, 0.01);
+  for (double v : {0.05, 0.25, 0.5, 0.75, 1.0}) {
+    const double dspAmplitude = std::pow(v * 0.25, 4.0);   // DeNoise::process: topThresh = pow(threshold * 0.25, 4)
+    ASSERT_APPROX_EPS(gateThresholdDb(v), 20.0 * std::log10(dspAmplitude), 1e-9);
+  }
+  // rising with the knob, as the bisection of the typed values needs
+  for (int i = 1; i <= 100; ++i)
+    ASSERT_TRUE(gateThresholdDb(i / 100.0) > gateThresholdDb((i - 1) / 100.0));
+}
+
+// The EQ's IN off leaves the filters alone (2026-11-02): bands at any gain do nothing, the HPF still cuts.
+void test_fourkeq_filters_only_with_the_bands_out() {
+  DSP::FourKEQ eq;
+  eq.prepare(48000.0, 512);
+  DSP::FourKEQParams p;
+  p.hpfEnabled = true; p.hpfFreq = 20.0f; p.lpfEnabled = true; p.lpfFreq = 20000.0f;
+  p.lfGain = 20.0f; p.lfFreq = 400.0f; p.eqTypeBlack = false;   // a +20 dB low shelf and the Brown phase shift
+  p.bandsEnabled = false;
+  constexpr int N = 4800;
+  std::vector<float> l(N), r(N);
+  for (int i = 0; i < N; ++i) l[i] = r[i] = 0.25f * std::sin(2.0f * 3.14159265f * 200.0f * i / 48000.0f);
+  std::vector<float> in(l);
+  eq.process(l.data(), r.data(), N, p);
+  double e_in = 0, e_out = 0;
+  for (int i = N / 2; i < N; ++i) { e_in += in[i] * in[i]; e_out += l[i] * l[i]; }
+  ASSERT_APPROX_EPS(10.0 * std::log10(e_out / e_in), 0.0, 0.3);   // no +20 dB shelf: only the filters (flat at 200 Hz)
+  // the same with the HPF at its top (500 Hz): 200 Hz is cut
+  DSP::FourKEQ eq2;
+  eq2.prepare(48000.0, 512);
+  p.hpfFreq = 500.0f;
+  for (int i = 0; i < N; ++i) l[i] = r[i] = in[i];
+  eq2.process(l.data(), r.data(), N, p);
+  e_out = 0;
+  for (int i = N / 2; i < N; ++i) e_out += l[i] * l[i];
+  ASSERT_TRUE(10.0 * std::log10(e_out / e_in) < -12.0);
+}
 
 void test_denoise_passthrough_zero_threshold() {
   DSP::DeNoise dn;
@@ -1120,8 +1356,19 @@ int main() {
   // FourKEQ
   RUN_TEST(test_fourkeq_passthrough_flat);
   RUN_TEST(test_fourkeq_brown_vs_black_differ);
+  RUN_TEST(test_fourkeq_lpf_cutoff_is_continuous);
+  RUN_TEST(test_fourkeq_lpf_opens_progressively);
+  RUN_TEST(test_fourkeq_lpf_at_max_is_transparent_and_leaves_no_tail);
+  RUN_TEST(test_brown_high_shelf_frequency_is_continuous);
+  RUN_TEST(test_brown_high_shelf_tracks_approved_curve_across_sample_rates);
+  RUN_TEST(test_brown_high_shelf_transition_moves_with_gain_and_frequency);
+  RUN_TEST(test_brown_low_shelf_tracks_approved_gain_and_phase);
+  RUN_TEST(test_brown_low_shelf_transition_moves_with_gain_and_frequency);
+  RUN_TEST(test_fourkeq_new_sample_rate_redesigns_the_filters);
   RUN_TEST(test_fourkeq_hpf_attenuates_dc);
   RUN_TEST(test_fourkeq_hpf_passband_is_flat);
+  RUN_TEST(test_fourkeq_filters_only_with_the_bands_out);
+  RUN_TEST(test_gate_threshold_text_matches_the_dsp);
 
   // Compression
   RUN_TEST(test_compression_passthrough_zero_amount);

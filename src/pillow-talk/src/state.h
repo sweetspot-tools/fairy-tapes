@@ -7,18 +7,25 @@
  *       uint32 text count, then per text uint32 length + bytes.
  *   v3: v2, then the behaviour settings of the back panel: uint32 display window (index: 3 / 6 / 12 s), uint32 display
  *       peaks (index: off / 1.5 / 3 s), float32 tempo fallback (BPM, used when the host sends no tempo).
+ *   v4: v3, then the recall marks (shared fairy_ui/recall_marks.h, 2026-12-04): uint32 mode (0 = Auto: set at every
+ *       project load, 1 = Manual: only with "Mark now"; Behaviour::recallMode), uint32 flag (1 = the marks exist, 0 =
+ *       none; anything else refuses the state), kNumParams doubles (the marks, normalised; written as 0 without marks).
  * v1 still loads: the decor gets its defaults (seed 0 = "none yet": the caller generates one with ensureSeed, never
- * on the audio thread, and saves it with the next getState); v1 and v2 get the default behaviour (6 s, 1.5 s, 120 BPM).
+ * on the audio thread, and saves it with the next getState); v1 and v2 get the default behaviour (6 s, 1.5 s, 120 BPM);
+ * v1 to v3 have no stored marks and mode Auto. The marks of a project load are set by applyRecallOnLoad (processor setState
+ * and controller setComponentState, as The Stripper's controller): Auto marks the values just loaded, Manual keeps them.
  * Everything read is sanitized: parameters clamped to [0,1] (a non-finite parameter refuses the whole state, as in
  * v1); non-finite angles become 0 and the others wrap to [0,360); tape texts keep printable ASCII only, trimmed,
  * at most kMaxTapeChars each and kMaxTapeTexts in all (one per tape slot, ui/layout.h kNumTapeSlots); a behaviour index
- * out of range and a tempo fallback that is not finite or outside 20-300 BPM take their defaults.
+ * out of range and a tempo fallback that is not finite or outside 20-300 BPM take their defaults; an unknown recall mode is
+ * Auto; a mark is clamped to [0,1] and a non-finite one takes the parameter's loaded value (0 in a message).
  */
 
 #pragma once
 
 #include "engine.h"   // loadDefaults
 #include "params.h"
+#include "fairy_ui/recall_marks.h"
 #include "fairy_ui/tape_label.h"
 #include <algorithm>
 #include <chrono>
@@ -33,7 +40,7 @@
 
 namespace FairyTapes::PillowTalk {
 
-constexpr int32_t kStateVersion = 3;
+constexpr int32_t kStateVersion = 4;
 constexpr size_t kStateSizeV1 = sizeof(int32_t) + sizeof(double) * kNumParams;
 
 constexpr int kNumScrews = 4;
@@ -43,9 +50,10 @@ static_assert(kMaxTapeChars == static_cast<int>(FairyTapes::Ui::kTapeTextMaxChar
 constexpr uint32_t kMaxStoredTexts = 64;   // more announced texts: corrupt state
 constexpr uint32_t kMaxStoredTextBytes = 256;
 constexpr size_t kBehaviourBytes = 4 + 4 + 4;
-// Upper bound of a valid v3 blob (readers stop there).
+constexpr size_t kRecallBytes = 4 + 4 + sizeof(double) * kNumParams;   // v4: mode, flag, the marks
+// Upper bound of a valid v4 blob (readers stop there).
 constexpr size_t kMaxStateBytes =
-    kStateSizeV1 + 4 + 4 * kNumScrews + 4 + kMaxStoredTexts * (4 + kMaxStoredTextBytes) + kBehaviourBytes;
+    kStateSizeV1 + 4 + 4 * kNumScrews + 4 + kMaxStoredTexts * (4 + kMaxStoredTextBytes) + kBehaviourBytes + kRecallBytes;
 
 // Behaviour settings of the back panel (SETTINGS > BEHAVIOUR, "saved with the project"), as in pillow_rack.html.
 constexpr int kDisplayWindowCount = 3;   // DISPLAY WINDOW: 3 S / 6 S / 12 S (time shown by the ducking display)
@@ -55,6 +63,7 @@ struct Behaviour {
   uint32_t displayWindow = 1;                         // 6 s
   uint32_t displayPeaks = 1;                          // 1.5 s
   float tempoFallbackBpm = (float)kFallbackBpm;       // TEMPO FALLBACK: when the host sends no tempo
+  uint32_t recallMode = 0;                            // RECALL MARKS: 0 = Auto, 1 = Manual (FairyTapes::Ui::RecallMode)
 };
 inline double displayWindowSeconds(uint32_t index) {
   static const double s[kDisplayWindowCount] = {3.0, 6.0, 12.0};
@@ -70,15 +79,21 @@ inline void sanitizeBehaviour(Behaviour& b) {
   if (b.displayPeaks >= (uint32_t)kDisplayPeaksCount) b.displayPeaks = d.displayPeaks;
   if (!std::isfinite(b.tempoFallbackBpm) || b.tempoFallbackBpm < kMinFallbackBpm || b.tempoFallbackBpm > kMaxFallbackBpm)
     b.tempoFallbackBpm = d.tempoFallbackBpm;
+  b.recallMode = static_cast<uint32_t>(FairyTapes::Ui::recallModeIndex(FairyTapes::Ui::recallModeFromIndex(b.recallMode)));
 }
+inline FairyTapes::Ui::RecallMode recallModeOf(const Behaviour& b) { return FairyTapes::Ui::recallModeFromIndex(b.recallMode); }
+
+using RecallMarks = FairyTapes::Ui::RecallMarks<kNumParams>;
 
 // Per-instance data saved with the project that is not a parameter (no automation): the wear seed, the user's screw
-// rotations and tape texts (the "decor"), and the behaviour settings of the back panel. One blob, one message.
+// rotations and tape texts (the "decor"), the behaviour settings of the back panel and the recall marks. One blob, one
+// message.
 struct Decor {
   uint32_t seed = 0;
   float screwAngles[kNumScrews] = {0.f, 0.f, 0.f, 0.f};
   std::vector<std::string> tapeTexts;
   Behaviour behaviour;
+  RecallMarks recall;   // the parameter values at the last project load (Auto) or "Mark now"; none on a fresh instance
 };
 
 struct PluginState {
@@ -146,11 +161,13 @@ inline float sanitizeScrewAngle(float deg) {
   return a;
 }
 
-inline void sanitizeDecor(Decor& d) {
+// `params` (may be null): the parameter values a non-finite mark falls back to (none: 0).
+inline void sanitizeDecor(Decor& d, const double* params = nullptr) {
   for (float& a : d.screwAngles) a = sanitizeScrewAngle(a);
   if (d.tapeTexts.size() > (size_t)kMaxTapeTexts) d.tapeTexts.resize(kMaxTapeTexts);
   for (auto& t : d.tapeTexts) t = sanitizeTapeText(t);
   sanitizeBehaviour(d.behaviour);
+  d.recall.sanitize(params);
 }
 
 // A non-zero seed from the OS entropy source mixed with the clock (std::random_device may be deterministic on some
@@ -177,9 +194,9 @@ bool ensureSeed(Decor& d, Gen gen) {
 }
 inline bool ensureSeed(Decor& d) { return ensureSeed(d, newRandomSeed); }
 
-inline void serializeDecor(const Decor& in, std::vector<uint8_t>& out) {
+inline void serializeDecor(const Decor& in, std::vector<uint8_t>& out, const double* params = nullptr) {
   Decor d = in;
-  sanitizeDecor(d);
+  sanitizeDecor(d, params);
   detail::putLE(out, d.seed, 4);
   for (float a : d.screwAngles) {
     uint32_t bits;
@@ -196,11 +213,21 @@ inline void serializeDecor(const Decor& in, std::vector<uint8_t>& out) {
   uint32_t bpmBits;
   std::memcpy(&bpmBits, &d.behaviour.tempoFallbackBpm, sizeof bpmBits);
   detail::putLE(out, bpmBits, 4);
+  detail::putLE(out, d.behaviour.recallMode, 4);
+  detail::putLE(out, d.recall.valid ? 1u : 0u, 4);
+  for (double v : d.recall.values) {
+    uint64_t bits;
+    const double w = d.recall.valid ? v : 0.0;
+    std::memcpy(&bits, &w, sizeof bits);
+    detail::putLE(out, bits, 8);
+  }
 }
 
 namespace detail {
-// `withBehaviour`: the blob ends with the behaviour block (state v3 and every message); otherwise it gets the defaults.
-inline bool readDecor(Reader& r, Decor& out, bool withBehaviour) {
+// `withBehaviour`: the blob has the behaviour block (state v3 and later, every message); otherwise it gets the defaults.
+// `withRecall`: the recall block follows (state v4, every message); otherwise no marks and mode Auto. `params`: the
+// parameter values a non-finite mark falls back to (null in a message: 0).
+inline bool readDecor(Reader& r, Decor& out, bool withBehaviour, bool withRecall, const double* params) {
   Decor d;
   if (!r.u32(d.seed)) return false;
   for (float& a : d.screwAngles)
@@ -216,7 +243,15 @@ inline bool readDecor(Reader& r, Decor& out, bool withBehaviour) {
   if (withBehaviour &&
       (!r.u32(d.behaviour.displayWindow) || !r.u32(d.behaviour.displayPeaks) || !r.f32(d.behaviour.tempoFallbackBpm)))
     return false;
-  sanitizeDecor(d);
+  if (withRecall) {
+    uint32_t flag = 0;
+    if (!r.u32(d.behaviour.recallMode) || !r.u32(flag) || flag > 1) return false;
+    d.recall.valid = flag == 1;
+    for (double& v : d.recall.values)
+      if (!r.f64(v)) return false;
+    if (!d.recall.valid) d.recall.values.fill(0.0);
+  }
+  sanitizeDecor(d, params);
   out = std::move(d);
   return true;
 }
@@ -226,7 +261,7 @@ inline bool readDecor(Reader& r, Decor& out, bool withBehaviour) {
 inline bool deserializeDecor(const uint8_t* data, size_t size, Decor& out) {
   if (!data) return false;
   detail::Reader r{data, size};
-  return detail::readDecor(r, out, true);
+  return detail::readDecor(r, out, true, true, nullptr);
 }
 
 inline void serializeState(const PluginState& s, std::vector<uint8_t>& out) {
@@ -238,25 +273,29 @@ inline void serializeState(const PluginState& s, std::vector<uint8_t>& out) {
     std::memcpy(&bits, &s.params[i], sizeof bits);
     detail::putLE(out, bits, 8);
   }
-  serializeDecor(s.decor, out);
+  serializeDecor(s.decor, out, s.params);
 }
 
-// Reads v1, v2 or v3. Returns false (and leaves `out` untouched) on an unknown version, short data or a non-finite
+// Reads v1 to v4. Returns false (and leaves `out` untouched) on an unknown version, short data or a non-finite
 // parameter. Bytes after the known layout are ignored.
 inline bool deserializeState(const uint8_t* data, size_t size, PluginState& out) {
   if (!data) return false;
   detail::Reader r{data, size};
   uint32_t version = 0;
-  if (!r.u32(version) || version < 1 || version > 3) return false;
+  if (!r.u32(version) || version < 1 || version > 4) return false;
   PluginState tmp;
   defaultState(tmp);
   for (int i = 0; i < (int)kNumParams; ++i) {
     if (!r.f64(tmp.params[i]) || !std::isfinite(tmp.params[i])) return false;
     tmp.params[i] = std::clamp(tmp.params[i], 0.0, 1.0);
   }
-  if (version >= 2 && !detail::readDecor(r, tmp.decor, version >= 3)) return false;
+  if (version >= 2 && !detail::readDecor(r, tmp.decor, version >= 3, version >= 4, tmp.params)) return false;
   out = std::move(tmp);
   return true;
 }
+
+// A project load (processor setState, controller setComponentState): RECALL MARKS Auto marks the parameter values just
+// loaded, Manual keeps the marks saved with the project (none if it never had any). The Stripper's rule.
+inline void applyRecallOnLoad(PluginState& s) { s.decor.recall.projectLoaded(recallModeOf(s.decor.behaviour), s.params); }
 
 } // namespace FairyTapes::PillowTalk

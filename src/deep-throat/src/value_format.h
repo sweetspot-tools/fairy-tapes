@@ -5,6 +5,8 @@
  * (docs/mockups/deep_throat_rack.html): dB with one decimal and "+" when above zero ("0.0 dB", "+12.0 dB"), Rider Target
  * in dBFS, Breath Amount 0..12 dB, Comp Amount as its threshold -6..-30 dB, De-ess Freq in kHz with one decimal, Tone
  * -100..+100 % and the plain percentages.
+ * Independent of the locale (a host may set a comma LC_NUMERIC): the output always has '.', and '.' or ',' both read as the
+ * decimal point.
  * Parsing takes [spaces][sign]number[spaces][unit][spaces] (a comma works as the decimal point, case does not matter):
  * the knob's own unit or none; "%" on a knob that is not a percentage means that much of its travel (so "50 %" is the
  * middle of any knob); De-ess Freq takes kHz, k or Hz (no unit: kHz up to 100, Hz above). Anything else is refused.
@@ -20,7 +22,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <clocale>
 #include <cstring>
+#include <locale>
+#include <sstream>
 #include <string>
 
 namespace FairyTapes::DeepThroat {
@@ -44,11 +49,38 @@ constexpr double kDeEssLowKHz = 4.0, kDeEssRatio = 10.0 / 4.0;
 
 inline double sane(double n) { return std::isfinite(n) ? std::clamp(n, 0.0, 1.0) : 0.0; }
 
+// `s` (printf output) with the decimal point `point` of the C locale replaced by '.'; unchanged when `point` is empty.
+inline std::string dotDecimal(std::string s, const char* point) {
+  const std::size_t n = point ? std::strlen(point) : 0;
+  if (n == 0 || (n == 1 && point[0] == '.')) return s;
+  const std::size_t at = s.find(point);
+  if (at != std::string::npos) s.replace(at, n, ".");
+  return s;
+}
+
+// printf of one double, always with '.' as the decimal point whatever LC_NUMERIC the host set (std::snprintf follows it).
+inline std::string printNumber(const char* format, double v) {
+  char b[48];
+  std::snprintf(b, sizeof b, format, v);
+  const std::lconv* lc = std::localeconv();
+  return dotDecimal(b, lc ? lc->decimal_point : nullptr);
+}
+
+// The whole of `text` as a number with '.' as the decimal point, in the classic locale (neither LC_NUMERIC nor the global
+// C++ locale matter); false for anything else.
+inline bool readNumber(const std::string& text, double& out) {
+  std::istringstream in(text);
+  in.imbue(std::locale::classic());
+  double v = 0.0;
+  in >> std::noskipws >> v;
+  if (in.fail() || !in.eof() || !std::isfinite(v)) return false;
+  out = v;
+  return true;
+}
+
 // One decimal (printf rounding), never "-0.0"; "+" before a value above zero when `plus`.
 inline std::string fixed1(double v, bool plus) {
-  char b[32];
-  std::snprintf(b, sizeof b, "%.1f", v);
-  std::string s = b;
+  std::string s = printNumber("%.1f", v);
   if (s == "-0.0") s = "0.0";
   if (plus && s != "0.0" && s[0] != '-') s = "+" + s;
   return s;
@@ -84,8 +116,7 @@ inline bool split(const std::string& in, double& number, std::string& unit) {
     i += 2;
     while (i < s.size() && isDigit(s[i])) ++i;
   }
-  number = std::strtod(s.substr(start, i - start).c_str(), nullptr);
-  if (!std::isfinite(number)) return false;
+  if (!readNumber(s.substr(start, i - start), number)) return false;   // not strtod: it follows LC_NUMERIC
   while (i < s.size() && isSpace(s[i])) ++i;
   unit.clear();
   while (i < s.size() && !isSpace(s[i])) unit.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(s[i++]))));

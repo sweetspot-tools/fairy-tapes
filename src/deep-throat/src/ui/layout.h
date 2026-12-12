@@ -144,12 +144,14 @@ constexpr Rect modeStack() { return {modeFaceRect(0).x, modeFaceRect(0).y, kMode
 
 constexpr float kKnobRadius = static_cast<float>(FairyTapes::Ui::Rack::kDefaultCapRadius), kLargeRadius = 22, kToneRadius = 30;
 
-// IN button of a module box: centre (x + w - inset, y + 38). The preview passes a larger inset for BREATH and DE-ESS.
-constexpr float kInDefaultInset = 24, kInBreathInset = 34, kInDeEssInset = 36, kInOffsetY = 38;
-constexpr Rect inFace(Box b, float inset) {
+// IN button of a module box: centre (x + w - 29, y + 38), the same in every box (docs/DESIGN_SYSTEM.md; 2026-12-03, before
+// 24 px and 34 / 36 for BREATH / DE-ESS as the first preview). The LISTEN buttons of BREATH and DE-ESS sit in the IN column.
+constexpr float kInInset = 29, kInOffsetY = 38;
+constexpr Rect inFace(Box b) {
   const Rect& r = boxOf(b).rect;
-  return face(r.x + r.w - inset, r.y + kInOffsetY);
+  return face(r.x + r.w - kInInset, r.y + kInOffsetY);
 }
+constexpr float inColumnX(Box b) { return boxOf(b).rect.x + boxOf(b).rect.w - kInInset; }
 
 // One entry per parameter, in ParamID order (kControls[i].id == i: the tests pin it). The comments name the box of the
 // entries that follow, so the same box appears more than once.
@@ -167,7 +169,7 @@ constexpr ControlSpec kControls[25] = {
     {kBreathAmount, Kind::Knob, Box::Breath, knob(466, 310), "AMOUNT", "0", "12", kKnobRadius, Led::None, 0, {}},
     // DE-ESS
     {kDeEssAmount, Kind::Knob, Box::DeEss, knob(74, 510), "AMOUNT", "0", "1", kKnobRadius, Led::None, 0, {}},
-    {kDeEssListen, Kind::Toggle, Box::DeEss, face(225, 536), "LISTEN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kDeEssListen, Kind::Toggle, Box::DeEss, face(inColumnX(Box::DeEss), 536), "LISTEN", nullptr, nullptr, 0, Led::Red, 0, {}},
     // COMP
     {kCompAmount, Kind::Knob, Box::Comp, knob(312, 510), "AMOUNT", "-6", "-30", kKnobRadius, Led::None, 0, {}},
     // TONE
@@ -175,15 +177,15 @@ constexpr ControlSpec kControls[25] = {
     // OUTPUT
     {kOutput, Kind::Knob, Box::Output, knob(868, 150), "GAIN", "-12", "+12", kLargeRadius, Led::None, 0, {}},
     // the six IN buttons
-    {kRiderIn, Kind::Toggle, Box::Rider, inFace(Box::Rider, kInDefaultInset), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
-    {kBreathIn, Kind::Toggle, Box::Breath, inFace(Box::Breath, kInBreathInset), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
-    {kEqIn, Kind::Toggle, Box::Eq, inFace(Box::Eq, kInDefaultInset), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
-    {kDeEssIn, Kind::Toggle, Box::DeEss, inFace(Box::DeEss, kInDeEssInset), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
-    {kCompIn, Kind::Toggle, Box::Comp, inFace(Box::Comp, kInDefaultInset), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
-    {kToneIn, Kind::Toggle, Box::Tone, inFace(Box::Tone, kInDefaultInset), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kRiderIn, Kind::Toggle, Box::Rider, inFace(Box::Rider), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kBreathIn, Kind::Toggle, Box::Breath, inFace(Box::Breath), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kEqIn, Kind::Toggle, Box::Eq, inFace(Box::Eq), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kDeEssIn, Kind::Toggle, Box::DeEss, inFace(Box::DeEss), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kCompIn, Kind::Toggle, Box::Comp, inFace(Box::Comp), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kToneIn, Kind::Toggle, Box::Tone, inFace(Box::Tone), "IN", nullptr, nullptr, 0, Led::Red, 0, {}},
     // BREATH
     {kBreathSens, Kind::Knob, Box::Breath, knob(550, 310), "SENSITIVITY", "0", "1", kKnobRadius, Led::None, 0, {}},
-    {kBreathListen, Kind::Toggle, Box::Breath, face(718, 352), "LISTEN", nullptr, nullptr, 0, Led::Red, 0, {}},
+    {kBreathListen, Kind::Toggle, Box::Breath, face(inColumnX(Box::Breath), 352), "LISTEN", nullptr, nullptr, 0, Led::Red, 0, {}},
     // DE-ESS
     {kDeEssFreq, Kind::Knob, Box::DeEss, knob(156, 510), "FREQ", "4", "10", kKnobRadius, Led::None, 0, {}},
     // COMP
@@ -364,7 +366,8 @@ constexpr bool panelTextDimmed(const PanelText& t, const DimState& s) {
 
 // Read-only values printed on the panel (filled from the mode table and the parameters, Task 5). The Comp cycle values
 // are printed by the Cycle items of the silkscreen.
-enum class ReadoutId { RiderInfo, EqHpf, EqMud, ToneMud, TonePresence, ToneAir };
+// LiveDetector: "LEVEL DETECTOR . LIVE" in MODE, under the three mode buttons, with LATENCY LIVE (spec 9b); empty in MIX.
+enum class ReadoutId { RiderInfo, EqHpf, EqMud, ToneMud, TonePresence, ToneAir, LiveDetector };
 struct Readout {
   ReadoutId id;
   float x, y;   // y is the baseline
@@ -372,14 +375,16 @@ struct Readout {
   bool amber;   // amber, else dim white
   TextAlign align;
   Module module;
+  bool handwritable = true;   // amber texts follow VALUES FONT; false: always printed (a status, not a value)
 };
-constexpr Readout kReadouts[6] = {
+constexpr Readout kReadouts[7] = {
     {ReadoutId::RiderInfo, 266, 390, 10, false, TextAlign::Centre, Module::Rider},
     {ReadoutId::EqHpf, 904, 314, 10, true, TextAlign::Centre, Module::Eq},
     {ReadoutId::EqMud, 904, 354, 10, true, TextAlign::Centre, Module::Eq},
     {ReadoutId::ToneMud, 938, 506, 10, true, TextAlign::Right, Module::Tone},
     {ReadoutId::TonePresence, 938, 538, 10, true, TextAlign::Right, Module::Tone},
     {ReadoutId::ToneAir, 938, 570, 10, true, TextAlign::Right, Module::Tone},
+    {ReadoutId::LiveDetector, 89, 390, 9, true, TextAlign::Centre, Module::None, false},   // MODE: never dims
 };
 
 // Faint block tags (7 px, 10% opacity) at the top left of a box: the keys of SilkscreenModel::setTag.

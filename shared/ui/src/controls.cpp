@@ -9,7 +9,10 @@
 #include "vstgui/lib/ccolor.h"
 #include "vstgui/lib/cdrawcontext.h"
 #include "vstgui/lib/cfont.h"
+#include "vstgui/lib/cframe.h"
 #include "vstgui/lib/cgraphicspath.h"
+#include "vstgui/lib/controls/ctextedit.h"
+#include "vstgui/lib/events.h"
 
 #include <cmath>
 #include <utility>
@@ -253,6 +256,40 @@ CMouseEventResult AnalogKnob::onMouseUp(CPoint&, const CButtonState&) {
   dragging_ = false;
   endEdit();
   return kMouseEventHandled;
+}
+
+void AnalogKnob::setStepCount(int count) {
+  stepCount_ = count >= 2 ? count : 0;
+  wheelNotches_ = 0;
+}
+
+void AnalogKnob::onMouseWheelEvent(MouseWheelEvent& event) {
+  if (dragging_ || !isVisible() || !getMouseEnabled()) return;
+  if (const CFrame* frame = getFrame(); frame && dynamic_cast<CTextEdit*>(frame->getFocusView())) return;
+  const bool fine = event.modifiers.has(ModifierKey::Shift);
+  // The frame has already undone the "natural scrolling" inversion: deltaY > 0 = up, as VSTGUI's CKnob reads it. macOS
+  // sends Shift + wheel as a horizontal scroll, so with Shift the horizontal delta stands in for a missing vertical one.
+  double notches = event.deltaY;
+  if (notches == 0 && fine) notches = event.deltaX;
+  if (notches == 0 || !std::isfinite(notches)) return;
+  event.consumed = true;
+
+  const double from = sanitizeNorm(getValue(), getDefaultValue());
+  double to = from;
+  if (stepCount_ >= 2) {
+    if (wheelNotches_ * notches < 0) wheelNotches_ = 0;   // turning back: what added up the other way is dropped
+    wheelNotches_ += notches;
+    const double whole = std::trunc(wheelNotches_);
+    if (whole == 0) return;
+    wheelNotches_ -= whole;
+    const int last = stepCount_ - 1;
+    const double index = choiceIndexFromNorm(from, stepCount_) + whole;
+    to = normFromChoiceIndex(static_cast<int>(index < 0 ? 0 : (index > last ? last : index)), stepCount_);
+  } else {
+    to = normFromWheel(from, notches, fine);
+  }
+  if (static_cast<float>(to) == getValue()) return;   // at an end: no empty gesture
+  editTo(static_cast<float>(to));
 }
 
 bool AnalogKnob::removed(CView* parent) {

@@ -3,6 +3,7 @@
 
 #include "controller.h"
 #include "state.h"
+#include "ui/back_layout.h"
 #include "ui/back_settings.h"
 #include "ui/decor.h"
 #include "ui/devices_tab.h"
@@ -15,11 +16,15 @@
 #include "fairy_ui/back_view.h"
 #include "fairy_ui/back_widgets.h"
 #include "fairy_ui/draw_util.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
+#include "fairy_ui/recall_marks.h"
+#include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/sanitize.h"
 #include "fairy_ui/screw_view.h"
 #include "fairy_ui/silkscreen_view.h"
+#include "fairy_ui/tape_draw.h"
 #include "fairy_ui/wear_view.h"
 
 #include "base/source/updatehandler.h"
@@ -46,6 +51,7 @@ using namespace VSTGUI;
 using FairyTapes::Ui::BackContent;
 using FairyTapes::Ui::BackView;
 using FairyTapes::Ui::ClipLed;
+using FairyTapes::Ui::LimitedTextEdit;
 using FairyTapes::Ui::MeterBar;
 using FairyTapes::Ui::MeterKind;
 using FairyTapes::Ui::NormalizedControl;
@@ -53,6 +59,8 @@ using FairyTapes::Ui::RackKnob;
 using FairyTapes::Ui::RackLed;
 using FairyTapes::Ui::RackLitChoice;
 using FairyTapes::Ui::RackToggle;
+using FairyTapes::Ui::RecallKnob;
+using FairyTapes::Ui::RecallMarksView;
 using FairyTapes::Ui::ScrewView;
 using FairyTapes::Ui::SilkscreenView;
 using FairyTapes::Ui::TextLink;
@@ -75,26 +83,6 @@ constexpr uint32_t kBackWearSalt = 0x77u;   // the back's wear: another pattern 
 constexpr int32_t kTapeEditTag = 9000;   // + slot; outside the parameter ids
 constexpr CCoord kTapeEditMinWidth = 120, kTapeEditHeight = 24;
 
-// The text field of a tape (the pattern of Pillow Talk's and The Stripper's): Escape cancels, Enter or leaving the field
-// confirms. CTextEdit itself would still report the typed text when Escape comes through the platform field.
-class TapeEdit : public CTextEdit {
-public:
-  using CTextEdit::CTextEdit;
-  bool cancelled = false;
-
-  void onKeyboardEvent(KeyboardEvent& event) override {
-    if (event.type == EventType::KeyDown && event.virt == VirtualKey::Escape) cancelled = true;
-    CTextEdit::onKeyboardEvent(event);
-  }
-
-protected:
-  ~TapeEdit() noexcept override = default;
-  void platformOnKeyboardEvent(KeyboardEvent& event) override {
-    if (event.type == EventType::KeyDown && event.virt == VirtualKey::Escape) cancelled = true;
-    CTextEdit::platformOnKeyboardEvent(event);
-  }
-};
-
 constexpr uint32_t bit(ParamID id) { return 1u << id; }
 
 CRect toCRect(const Rect& r) { return CRect(r.x, r.y, r.x + r.w, r.y + r.h); }
@@ -103,14 +91,37 @@ double controllerNorm(Steinberg::Vst::EditController* ctl, ParamID id, double fa
   return FairyTapes::Ui::sanitizeNorm(ctl->getParamNormalized(id), fallback);
 }
 
+bool sameRecall(const RecallMarks& a, const RecallMarks& b) { return a.valid == b.valid && a.values == b.values; }
+
+// The knobs of the layout, where their scales are: the recall marks view draws on them.
+std::vector<RecallKnob> recallKnobs() {
+  std::vector<RecallKnob> out;
+  for (const ControlSpec& c : kControls)
+    if (c.kind == Kind::Knob) out.push_back({static_cast<int>(c.id), knobCentreX(c), knobCentreY(c), c.capRadius});
+  return out;
+}
+
+// The user's preferences file; empty when the folder is unknown or the environment cannot be read.
+std::filesystem::path userPrefsFile() {
+  try {
+    return prefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
 } // namespace
 
 Editor::Editor(Steinberg::Vst::EditController* controller)
 : VSTGUIEditor(controller), owner_(dynamic_cast<Controller*>(controller)) {
-  const PixelSize px = scaledEditorSize(scale_);
+  const PixelSize px = windowSize();
   setRect(Steinberg::ViewRect(0, 0, px.width, px.height));
   // Parameter dependents need the global update handler (VST3Editor creates it the same way).
   Steinberg::UpdateHandler::instance();
+  // The tape fonts' outlines are data files in the bundle's Resources (not in the binary): read them once, before any
+  // writing is laid out; without them the writing falls back to the system font.
+  FairyTapes::Ui::loadBundledTapeFonts();
+  loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
 }
 
 Editor::~Editor() {
@@ -128,7 +139,7 @@ Steinberg::tresult PLUGIN_API Editor::isPlatformTypeSupported(Steinberg::FIDStri
 
 Steinberg::tresult PLUGIN_API Editor::checkSizeConstraint(Steinberg::ViewRect* rect) {
   if (!rect) return Steinberg::kInvalidArgument;
-  const PixelSize px = scaledEditorSize(scale_);
+  const PixelSize px = windowSize();
   rect->right = rect->left + px.width;
   rect->bottom = rect->top + px.height;
   return Steinberg::kResultTrue;
@@ -141,17 +152,62 @@ Steinberg::tresult PLUGIN_API Editor::setContentScaleFactor(ScaleFactor factor) 
 #else
   const double s = sanitizeContentScale(factor);
   if (s == scale_) return Steinberg::kResultTrue;
-  scale_ = s;
-  const PixelSize px = scaledEditorSize(s);
-  Steinberg::ViewRect r(rect.left, rect.top, rect.left + px.width, rect.top + px.height);
-  setRect(r);  // getSize reports the scaled size even before the view is attached
-  if (frame) {
-    frame->setZoom(s);  // views keep their logical coordinates
-    if (plugFrame) plugFrame->resizeView(this, &r);  // the host answers with onSize
-  }
+  applyWindowSize(s, size_);   // a host that refuses leaves the window as it is
   return Steinberg::kResultTrue;
 #endif
 }
+
+bool Editor::applyWindowSize(double scale, EditorSize size) {
+  const double previousScale = scale_, previousZoom = FairyTapes::Ui::frameZoom(scale_, size_);
+  const EditorSize previousSize = size_;
+  const Steinberg::ViewRect previous = rect;
+  scale_ = scale;   // the host may ask for the size (checkSizeConstraint, getSize) while it answers: these are the new ones
+  size_ = size;
+  const PixelSize px = windowSize();
+  Steinberg::ViewRect r(rect.left, rect.top, rect.left + px.width, rect.top + px.height);
+  setRect(r);   // getSize reports the scaled size even before the view is attached
+  if (frame) frame->setZoom(FairyTapes::Ui::frameZoom(scale_, size_));   // views keep their logical coordinates
+  const bool changed = r.right != previous.right || r.bottom != previous.bottom;
+  if (changed && root_ && plugFrame && plugFrame->resizeView(this, &r) != Steinberg::kResultOk) {
+    // The host keeps its window: so do we (size, zoom and what getSize reports), and the caller keeps its preference.
+    scale_ = previousScale;
+    size_ = previousSize;
+    setRect(previous);
+    if (frame) frame->setZoom(previousZoom);
+    return false;
+  }
+  return true;   // shown: the host answers with onSize
+}
+
+void Editor::setSize(EditorSize size) {
+  prefs_.size = size;
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+  if (size != size_) applyWindowSize(scale_, size);   // refused: the window stays; the preference applies at the next open
+}
+
+void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
+  Prefs p;
+  try {
+    if (!file.empty()) p = loadPrefs(file);
+  } catch (...) {
+    p = Prefs{};
+  }
+  const EditorSize sizeChoice = prefs_.size;
+  prefsFile_ = file;
+  prefs_ = p;   // the fields the editor does not show (notes) are kept for the next save
+  if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
+  setWearLevel(p.wear);
+  setTapeFont(tapeFontIdOf(p.tapeFont));
+  setHandwrittenValues(p.handwrittenValues);
+  applyNotesLayer();
+  if (withSize) applyWindowSize(scale_, p.size);
+  if (back_) {
+    back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+    back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
+  }
+}
+
+void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
 
 bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   if (frame) return false;
@@ -168,26 +224,16 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   config = &x11Config;
 #endif
 
-  // Appearance from the user preferences (missing or bad file: defaults), seed, screws and tape texts from the decor.
-  try {
-    prefs_ = loadPrefs(prefsPath());
-  } catch (...) {
-    prefs_ = Prefs{};
-  }
-  wearLevel_ = prefs_.wear;
-  tapeFont_ = tapeFontIdOf(prefs_.tapeFont);
+  // Appearance from the user preferences again (missing or bad file: defaults; SIZE stays as made), seed, screws and tape
+  // texts from the decor.
+  reloadAppearanceOnOpen();
   refreshDecor();
 
   frame = new CFrame(CRect(0, 0, kWidth, kHeight), this);
   frame->setBackgroundColor(kFrameBackground);
-  // The two sides of the panel: the front (controls) and the back (settings, devices, routing, credits), turned by flip_.
-  front_ = new CViewContainer(CRect(0, 0, kWidth, kHeight));
-  front_->setBackgroundColor(kFrameBackground);
-  createViews(front_);
-  frame->addView(front_);
-  buildBack(frame);
-  flip_ = FairyTapes::Ui::PanelFlip(frame, front_, back_, scale_);
-  if (scale_ != 1.0) frame->setZoom(scale_);  // VSTGUIEditor::attached then reports the scaled size
+  createSides(frame);
+  const double zoom = FairyTapes::Ui::frameZoom(scale_, size_);
+  if (zoom != 1.0) frame->setZoom(zoom);  // VSTGUIEditor::attached then reports the scaled size
   if (!frame->open(parent, platformType, config)) {
     close();
     return false;
@@ -224,6 +270,7 @@ void Editor::resetViewPointers() {
   clips_.fill(nullptr);
   silk_ = nullptr;
   wear_ = nullptr;
+  recallView_ = nullptr;
   root_ = nullptr;
   tapes_.clear();
   screws_.fill(nullptr);
@@ -254,6 +301,11 @@ void Editor::refreshDecor() {
   decorKnown_ = true;
   const bool textsChanged = d.tapeTexts != tapeTexts_;
   tapeTexts_ = d.tapeTexts;
+  applyBehaviour(d.behaviour);
+  if (!sameRecall(d.recall, recall_)) {   // a project load, MARK NOW, undo
+    recall_ = d.recall;
+    updateRecallMarks();
+  }
   for (int i = 0; i < kNumScrewViews; ++i) screwAngles_[static_cast<std::size_t>(i)] = d.screwAngles[i];
   if (d.seed != 0 && d.seed != seed_) {
     seed_ = d.seed;
@@ -275,6 +327,7 @@ void Editor::applyWear() {
   applyBackWear();
   applyControlWear();
   rebuildTapes();
+  if (silk_ && handwrittenValues_) silk_->invalid();   // the handwriting varies with the seed
 }
 
 void Editor::applyBackWear() {
@@ -283,6 +336,7 @@ void Editor::applyBackWear() {
 
 // Caps and button faces: a per-control seed from the instance seed, the same amount as the panel (Off/Light/Heavy).
 void Editor::applyControlWear() {
+  if (recallView_) recallView_->setSeed(seed_);   // the wobble of the pen follows the instance
   const double amount = FairyTapes::Ui::wearAmount(wearLevel_);
   for (const ControlSpec& spec : kControls) {
     NormalizedControl* control = controls_[spec.id];
@@ -298,6 +352,13 @@ void Editor::applyControlWear() {
 void Editor::setTapeFont(FairyTapes::Ui::TapeFontId font) {
   tapeFont_ = font;
   for (TapeView* t : tapes_) t->setFont(font);
+  if (silk_ && handwrittenValues_) silk_->invalid();
+}
+
+void Editor::setHandwrittenValues(bool on) {
+  if (on == handwrittenValues_) return;
+  handwrittenValues_ = on;
+  if (silk_) silk_->invalid();
 }
 
 void Editor::rebuildTapes() {
@@ -335,7 +396,9 @@ void Editor::editTape(TapeView* tape) {
   box = CRect(c.x - w / 2, c.y - kTapeEditHeight / 2, c.x + w / 2, c.y + kTapeEditHeight / 2);
   if (box.left < 0) box.offset(-box.left, 0);   // stays in the window
   if (box.right > kWidth) box.offset(kWidth - box.right, 0);
-  tapeEdit_ = new TapeEdit(box, this, kTapeEditTag + tape->slot(), tape->text().c_str());
+  // The field stops at the tape's limit while typing (what is confirmed is sanitised again by withTapeText).
+  tapeEdit_ = new LimitedTextEdit(box, this, kTapeEditTag + tape->slot(), tape->text().c_str(),
+                                  FairyTapes::Ui::kTapeTextMaxChars);
   tapeEditSlot_ = tape->slot();
   tapeEdit_->setFont(makeOwned<CFontDesc>("Arial", 13, kBoldFace));
   tapeEdit_->setFontColor(CColor(0x2b, 0x26, 0x20));
@@ -357,9 +420,9 @@ void Editor::commitTapeText(int slot, const std::string& typed) {
 
 void Editor::closeTapeEdit(bool confirm) {
   if (!tapeEdit_) return;
-  auto* edit = static_cast<TapeEdit*>(tapeEdit_);
+  auto* edit = static_cast<LimitedTextEdit*>(tapeEdit_);
   if (frame && frame->getFocusView() == tapeEdit_) {
-    if (!confirm) edit->cancelled = true;
+    if (!confirm) edit->cancel();
     frame->setFocusView(nullptr);   // the field reports what was typed (valueChanged) unless cancelled
   }
   if (frame) frame->removeView(tapeEdit_, true);
@@ -428,9 +491,25 @@ void Editor::createViews(CViewContainer* parent) {
   root_ = parent;
   parent->addView(new PanelView(all, &skin_));
   silk_ = new SilkscreenView(all, silkscreenItems());
+  // The yellow values in the tape font (VALUES FONT); false leaves the plain text of the silkscreen.
+  silk_->setValueDrawer([this](CDrawContext* ctx, const FairyTapes::Ui::PrintText& t, const CPoint& origin, std::size_t item) {
+    if (!handwrittenValues_ || !silk_) return false;
+    using FairyTapes::Ui::TapeAlign;
+    const int id = silk_->model().item(item).id;
+    const TapeAlign align = t.align == FairyTapes::Ui::TextAlign::Left    ? TapeAlign::Left
+                            : t.align == FairyTapes::Ui::TextAlign::Right ? TapeAlign::Right
+                                                                          : TapeAlign::Center;
+    FairyTapes::Ui::drawTapeText(ctx, tapeFont_, t.text, CPoint(origin.x + t.x, origin.y + t.y),
+                                 FairyTapes::Ui::normalizedFontSize(tapeFont_, FairyTapes::Ui::kSilkValueSize),
+                                 FairyTapes::Ui::kAmber, seed_ + static_cast<uint32_t>(id) * 131u, 0.5, align);
+    return true;
+  });
   parent->addView(silk_);
   wear_ = new WearView(all, wearMarks(seed_, wearLevel_));
   parent->addView(wear_);
+  recallView_ = new RecallMarksView(all, recallKnobs(), seed_);   // the pen marks: over the wear, below tapes and controls
+  parent->addView(recallView_);
+  applyNotesLayer();
   placeScrews();    // appended: the controls come after
   rebuildTapes();   // inserted before the screws
 
@@ -443,6 +522,13 @@ void Editor::createViews(CViewContainer* parent) {
       {
         auto* knob = new RackKnob(rect, this, tag, spec.capRadius, &skin_);
         knob->setCenterOffsetY(knobCentreOffsetY(spec.capRadius));   // the big cap's view is taller above its centre
+        const ParamID id = spec.id;
+        knob->altDoubleClickTarget = [this, id](float& value) {   // Alt/Ctrl + double click: back to the mark, if it shows
+          double target = 0.0;
+          if (!recall_.target(id, currentNorm(id), target)) return false;   // no mark showing: the plain double click
+          value = static_cast<float>(target);
+          return true;
+        };
         control = knob;
       }
       break;
@@ -462,7 +548,8 @@ void Editor::createViews(CViewContainer* parent) {
   }
 
   for (int i = 0; i < kMeterRowCount; ++i) {
-    bars_[i] = new MeterBar(toCRect(meterBarRect(kMeterRows[i])), MeterKind::Level, kMeterLeds);
+    bars_[i] = new MeterBar(toCRect(meterBarRect(kMeterRows[i])), MeterKind::Level, kMeterLeds,
+                            FairyTapes::Ui::MeterScale{kMeterMinDb, kMeterMaxDb});
     parent->addView(bars_[i]);
   }
   for (int i = 0; i < kClipCount; ++i) {
@@ -478,20 +565,35 @@ void Editor::createViews(CViewContainer* parent) {
   backLink_ = new TextLink(CRect(link.x, link.y, link.x + link.w, link.y + link.h), "BACK  \xE2\x86\x92");
   backLink_->onClick = [this] { startFlip(true); };
   parent->addView(backLink_);
+  updateRecallMarks();
 }
 
 // ---- The back of the panel ------------------------------------------------------------------------------------------
+void Editor::createSides(CViewContainer* host) {
+  // The two sides of the panel: the front (controls) and the back (settings, devices, routing, credits), turned by flip_.
+  front_ = new CViewContainer(CRect(0, 0, kWidth, kHeight));
+  front_->setBackgroundColor(kFrameBackground);
+  createViews(front_);
+  host->addView(front_);
+  buildBack(host);
+  flip_ = FairyTapes::Ui::PanelFlip(host, front_, back_, FairyTapes::Ui::frameZoom(scale_, size_));   // snapshots at the window's zoom
+}
+
 void Editor::buildBack(CViewContainer* host) {
   if (!host) return;
-  BackContent content = backContent(prefs_);
+  BackContent content = backContent(prefs_, behaviour_);
   for (auto& item : content.items) {
+    if (item.kind == FairyTapes::Ui::BackItemKind::Button) {
+      if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
+      continue;
+    }
     const int key = item.key;
     item.onChange = [this, key](int index) { changeSetting(key, index); };
   }
   BackView::Callbacks cb;
   cb.back = [this] { startFlip(false); };
   cb.tabChanged = [this](int tab) { backTab_ = tab; };
-  back_ = new BackView(CRect(0, 0, kWidth, kHeight), &skin_, std::move(content), std::move(cb), backTab_);
+  back_ = new BackView(CRect(0, 0, kWidth, kHeight), &skin_, std::move(content), std::move(cb), backTab_, kBackLayout);
   back_->setCustomDrawer(kDevicesTab, drawDevicesTab);
   back_->setVisible(false);
   host->addView(back_);
@@ -505,17 +607,74 @@ void Editor::startFlip(bool toBack) {
   flip_.start(toBack);
 }
 
-// WEAR and TAPE FONT: stored in the user preferences (a failed write is ignored: the choice still applies to this editor).
+// WEAR, NOTES LAYER, TAPE FONT, VALUES FONT and SIZE: stored in the user preferences (a failed write is ignored: the
+// choice still applies to this editor). RECALL MARKS: the instance behaviour (the decor, saved with the project).
 void Editor::changeSetting(int key, int index) {
+  if (isBehaviourSetting(key)) {
+    Behaviour b = behaviour_;
+    if (!applyBehaviourSetting(key, index, b) || !owner_) return;
+    Decor d = owner_->decor();
+    d.behaviour = b;
+    owner_->editDecor(d);
+    decorRevision_ = owner_->decorRevision();
+    applyBehaviour(b);
+    return;
+  }
   Prefs p = prefs_;
   if (!applySetting(key, index, p)) return;
   prefs_ = p;
   try {
-    savePrefs(prefsPath(), prefs_);
+    savePrefs(prefsFile_, prefs_);   // a failed write is ignored: the setting still applies to this editor
   } catch (...) {
   }
   setWearLevel(p.wear);
   setTapeFont(tapeFontIdOf(p.tapeFont));
+  setHandwrittenValues(p.handwrittenValues);
+  applyNotesLayer();
+  if (key == kSetSize) setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
+}
+
+void Editor::applyBehaviour(const Behaviour& in) {
+  Behaviour b = in;
+  sanitizeBehaviour(b);
+  behaviour_ = b;
+  if (back_) back_->setSelected(kSetRecallMode, selectedFor(kSetRecallMode, prefs_, b));
+}
+
+// ---- Recall marks (shared fairy_ui/recall_marks.h; The Stripper's rules) --------------------------------------------
+double Editor::currentNorm(ParamID id) const {
+  auto* ctl = getController();
+  const auto* p = ctl->getParameterObject(id);
+  return controllerNorm(ctl, id, p ? p->getInfo().defaultNormalizedValue : 0.0);
+}
+
+// MARK NOW: the marks are the current values, kept in the instance decor (saved with the project, sent to the processor).
+void Editor::markRecallNow() {
+  double cur[kNumParams];
+  for (ParamID id = 0; id < kNumParams; ++id) cur[id] = currentNorm(id);
+  recall_.markNow(cur);
+  if (owner_) {
+    Decor d = owner_->decor();
+    d.recall = recall_;
+    owner_->editDecor(d);
+    decorRevision_ = owner_->decorRevision();
+  }
+  updateRecallMarks();
+}
+
+// The pen marks: the current value of every knob against its mark.
+void Editor::updateRecallMarks() {
+  if (!recallView_) return;
+  recallView_->setMarksExist(recall_.valid);
+  for (const RecallKnob& k : recallView_->knobs()) {
+    const auto id = static_cast<ParamID>(k.id);
+    recallView_->setValues(k.id, currentNorm(id), recall_.value(id));
+  }
+}
+
+// NOTES LAYER (a preference): the recall marks are the notes layer of Hotline.
+void Editor::applyNotesLayer() {
+  if (recallView_ && recallView_->isVisible() != prefs_.notes) recallView_->setVisible(prefs_.notes);
 }
 
 // One click clears the three clip LEDs: the hidden writable parameter goes to the processor, which clears the flags and
@@ -591,6 +750,7 @@ void Editor::syncFromController(ParamID id) {
 void Editor::applySideEffects(ParamID id, double norm) {
   const ControlSpec* spec = controlOf(id);
   if (silk_ && spec && spec->kind == Kind::Knob) silk_->setValueText(static_cast<int>(id), panelValueText(id, norm));
+  if (recallView_ && spec && spec->kind == Kind::Knob) recallView_->setValues(static_cast<int>(id), norm, recall_.value(id));
   if (id == kBypass || id == kCharacterIn) {
     if (id == kBypass) state_.bypass = norm >= 0.5;
     else state_.characterIn = norm >= 0.5;
@@ -612,7 +772,7 @@ void Editor::refreshDimming() {
 
 void Editor::valueChanged(CControl* control) {
   if (control == tapeEdit_) {   // the writing on a tape: confirmed unless Escape was pressed
-    if (!static_cast<TapeEdit*>(tapeEdit_)->cancelled) commitTapeText(tapeEditSlot_, tapeEdit_->getText().getString());
+    if (!static_cast<LimitedTextEdit*>(tapeEdit_)->cancelled()) commitTapeText(tapeEditSlot_, tapeEdit_->getText().getString());
     return;
   }
   const auto id = static_cast<ParamID>(control->getTag());

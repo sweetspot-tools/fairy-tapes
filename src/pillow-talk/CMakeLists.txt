@@ -2,7 +2,7 @@
 # Requires VST3 SDK at ${VST3_SDK_PATH} (defined by the suite root CMakeLists.txt)
 
 cmake_minimum_required(VERSION 3.25)
-project(PillowTalk VERSION 1.0.0 LANGUAGES CXX)
+project(PillowTalk VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 
@@ -95,6 +95,11 @@ add_custom_command(TARGET pillow_talk POST_BUILD
           "${PILLOW_TALK_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(pillow_talk "${PILLOW_TALK_BUNDLE}")
+
 target_link_libraries(pillow_talk PRIVATE sdk fairy_ui fairy_ui_widgets)
 if(APPLE)
   target_link_libraries(pillow_talk PRIVATE "-framework CoreFoundation")
@@ -141,7 +146,7 @@ add_test(NAME pillow_talk_screw_math_tests COMMAND pillow_talk_screw_math_tests)
 # Writing on the paper tapes (pure, no VSTGUI): font preference, text per slot, ink kept inside the tape.
 add_executable(pillow_talk_tapes_tests tests/test_tapes.cpp)
 target_include_directories(pillow_talk_tapes_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-target_link_libraries(pillow_talk_tapes_tests PRIVATE fairy_ui)
+target_link_libraries(pillow_talk_tapes_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME pillow_talk_tapes_tests COMMAND pillow_talk_tapes_tests)
 
 # User preferences file (pure C++, no SDK): defaults on missing or corrupt files, per-OS location.
@@ -174,6 +179,31 @@ target_include_directories(pillow_talk_layout_tests PRIVATE
 target_link_libraries(pillow_talk_layout_tests PRIVATE fairy_ui)
 add_test(NAME pillow_talk_layout_tests COMMAND pillow_talk_layout_tests)
 
+# Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
+# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
+# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+if(UNIX AND NOT APPLE)
+  add_executable(pillow_talk_editor_tests
+    tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    src/controller.cpp
+    src/engine.cpp
+    src/dsp/ducker.cpp
+    src/dsp/tape_echo.cpp
+    src/ui/duck_scope.cpp
+    src/ui/editor.cpp
+    src/ui/panel_view.cpp
+    src/ui/prefs.cpp
+    src/ui/decor.cpp
+    src/ui/tape_view.cpp
+  )
+  target_include_directories(pillow_talk_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+  target_link_libraries(pillow_talk_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
+  add_test(NAME pillow_talk_editor_tests COMMAND pillow_talk_editor_tests)
+endif()
+
 # Developer tool: draws the editor offscreen into a PNG (no host needed). Not built by default.
 add_executable(pillow_talk_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
@@ -193,7 +223,7 @@ add_executable(pillow_talk_render EXCLUDE_FROM_ALL
 target_include_directories(pillow_talk_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_compile_definitions(pillow_talk_render PRIVATE
   PILLOW_TALK_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets/")
-target_link_libraries(pillow_talk_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(pillow_talk_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.

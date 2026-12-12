@@ -1,6 +1,8 @@
 # Doggystyle — Concept & notes *(working title)*
 
-**Status:** Idea / parentesi. Ci ritorneremo più avanti. Nome non definitivo.
+**Status:** realizzato senza GUI (vedi il README del plugin). Nome non definitivo.
+
+> **Superato dal design** (`docs/superpowers/specs/2026-10-09-doggystyle-design.md`): là i due rami sono motori dedicati Slap (FET) e Thump (VCA), solo in parallelo, con NAM opzionale in coda. Queste note restano come storia della prima idea.
 
 ---
 
@@ -64,8 +66,8 @@ For **drums / heavy rock–metal–grindcore** and “hit the listener hard”:
 
 ## 6. Checklist (per quando ci si torna)
 
-- [ ] Decidere: solo parallelo o anche seriale (switch).
-- [ ] Scegliere due algoritmi concreti (FET-style, opto-style) e documentarli.
-- [ ] Decidere: NAM su GPU in coda sì/no (proposta: sì, opzionale).
+- [x] Decidere: solo parallelo o anche seriale (switch). Solo parallelo.
+- [x] Scegliere due algoritmi concreti: motori dedicati Slap (stile FET) e Thump (stile VCA), descritti nel design.
+- [x] Decidere: NAM su GPU in coda sì/no. Sì, opzionale.
 - [ ] Nome definitivo (Doggystyle o variante).
-- [ ] Parametri da esporre per i due comp + blend + eventuale NAM.
+- [x] Parametri da esporre per i due comp + blend + NAM (`CONTROLS.md`).

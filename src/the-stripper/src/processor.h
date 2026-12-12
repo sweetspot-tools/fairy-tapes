@@ -2,7 +2,7 @@
  * Fairy Tapes · The Stripper — VST3 Audio Processor.
  * Chain: Gain staging (not implemented) → EQ → Compression → Drive → Limiter → Gate.
  * EQ: 4K-EQ in both modes (Channel=Black/G, Mix bus=Brown/E). Compression: Multi-Comp DSP (Dusk port);
- * Channel = Voice/Drums/Classic, Mix bus = Bus only. No custom UI; host shows standard parameters.
+ * Channel = Voice/Drums/Classic, Mix bus = Bus only.
  */
 
 #pragma once
@@ -31,6 +31,7 @@ public:
 
   Steinberg::tresult PLUGIN_API initialize(Steinberg::FUnknown* context) override;
   Steinberg::tresult PLUGIN_API setActive(Steinberg::TBool state) override;
+  Steinberg::tresult PLUGIN_API setProcessing(Steinberg::TBool state) override;
   Steinberg::tresult PLUGIN_API setBusArrangements(
     Steinberg::Vst::SpeakerArrangement* inputs, Steinberg::int32 numIns,
     Steinberg::Vst::SpeakerArrangement* outputs, Steinberg::int32 numOuts) override;
@@ -53,6 +54,7 @@ private:
   Steinberg::Vst::ParamValue param_value_[kNumParams];
   std::string modelPath_;  // NAM model path restored from / saved to the state (loaded in a later step)
   std::vector<float> scratch_[2];
+  std::vector<float> sidechainScratch_[2];
   DSP::CompressionStub compressionStub_;
   DSP::FourKEQ fourkEq_;
   Shared::DSP::NamDrive namDrive_;

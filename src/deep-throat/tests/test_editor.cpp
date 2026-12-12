@@ -5,6 +5,9 @@
  * are the panel colour, the white box borders, the gap of the box titles, the LED / lamp colour families and the SCOPE
  * breath band; the exact colours, the fonts as the host
  * renders them and the 3D flip stay a manual check.
+ * Also the recall marks (shared fairy_ui/recall_marks.h, mandatory for every plug-in since 2026-12-04; model: Pillow
+ * Talk's tests): the pen marks on the knobs, MARK NOW and RECALL MARKS on the back, NOTES LAYER, Alt/Ctrl + double click,
+ * the load rule of the controller; and that the SETTINGS labels and hints fit the label column.
  */
 #include "controller.h"
 #include "params.h"
@@ -27,15 +30,21 @@
 #include "fairy_ui/back_widgets.h"
 #include "fairy_ui/controls.h"
 #include "fairy_ui/flip_view.h"
+#include "fairy_ui/knob_math.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meter_math.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/rack_controls.h"
+#include "fairy_ui/recall_marks_view.h"
 #include "fairy_ui/silkscreen.h"
 #include "fairy_ui/screw_view.h"
 #include "fairy_ui/silkscreen_view.h"
 #include "fairy_ui/tape_paper.h"
 #include "fairy_ui/wear_view.h"
 
+#include "state.h"
+
+#include "public.sdk/source/common/memorystream.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -43,6 +52,7 @@
 #include "vstgui/lib/events.h"
 #include "vstgui/lib/cbitmap.h"
 #include "vstgui/lib/cfont.h"
+#include "vstgui/lib/cframe.h"
 #include "vstgui/lib/coffscreencontext.h"
 #include "vstgui/lib/cviewcontainer.h"
 #include "vstgui/lib/platform/platformfactory.h"
@@ -151,7 +161,22 @@ struct EditorTest {
   static VSTGUI::CTextEdit* tapeEdit(const Editor& ed) { return ed.tapeEdit_; }
   static void closeTapeEdit(Editor& ed, bool confirm) { ed.closeTapeEdit(confirm); }
   static void loadAppearance(Editor& ed, const std::filesystem::path& file) { ed.loadAppearance(file); }
+  // What open() does with the preferences (Wear and the fonts again, never SIZE).
+  static void reloadAppearanceOnOpen(Editor& ed) { ed.reloadAppearanceOnOpen(); }
+  // The size the window has now (the preference may be ahead of it when the host refused).
+  static EditorSize appliedSize(const Editor& ed) { return ed.size_; }
+  // A frame that was never opened (no window): the editor zooms it as it zooms the real one.
+  static void setFrame(Editor& ed, VSTGUI::CFrame* frame) { ed.frame = frame; }
+  // Gives the editor the host's IPlugFrame (nullptr takes it away), as the host does through IPlugView::setFrame.
+  static Steinberg::tresult setPlugFrame(Editor& ed, Steinberg::IPlugFrame* frame) {
+    return static_cast<Steinberg::IPlugView&>(ed).setFrame(frame);
+  }
   static FairyTapes::Ui::TapeFontId valuesFont(const Editor& ed) { return ed.valuesFont_; }
+  static FairyTapes::Ui::RecallMarksView* recallView(const Editor& ed) { return ed.recallView_; }
+  // Every parameter from the controller, as the timer does for the host's changes.
+  static void syncAll(Editor& ed) {
+    for (Steinberg::Vst::ParamID id = 0; id < kNumParams; ++id) ed.syncFromController(id);
+  }
 };
 
 } // namespace FairyTapes::DeepThroat::Ui
@@ -162,6 +187,7 @@ using namespace FairyTapes::DeepThroat::Ui;
 namespace {
 int g_failed = 0, g_passed = 0;
 Controller* g_ctl = nullptr;
+std::filesystem::path g_prefsHome;   // the scratch $XDG_CONFIG_HOME: an editor made here never reads the user's file
 
 #define ASSERT_TRUE(expr) do { \
   if (!(expr)) { \
@@ -256,7 +282,11 @@ public:
     (id < kNumParams ? ends[id] : others) += 1;
     return Steinberg::kResultOk;
   }
-  Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32) override { return Steinberg::kResultOk; }
+  int latencyRestarts = 0;   // restartComponent(kLatencyChanged)
+  Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32 flags) override {
+    if (flags & Steinberg::Vst::kLatencyChanged) ++latencyRestarts;
+    return Steinberg::kResultOk;
+  }
   Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override {
     QUERY_INTERFACE(iid, obj, Steinberg::FUnknown::iid, Steinberg::Vst::IComponentHandler)
     QUERY_INTERFACE(iid, obj, Steinberg::Vst::IComponentHandler::iid, Steinberg::Vst::IComponentHandler)
@@ -324,7 +354,9 @@ bool dynamicTextsMatch(const Editor& ed) {
     if (got != want) std::fprintf(stderr, "  readout %d: \"%s\" (expected \"%s\")\n", (int)id, got.c_str(), want.c_str());
     return got == want;
   };
-  return tagIs(kTagModeName, modeTagLine1(m)) && tagIs(kTagModeInfo, modeTagLine2(m)) && tagIs(kTagBreath, detectorTag(m)) &&
+  const LatencyMode latency = g_ctl->decor().behaviour.latency;
+  return tagIs(kTagModeName, modeTagLine1(m)) && tagIs(kTagModeInfo, modeTagLine2(m)) && tagIs(kTagBreath, detectorTag(m, latency)) &&
+         readoutIs(ReadoutId::LiveDetector, liveDetectorText(latency)) &&
          tagIs(kTagDeEss, deEssNote(m)) && readoutIs(ReadoutId::RiderInfo, riderMaxText(m)) &&
          readoutIs(ReadoutId::EqHpf, eqHpfText(m, eq)) && readoutIs(ReadoutId::EqMud, eqMudText(m, eq)) &&
          readoutIs(ReadoutId::ToneMud, toneGainText(m, 0, tone)) && readoutIs(ReadoutId::TonePresence, toneGainText(m, 1, tone)) &&
@@ -515,18 +547,23 @@ void test_panel_grain_when_asset_found() {
     auto root = EditorTest::build(ed);
     ed.setWearLevel(FairyTapes::Ui::WearLevel::Off);
     auto bmp = drawOffscreen(root);
-    int lo = 255, hi = 0;
+    // The widest spread of one row of the left margin (clear of boxes, texts and screws), over many rows: the finer grain
+    // of the textures rendered from the preview filters (2026-12-03) varies little on a short row.
+    int widest = 0;
     if (bmp) {
       const Pixels px = pixelsOf(bmp);
-      for (int x = 6; x <= 20; ++x)
-        for (int y = 280; y <= 320; y += 10) {
+      for (int y = 240; y <= 420; ++y) {
+        int lo = 255, hi = 0;
+        for (int x = 6; x <= 20; ++x) {
           const int v = px.at(x, y).red;
           lo = std::min(lo, v);
           hi = std::max(hi, v);
         }
+        widest = std::max(widest, hi - lo);
+      }
     }
     EditorTest::destroy(ed, root);
-    return bmp ? hi - lo : -1;
+    return bmp ? widest : -1;
   };
   const int plain = rowSpread(false), grain = rowSpread(true);
   setResourcePath(false);
@@ -656,6 +693,51 @@ void test_user_edit_reaches_host_once() {
   EditorTest::destroy(ed, root);
 }
 
+// The mouse wheel over a knob, sent through both sides of the panel as the frame sends it (nothing above the knobs takes
+// it): every knob moves kWheelStep per notch, Shift a tenth of it, each notch one host edit with its printed value and no
+// echo; dimmed by BYPASS the knobs stay operable, as by the drag.
+void test_wheel_turns_every_knob() {
+  resetParams(g_ctl);
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  g_ctl->setComponentHandler(&g_host);
+  auto wheelAt = [&](FairyTapes::Ui::RackKnob* knob, double notches, bool shift) {
+    VSTGUI::MouseWheelEvent e;
+    e.mousePosition = knob->center();   // the front sits at the origin of the root
+    e.deltaY = notches;
+    if (shift) e.modifiers.add(VSTGUI::ModifierKey::Shift);
+    root->dispatchEvent(e);
+    return e.consumed;
+  };
+  int knobs = 0;
+  for (const bool bypass : {false, true}) {
+    g_ctl->setParamNormalized(kBypass, bypass ? 1.0 : 0.0);
+    for (const ControlSpec& spec : kControls) {
+      if (spec.kind != Kind::Knob) continue;
+      auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, spec.id));
+      ASSERT_TRUE(knob != nullptr && knob->isVisible() && knob->stepCount() == 0);
+      g_ctl->setParamNormalized(spec.id, 0.5);
+      EditorTest::tick(ed);
+      if (!bypass) ++knobs;
+      g_host.clear();
+      if (!wheelAt(knob, 1, false)) std::fprintf(stderr, "  knob %u: the wheel did not reach it\n", (unsigned)spec.id);
+      ASSERT_TRUE(g_host.begins[spec.id] == 1 && g_host.performs[spec.id] == 1 && g_host.ends[spec.id] == 1 && g_host.total() == 3);
+      const double up = 0.5 + FairyTapes::Ui::kWheelStep;
+      ASSERT_TRUE(std::fabs(g_ctl->getParamNormalized(spec.id) - up) < 1e-6);
+      ASSERT_TRUE(EditorTest::silkValue(ed, static_cast<int>(spec.id)) == formatKnobValue(spec.id, g_ctl->getParamNormalized(spec.id)));
+      EditorTest::tick(ed);
+      ASSERT_TRUE(g_host.total() == 3);   // no echo
+      ASSERT_TRUE(wheelAt(knob, -1, true));   // Shift: fine
+      ASSERT_TRUE(g_host.total() == 6);
+      ASSERT_TRUE(std::fabs(g_ctl->getParamNormalized(spec.id) - (up - FairyTapes::Ui::kWheelStep * FairyTapes::Ui::kFineDragFactor)) < 1e-6);
+    }
+  }
+  ASSERT_TRUE(knobs == 12);
+  g_ctl->setComponentHandler(nullptr);
+  resetParams(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
 // A double click on a knob brings it back to its default as one undoable edit.
 void test_double_click_resets_default() {
   Editor ed(g_ctl);
@@ -740,7 +822,7 @@ bool dimmingMatches(const Editor& ed, const DimState& s) {
   const ReadoutView* r = EditorTest::readouts(ed);
   if (!r) return false;
   for (const Readout& ro : kReadouts)
-    if (r->dimmed(ro.id) != (s.bypass || moduleOut(ro.module, s))) {
+    if (r->dimmed(ro.id) != (ro.module != Module::None && (s.bypass || moduleOut(ro.module, s)))) {   // the MODE text never dims
       std::fprintf(stderr, "  readout %d\n", (int)ro.id);
       return false;
     }
@@ -1054,12 +1136,18 @@ void test_meter_peak_hold_falls_after_hold() {
   ASSERT_TRUE(bar != nullptr && kMeterRows[2].id == kDispOutL);
   g_ctl->setParamNormalized(kDispOutL, 0.9);
   EditorTest::tick(ed);
-  g_ctl->setParamNormalized(kDispOutL, 0.1);
-  for (int t = 0; t < 40; ++t) EditorTest::tick(ed);   // 1.2 s < 1.5 s hold
+  // the processor keeps writing (every 16 ms): one write per timer run
+  auto run = [&](int n) {
+    for (int t = 0; t < n; ++t) {
+      g_ctl->setParamNormalized(kDispOutL, 0.1);
+      EditorTest::tick(ed);
+    }
+  };
+  run(40);   // 1.2 s < 1.5 s hold
   ASSERT_TRUE(near(bar->level(), 0.1) && near(bar->hold(), 0.9));
-  for (int t = 0; t < 40; ++t) EditorTest::tick(ed);   // 2.4 s: falling at 20 dB/s
+  run(40);   // 2.4 s: falling at 20 dB/s
   ASSERT_TRUE(bar->hold() < 0.85 && bar->hold() > 0.1);
-  for (int t = 0; t < 200; ++t) EditorTest::tick(ed);
+  run(200);
   ASSERT_TRUE(near(bar->hold(), 0.1));
   resetDisplay(g_ctl);
   EditorTest::destroy(ed, root);
@@ -1297,6 +1385,118 @@ void test_breath_and_gr_gated_by_in_and_bypass() {
   EditorTest::destroy(ed, root);
 }
 
+// As the preview: the Rider gain line of the SCOPE sits on 0 dB (the dashed middle, 0.5) while the global Bypass is on or
+// RIDER IN is off, whatever the engine reports (it keeps riding under Bypass); otherwise it shows kDispRider.
+void test_rider_line_at_zero_under_bypass_or_rider_off() {
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  ScopeView* scope = EditorTest::scope(ed);
+  ASSERT_TRUE(scope != nullptr);
+  auto rider = [&]() {
+    g_ctl->setParamNormalized(kDispRider, 0.9);
+    EditorTest::tick(ed);
+    return scope->history().at(scope->history().size() - 1).rider;
+  };
+  ASSERT_TRUE(near(rider(), 0.9));
+  g_ctl->setParamNormalized(kBypass, 1.0);
+  ASSERT_TRUE(rider() == 0.5f);
+  g_ctl->setParamNormalized(kBypass, 0.0);
+  ASSERT_TRUE(near(rider(), 0.9));
+  g_ctl->setParamNormalized(kRiderIn, 0.0);
+  ASSERT_TRUE(rider() == 0.5f);
+  g_ctl->setParamNormalized(kBreathIn, 0.0);   // another module's IN changes nothing
+  g_ctl->setParamNormalized(kRiderIn, 1.0);
+  ASSERT_TRUE(near(rider(), 0.9));
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kDispRider), 0.9));   // the display value stays as written
+  resetParams(g_ctl);
+  resetDisplay(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
+// Processing stops (the host deactivates the plug-in or stops calling process): the display values stop arriving and
+// would stay frozen. After Editor::kDisplayStaleRuns timer runs with no display value from the host the editor shows
+// neutral values: LEVEL rows falling to empty, clip LEDs and the BREATH lamp off, SCOPE points of silence with the Rider
+// line on 0 dB. The controller counts every display value the host writes (the same value again too), so a steady
+// signal never looks stopped; the first value that arrives again is shown at once.
+void test_displays_go_neutral_when_processing_stops() {
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  ScopeView* scope = EditorTest::scope(ed);
+  ReadoutView* lamp = EditorTest::lamp(ed);
+  ASSERT_TRUE(scope && lamp && Editor::kDisplayStaleRuns >= 10 && Editor::kDisplayStaleRuns <= 34);   // 0.3..1 s
+  auto write = [&]() {
+    for (int r = 0; r < kMeterRowCount; ++r) g_ctl->setParamNormalized(kMeterRows[r].id, 1.0);
+    g_ctl->setParamNormalized(kDispClipIn, 1.0);
+    g_ctl->setParamNormalized(kDispClipOut, 1.0);
+    g_ctl->setParamNormalized(kDispBreath, 0.9);
+    g_ctl->setParamNormalized(kDispVoice, 0.8);
+    g_ctl->setParamNormalized(kDispRider, 0.9);
+  };
+  auto live = [&]() {
+    const ScopePoint& p = scope->history().at(scope->history().size() - 1);
+    return litLeds(EditorTest::bar(ed, 0)) == 15 && EditorTest::clip(ed, 0)->isLit() && EditorTest::clip(ed, 1)->isLit() &&
+           lamp->lampLit() && near(p.voice, 0.8) && near(p.rider, 0.9) && p.breath > 0.5f;
+  };
+  auto neutral = [&]() {
+    const ScopePoint& p = scope->history().at(scope->history().size() - 1);
+    return !EditorTest::clip(ed, 0)->isLit() && !EditorTest::clip(ed, 1)->isLit() && !lamp->lampLit() && p.voice == 0.f &&
+           p.rider == 0.5f && p.breath == 0.f && litLeds(EditorTest::bar(ed, 4)) == 0;
+  };
+  for (int i = 0; i < 50; ++i) {   // the same values over and over: a steady signal, never stale
+    write();
+    EditorTest::tick(ed);
+    ASSERT_TRUE(live());
+  }
+  for (int i = 0; i < Editor::kDisplayStaleRuns - 1; ++i) {
+    EditorTest::tick(ed);
+    ASSERT_TRUE(live());   // not yet: a few missed writes are normal
+  }
+  EditorTest::tick(ed);
+  ASSERT_TRUE(neutral());
+  for (int i = 0; i < 200; ++i) EditorTest::tick(ed);   // the level rows fall to empty, the peak hold with them
+  ASSERT_TRUE(neutral() && litLeds(EditorTest::bar(ed, 0)) == 0 && EditorTest::bar(ed, 0)->hold() < 0.01);
+  ASSERT_TRUE(near(g_ctl->getParamNormalized(kDispInL), 1.0));   // the controller's values are left alone
+  write();
+  EditorTest::tick(ed);
+  ASSERT_TRUE(live());   // processing again
+  resetDisplay(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
+// No flash of old values: an editor opened on a stopped plug-in (display values written long ago) shows neutral values
+// from its first timer run, and the first real write still shows at once. The clear trigger the editor itself writes on a
+// clip click (kClearClips) is not a display value from the processor: it never makes stopped displays look live.
+void test_stopped_displays_neutral_from_open_and_clear_click() {
+  for (int r = 0; r < kMeterRowCount; ++r) g_ctl->setParamNormalized(kMeterRows[r].id, 1.0);
+  g_ctl->setParamNormalized(kDispClipIn, 1.0);
+  g_ctl->setParamNormalized(kDispBreath, 0.9);
+  g_ctl->setParamNormalized(kDispVoice, 0.8);
+  const uint32_t beat = g_ctl->displayBeat();
+  g_ctl->setParamNormalized(kClearClips, 1.0);
+  g_ctl->setParamNormalized(kClearClips, 0.0);
+  ASSERT_TRUE(g_ctl->displayBeat() == beat);   // the editor's own trigger is not counted
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  ScopeView* scope = EditorTest::scope(ed);
+  ReadoutView* lamp = EditorTest::lamp(ed);
+  ASSERT_TRUE(scope && lamp);
+  EditorTest::tick(ed);
+  const ScopePoint& p = scope->history().at(scope->history().size() - 1);
+  ASSERT_TRUE(p.voice == 0.f && p.breath == 0.f && !EditorTest::clip(ed, 0)->isLit() && !lamp->lampLit());
+  ASSERT_TRUE(litLeds(EditorTest::bar(ed, 0)) == 0);
+  // a click on a clip LED while stopped: still neutral
+  VSTGUI::CPoint where(kClips[0].cx, kClipRowY);
+  ASSERT_TRUE(EditorTest::clip(ed, 0)->onMouseDown(where, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!EditorTest::clip(ed, 0)->isLit() && litLeds(EditorTest::bar(ed, 0)) == 0);
+  // processing again: the first write shows at once
+  g_ctl->setParamNormalized(kDispInL, 1.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(litLeds(EditorTest::bar(ed, 0)) == 15 && near(scope->history().at(scope->history().size() - 1).voice, 0.8));
+  resetDisplay(g_ctl);
+  EditorTest::destroy(ed, root);
+}
+
 // Open / close 50 times (the editor from createView) with timer runs in between: after close() no timer is left and a
 // timer run touches none of the old views (meters, clips, scope keep their state while the display values move on).
 void test_editor_timer_stops_on_close() {
@@ -1376,6 +1576,65 @@ void test_wear_off_has_no_marks_and_no_tapes() {
   EditorTest::destroy(ed, root);
 }
 
+// Pixels of `v` drawn alone that differ from `ref` inside the view's rectangle.
+int changedPixels(VSTGUI::CView* v, const Pixels& ref) {
+  auto bmp = drawOffscreen(v);
+  const Pixels now = pixelsOf(bmp);
+  const VSTGUI::CRect r = v->getViewSize();
+  int n = 0;
+  for (int y = static_cast<int>(r.top); y < static_cast<int>(r.bottom); ++y)
+    for (int x = static_cast<int>(r.left); x < static_cast<int>(r.right); ++x) {
+      const VSTGUI::CColor a = now.at(x, y), b = ref.at(x, y);
+      n += (a.red != b.red || a.green != b.green || a.blue != b.blue) ? 1 : 0;
+    }
+  return n;
+}
+
+// Every knob and button gets its own wear (caps and faces, DESIGN_SYSTEM "Materiale e texture"), as in Pillow Talk: from
+// the instance seed, at the panel's level, on every kind of control the editor uses (RackKnob, RackToggle, RackLitChoice,
+// RackCycle); none at Off; another seed (re-roll, state recall) gives other marks.
+void test_controls_wear_follows_level_and_seed() {
+  setResourcePath(false);
+  clearDecor();
+  Editor ed(g_ctl);
+  auto root = EditorTest::build(ed);
+  const ParamID ids[] = {kInput, kTone, kBypass, kRiderIn, kMode, kCompRatio};   // knob x2, toggle x2, lit choice, cycle
+  std::vector<VSTGUI::CView*> views;
+  for (ParamID id : ids) views.push_back(EditorTest::control(ed, id));
+  for (VSTGUI::CView* v : views) ASSERT_TRUE(v != nullptr);
+  ASSERT_TRUE(dynamic_cast<FairyTapes::Ui::RackLitChoice*>(views[4]) && dynamic_cast<FairyTapes::Ui::RackCycle*>(views[5]));
+  ASSERT_TRUE(ed.wearLevel() == WearLevel::Light);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> atOpen;   // as built: the default Light wear is already there
+  for (VSTGUI::CView* v : views) atOpen.push_back(drawOffscreen(v));
+  ed.setWearLevel(WearLevel::Off);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> clean;
+  for (std::size_t k = 0; k < views.size(); ++k) {
+    ASSERT_TRUE(changedPixels(views[k], pixelsOf(atOpen[k])) > 0);
+    clean.push_back(drawOffscreen(views[k]));
+  }
+  ed.setWearLevel(WearLevel::Heavy);
+  std::vector<VSTGUI::SharedPointer<VSTGUI::CBitmap>> heavy;
+  for (std::size_t k = 0; k < views.size(); ++k) {
+    const int changed = changedPixels(views[k], pixelsOf(clean[k]));
+    if (changed == 0) std::fprintf(stderr, "  no wear on control %u\n", static_cast<unsigned>(ids[k]));
+    ASSERT_TRUE(changed > 0);
+    heavy.push_back(drawOffscreen(views[k]));
+  }
+  // Re-roll: another seed, other marks on the controls too.
+  const uint32_t seed = ed.wearSeed();
+  ed.reroll();
+  ASSERT_TRUE(ed.wearSeed() != seed);
+  ASSERT_TRUE(changedPixels(views[0], pixelsOf(heavy[0])) > 0);
+  ed.setWearLevel(WearLevel::Off);
+  for (std::size_t k = 0; k < views.size(); ++k) ASSERT_TRUE(changedPixels(views[k], pixelsOf(clean[k])) == 0);
+  ed.setWearLevel(WearLevel::Light);
+  EditorTest::destroy(ed, root);
+  Decor d = g_ctl->decor();
+  d.seed = 0x51u;   // the fixed seed of the other tests
+  g_ctl->editDecor(d);
+  clearDecor();
+}
+
 // Wear Light -> Heavy -> Light: the same views (panel, wear, controls, screws), new marks and tapes for the level, tapes
 // drawn in the 4 px box of the decor model, every decor layer between the silkscreen and the controls.
 void test_wear_level_change_redraws_without_rebuild() {
@@ -1428,8 +1687,8 @@ void test_wear_level_change_redraws_without_rebuild() {
   EditorTest::destroy(ed, root);
 }
 
-// A click on a tape opens a field; 40 typed characters (some not ASCII) are stored as the 14-character printable ASCII
-// text through one editDecor; Escape stores nothing.
+// A click on a tape opens a field that stops at 14 characters; of 40 typed characters (some not ASCII) the first 14 are
+// kept and stored as printable ASCII through one editDecor; Escape stores nothing.
 void test_tape_text_edit_goes_to_decor() {
   clearDecor();
   Editor ed(g_ctl);
@@ -1445,13 +1704,18 @@ void test_tape_text_edit_goes_to_decor() {
   ASSERT_TRUE(field != nullptr && root->isChild(field));
   const std::string typed = "  Lead vox \xC3\xA9 take 3 - keep it, sure!!!!";   // 40 bytes, two of them not ASCII
   ASSERT_TRUE(typed.size() == 40);
+  // the field stops at 14 characters (code points) while typing
+  auto* limited = dynamic_cast<FairyTapes::Ui::LimitedTextEdit*>(field);
+  ASSERT_TRUE(limited != nullptr && limited->maxChars() == FairyTapes::Ui::kTapeTextMaxChars);
   field->setText(typed.c_str());
+  const std::string kept = FairyTapes::Ui::utf8Prefix(typed, FairyTapes::Ui::kTapeTextMaxChars);
+  ASSERT_TRUE(field->getText() == kept.c_str() && FairyTapes::Ui::utf8Length(kept) == 14);
   ed.valueChanged(field);   // Enter
   EditorTest::closeTapeEdit(ed, true);
   ASSERT_TRUE(EditorTest::tapeEdit(ed) == nullptr && !root->isChild(field));
   ASSERT_TRUE(g_ctl->decorRevision() == rev0 + 1);   // one editDecor
   const std::string stored = tapeTextFor(g_ctl->decor(), slot);
-  ASSERT_TRUE(stored == sanitizeTapeText(typed) && stored.size() == 14);
+  ASSERT_TRUE(stored == sanitizeTapeText(kept) && !stored.empty() && stored.size() <= 14);
   for (char c : stored) ASSERT_TRUE(c >= 0x20 && c <= 0x7E);
   ASSERT_TRUE(tape->text() == stored);
   // Escape: nothing stored
@@ -1894,9 +2158,404 @@ void test_modes_tab_follows_mode() {
   back->setVisible(false);
   EditorTest::destroy(ed, root);
 }
+
+// ---- SIZE (Task 14): the window is 1000 x 614 x the host factor x the SIZE of the preferences ---------------------------
+
+// The plug-in's preferences file in the scratch folder.
+std::filesystem::path userPrefsFile() { return g_prefsHome / "FairyTapes" / "DeepThroat.prefs"; }
+void writePrefs(const std::filesystem::path& file, const std::string& text) {
+  std::filesystem::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+std::string fileText(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+// The window size the editor reports to the host.
+Steinberg::ViewRect windowOf(Editor& ed) {
+  Steinberg::ViewRect r{};
+  ed.getSize(&r);
+  return r;
+}
+
+// The host's side of the view: records every resize request and accepts or refuses it.
+class FakePlugFrame : public Steinberg::IPlugFrame {
+public:
+  bool accept = true;
+  std::vector<Steinberg::ViewRect> requests;
+  int refs = 0;
+  Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView*, Steinberg::ViewRect* r) override {
+    if (r) requests.push_back(*r);
+    return accept ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+  }
+  Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override {
+    QUERY_INTERFACE(iid, obj, Steinberg::FUnknown::iid, Steinberg::IPlugFrame)
+    QUERY_INTERFACE(iid, obj, Steinberg::IPlugFrame::iid, Steinberg::IPlugFrame)
+    *obj = nullptr;
+    return Steinberg::kNoInterface;
+  }
+  Steinberg::uint32 PLUGIN_API addRef() override { return static_cast<Steinberg::uint32>(++refs); }
+  Steinberg::uint32 PLUGIN_API release() override { return static_cast<Steinberg::uint32>(--refs); }
+};
+
+// SIZE 90 gives 900 x 553 (614 x 0.9 = 552.6), times a host factor of 2 gives 1800 x 1105; the size constraint answers
+// only that size. A missing file gives SIZE 100.
+void test_window_size_from_prefs_and_host_factor() {
+  const auto file = g_prefsHome / "size90" / "DeepThroat.prefs";
+  writePrefs(file, "size=90\n");
+  Editor ed(g_ctl);
+  EditorTest::loadAppearance(ed, file);
+  ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S90);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 900 && windowOf(ed).getHeight() == 553);
+  ASSERT_TRUE(ed.setContentScaleFactor(2.0f) == Steinberg::kResultTrue);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 1800 && windowOf(ed).getHeight() == 1105);
+  Steinberg::ViewRect asked(0, 0, 1000, 614);
+  ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue);
+  ASSERT_TRUE(asked.getWidth() == 1800 && asked.getHeight() == 1105);
+  EditorTest::loadAppearance(ed, g_prefsHome / "missing" / "DeepThroat.prefs");
+  ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S100);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 2000 && windowOf(ed).getHeight() == 1228);
+}
+
+// The editor made through the controller reads the SIZE of the user's preferences file (here the scratch one), so the
+// host's first getSize is the window it will open.
+void test_created_view_reads_size() {
+  writePrefs(userPrefsFile(), "size=125\n");
+  Steinberg::IPlugView* view = g_ctl->createView(Steinberg::Vst::ViewType::kEditor);
+  std::filesystem::remove(userPrefsFile());
+  ASSERT_TRUE(view != nullptr);
+  Steinberg::ViewRect r{};
+  const bool ok = view->getSize(&r) == Steinberg::kResultOk;
+  const int refs = static_cast<int>(view->release());
+  ASSERT_TRUE(ok && r.getWidth() == 1250 && r.getHeight() == 768);   // 614 x 1.25 = 767.5, rounded
+  ASSERT_TRUE(refs == 0);
+}
+
+// SIZE on the back reaches the window at once: the host is asked (IPlugFrame::resizeView) for the new size, the frame's
+// zoom follows, size= is written to the plug-in's own file; the host factor multiplies; the same choice asks nothing.
+void test_size_change_resizes_window() {
+  namespace fs = std::filesystem;
+  const fs::path dir = g_prefsHome / "dt_size_ok";
+  const fs::path file = dir / "FairyTapes" / "DeepThroat.prefs";
+  fs::remove_all(dir);
+  FakePlugFrame host;
+  {
+    Editor ed(g_ctl);
+    EditorTest::loadAppearance(ed, file);   // no file: 100 %
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, &host) == Steinberg::kResultTrue);
+    auto root = EditorTest::buildSides(ed);
+    auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, 1000, 614), &ed);
+    EditorTest::setFrame(ed, frame);
+    FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+    ASSERT_TRUE(back != nullptr && back->selected(kSetSize) == 2 && windowOf(ed).getWidth() == 1000);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 1));   // 90 %
+    ASSERT_TRUE(host.requests.size() == 1 && host.requests[0].getWidth() == 900 && host.requests[0].getHeight() == 553);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 900 && windowOf(ed).getHeight() == 553);
+    Steinberg::ViewRect asked{};
+    ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue && asked.getWidth() == 900 && asked.getHeight() == 553);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 0.9) < 1e-9 && std::fabs(frame->getWidth() - 900) < 1e-6);
+    ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S90 && back->selected(kSetSize) == 1);
+    ASSERT_TRUE(loadPrefs(file).size == EditorSize::S90 && fileText(file).find("size=90") != std::string::npos);
+    ASSERT_TRUE(ed.setContentScaleFactor(1.5f) == Steinberg::kResultTrue);   // the host factor and SIZE multiply
+    ASSERT_TRUE(host.requests.size() == 2 && host.requests[1].getWidth() == 1350 && host.requests[1].getHeight() == 829);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3));   // 125 %
+    ASSERT_TRUE(host.requests.size() == 3 && host.requests[2].getWidth() == 1875 && host.requests[2].getHeight() == 1151);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 1.875) < 1e-9 && fileText(file).find("size=125") != std::string::npos);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3) && host.requests.size() == 3);   // the same choice again asks nothing
+    EditorTest::destroy(ed, root);
+    EditorTest::setFrame(ed, nullptr);
+    frame->forget();
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, nullptr) == Steinberg::kResultTrue);
+  }
+  ASSERT_TRUE(host.refs == 0);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+// The host refuses the new size: the window keeps its size and its frame zoom, the choice is still saved (the next editor
+// opens with it), another setting does not ask again, and a later request the host accepts goes through.
+void test_size_change_refused_by_host() {
+  namespace fs = std::filesystem;
+  const fs::path dir = g_prefsHome / "dt_size_refused";
+  const fs::path file = dir / "FairyTapes" / "DeepThroat.prefs";
+  fs::remove_all(dir);
+  FakePlugFrame host;
+  host.accept = false;
+  {
+    Editor ed(g_ctl);
+    EditorTest::loadAppearance(ed, file);
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, &host) == Steinberg::kResultTrue);
+    auto root = EditorTest::buildSides(ed);
+    auto* frame = new VSTGUI::CFrame(VSTGUI::CRect(0, 0, 1000, 614), &ed);
+    EditorTest::setFrame(ed, frame);
+    FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+    ASSERT_TRUE(back != nullptr);
+    ASSERT_TRUE(chooseOption(back, kSetSize, 3));   // 125 %: the host says no
+    ASSERT_TRUE(host.requests.size() == 1 && host.requests[0].getWidth() == 1250 && host.requests[0].getHeight() == 768);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && windowOf(ed).getHeight() == 614);
+    Steinberg::ViewRect asked{};
+    ASSERT_TRUE(ed.checkSizeConstraint(&asked) == Steinberg::kResultTrue && asked.getWidth() == 1000 && asked.getHeight() == 614);
+    ASSERT_TRUE(std::fabs(frame->getTransform().m11 - 1.0) < 1e-9 && std::fabs(frame->getWidth() - 1000) < 1e-6);
+    ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S100);
+    ASSERT_TRUE(EditorTest::prefs(ed).size == EditorSize::S125 && back->selected(kSetSize) == 3);   // the choice stands
+    ASSERT_TRUE(loadPrefs(file).size == EditorSize::S125);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(chooseOption(back, kSetWear, back->selected(kSetWear) == 0 ? 1 : 0));   // another setting: not asked again
+    ASSERT_TRUE(host.requests.size() == 1 && loadPrefs(file).size == EditorSize::S125);
+    ASSERT_TRUE(ed.setContentScaleFactor(2.0f) == Steinberg::kResultTrue);   // a refused host factor: the window stays
+    ASSERT_TRUE(host.requests.size() == 2 && windowOf(ed).getWidth() == 1000 && std::fabs(frame->getTransform().m11 - 1.0) < 1e-9);
+    Editor next(g_ctl);   // the next editor opens with the saved size
+    EditorTest::loadAppearance(next, file);
+    ASSERT_TRUE(windowOf(next).getWidth() == 1250 && EditorTest::appliedSize(next) == EditorSize::S125);
+    host.accept = true;
+    ASSERT_TRUE(chooseOption(back, kSetSize, 1));   // 90 %, accepted
+    ASSERT_TRUE(host.requests.size() == 3 && host.requests[2].getWidth() == 900);
+    ASSERT_TRUE(windowOf(ed).getWidth() == 900 && std::fabs(frame->getTransform().m11 - 0.9) < 1e-9 && loadPrefs(file).size == EditorSize::S90);
+    ed.setWearLevel(WearLevel::Light);
+    EditorTest::destroy(ed, root);
+    EditorTest::setFrame(ed, nullptr);
+    frame->forget();
+    ASSERT_TRUE(EditorTest::setPlugFrame(ed, nullptr) == Steinberg::kResultTrue);
+  }
+  ASSERT_TRUE(host.refs == 0);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+// open() reads Wear and the fonts again but never SIZE: the window was fixed when the editor was made (the host knows it).
+void test_open_does_not_reread_size() {
+  std::filesystem::remove(userPrefsFile());
+  Editor ed(g_ctl);
+  ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && EditorTest::appliedSize(ed) == EditorSize::S100);
+  writePrefs(userPrefsFile(), "size=125\nwear=Heavy\n");
+  EditorTest::reloadAppearanceOnOpen(ed);
+  std::filesystem::remove(userPrefsFile());
+  ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && windowOf(ed).getHeight() == 614);
+  ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S100 && EditorTest::prefs(ed).size == EditorSize::S100);
+  ASSERT_TRUE(ed.wearLevel() == WearLevel::Heavy);   // the rest is read again
+}
 } // namespace
 
+// LATENCY on the back (spec 9b): the BEHAVIOUR row shows the instance's setting; a choice goes to the controller's decor
+// (saved with the project, sent to the processor), asks the host to re-read the latency once per change, and the front
+// shows "LEVEL DETECTOR . LIVE" in amber in MODE and LEVEL as the BREATH tag in every mode (MIX: no text, the mode's
+// tag). A setting that arrives from the host (state recall, another editor) is applied on the next tick, on both sides.
+void test_latency_setting_on_back_and_front() {
+  clearDecor();
+  g_host.clear();
+  g_ctl->setComponentHandler(&g_host);
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  ASSERT_TRUE(back != nullptr && back->selected(kSetLatency) == 0);
+  ASSERT_TRUE(readout(ed, ReadoutId::LiveDetector).empty() && dynamicTextsMatch(ed));
+  const uint32_t seed = ed.wearSeed();
+  ASSERT_TRUE(chooseOption(back, kSetLatency, 1));
+  ASSERT_TRUE(g_ctl->decor().behaviour.latency == LatencyMode::Live && g_host.latencyRestarts == 1);
+  ASSERT_TRUE(back->selected(kSetLatency) == 1);
+  ASSERT_TRUE(readout(ed, ReadoutId::LiveDetector) == "LEVEL DETECTOR \xC2\xB7 LIVE");
+  ASSERT_TRUE(EditorTest::tag(ed, kTagBreath) && EditorTest::tag(ed, kTagBreath)->text == "LEVEL");
+  ASSERT_TRUE(dynamicTextsMatch(ed) && ed.wearSeed() == seed && g_ctl->decor().seed == seed);   // the decor is kept
+  EditorTest::tick(ed);
+  ASSERT_TRUE(g_host.latencyRestarts == 1 && back->selected(kSetLatency) == 1);
+  for (int i : {2, 1, 0}) {   // every mode: the same LIVE text
+    g_ctl->setParamNormalized(kMode, i / 2.0);
+    EditorTest::tick(ed);
+    ASSERT_TRUE(dynamicTextsMatch(ed) && readout(ed, ReadoutId::LiveDetector) == "LEVEL DETECTOR \xC2\xB7 LIVE");
+  }
+  ASSERT_TRUE(chooseOption(back, kSetLatency, 1));   // the same choice again: nothing to restart
+  ASSERT_TRUE(g_host.latencyRestarts == 1);
+  ASSERT_TRUE(chooseOption(back, kSetLatency, 0));
+  ASSERT_TRUE(g_ctl->decor().behaviour.latency == LatencyMode::Mix && g_host.latencyRestarts == 2);
+  ASSERT_TRUE(readout(ed, ReadoutId::LiveDetector).empty() && dynamicTextsMatch(ed));
+  ASSERT_TRUE(EditorTest::tag(ed, kTagBreath)->text == detectorTag(Mode::Speak));
+  // From the host side: applied on the tick.
+  Decor d = g_ctl->decor();
+  d.behaviour.latency = LatencyMode::Live;
+  g_ctl->editDecor(d);
+  ASSERT_TRUE(g_host.latencyRestarts == 3);
+  ASSERT_TRUE(readout(ed, ReadoutId::LiveDetector).empty());   // not before the timer
+  EditorTest::tick(ed);
+  ASSERT_TRUE(back->selected(kSetLatency) == 1 && readout(ed, ReadoutId::LiveDetector) == "LEVEL DETECTOR \xC2\xB7 LIVE");
+  ASSERT_TRUE(dynamicTextsMatch(ed));
+  // It never dims (MODE), not even with the global Bypass.
+  g_ctl->setParamNormalized(kBreathIn, 0.0);
+  g_ctl->setParamNormalized(kBypass, 1.0);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(!EditorTest::readouts(ed)->dimmed(ReadoutId::LiveDetector));
+  resetParams(g_ctl);
+  EditorTest::destroy(ed, root);
+  clearDecor();   // back to MIX
+  ASSERT_TRUE(g_host.latencyRestarts == 4);
+  g_ctl->setComponentHandler(nullptr);
+}
+
+// ---- Recall marks (shared fairy_ui/recall_marks.h, 2026-12-04) -----------------------------------------------------
+// The decor of the controller with no recall marks, Auto (a fresh instance); the parameters at their defaults.
+void resetRecall() {
+  Decor d = g_ctl->decor();
+  d.recall = {};
+  d.behaviour.recallMode = 0;
+  g_ctl->editDecor(d);
+  resetParams(g_ctl);
+}
+
+// The pen marks on the front: none on a fresh instance; MARK NOW (back, BEHAVIOUR) marks the current values; a knob moved
+// away shows its mark (2 % of the travel); knobs only (not the buttons, MODE or the cycle buttons); NOTES LAYER HIDE
+// hides them all.
+void test_recall_marks_on_the_front() {
+  resetRecall();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditorTest::syncAll(ed);
+  FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  ASSERT_TRUE(marks != nullptr && back != nullptr && marks->isVisible());   // NOTES LAYER: SHOW by default
+  int knobs = 0;
+  for (const ControlSpec& c : kControls) {
+    bool listed = false;
+    for (const auto& k : marks->knobs()) {
+      if (k.id != static_cast<int>(c.id)) continue;
+      listed = true;
+      ASSERT_TRUE(k.cx == knobCentreX(c) && k.cy == knobCentreY(c) && k.capRadius == c.capRadius);   // on the cap's scale
+    }
+    ASSERT_TRUE(listed == (c.kind == Kind::Knob));   // knobs only
+    if (c.kind == Kind::Knob) ++knobs;
+  }
+  ASSERT_TRUE(static_cast<int>(marks->knobs().size()) == knobs && knobs == 12);
+
+  g_ctl->setParamNormalized(kTone, 0.3);
+  EditorTest::syncAll(ed);
+  ASSERT_TRUE(!marks->markShown(kTone));   // a fresh instance has no marks
+  const int mark = FairyTapes::Ui::findItem(back->content(), kSetMarkNow);
+  ASSERT_TRUE(mark >= 0 && back->content().items[static_cast<std::size_t>(mark)].onPress);
+  const uint32_t seed = ed.wearSeed();
+  back->content().items[static_cast<std::size_t>(mark)].onPress();   // MARK NOW (not RE-ROLL)
+  ASSERT_TRUE(ed.wearSeed() == seed && g_ctl->decor().seed == seed);
+  ASSERT_TRUE(g_ctl->decor().recall.valid && g_ctl->decor().recall.values[kTone] == 0.3);
+  ASSERT_TRUE(!marks->markShown(kTone));
+  g_ctl->setParamNormalized(kTone, 0.31);   // under 2 %
+  EditorTest::syncAll(ed);
+  ASSERT_TRUE(!marks->markShown(kTone));
+  g_ctl->setParamNormalized(kTone, 0.6);
+  g_ctl->setParamNormalized(kToneIn, 0.0);      // a button: never a mark
+  g_ctl->setParamNormalized(kCompRatio, 1.0);   // a cycle button: never a mark
+  g_ctl->setParamNormalized(kMode, 1.0);        // MODE: never a mark
+  EditorTest::syncAll(ed);
+  ASSERT_TRUE(marks->markShown(kTone) && !marks->markShown(kToneIn) && !marks->markShown(kCompRatio) && !marks->markShown(kMode));
+
+  // Alt/Ctrl + double click: back to the mark while it shows, else the plain double click
+  auto* knob = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kTone));
+  ASSERT_TRUE(knob != nullptr && knob->altDoubleClickTarget);
+  float v = -1.f;
+  ASSERT_TRUE(knob->altDoubleClickTarget(v) && std::fabs(v - 0.3f) < 1e-6f);
+  auto* still = dynamic_cast<FairyTapes::Ui::RackKnob*>(EditorTest::control(ed, kCompAmount));
+  ASSERT_TRUE(still != nullptr && still->altDoubleClickTarget && !still->altDoubleClickTarget(v));
+
+  // a user edit through the knob (valueChanged) updates the mark at once
+  knob->setValueNormalized(0.3f);
+  ed.valueChanged(knob);
+  ASSERT_TRUE(!marks->markShown(kTone));
+
+  // NOTES LAYER: HIDE hides the marks, SHOW brings them back (a preference)
+  ASSERT_TRUE(chooseOption(back, kSetNotes, 0));
+  ASSERT_TRUE(!marks->isVisible() && !EditorTest::prefs(ed).notes && back->selected(kSetNotes) == 0);
+  ASSERT_TRUE(chooseOption(back, kSetNotes, 1));
+  ASSERT_TRUE(marks->isVisible() && EditorTest::prefs(ed).notes);
+  EditorTest::destroy(ed, root);
+  resetRecall();
+}
+
+// RECALL MARKS on the back goes to the instance (saved with the project) and never restarts the processor (only LATENCY
+// does); marks changed elsewhere (a state, the processor) reach the front on the timer.
+void test_recall_mode_and_marks_from_the_controller() {
+  resetRecall();
+  g_host.clear();
+  g_ctl->setComponentHandler(&g_host);
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditorTest::syncAll(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
+  ASSERT_TRUE(back != nullptr && marks != nullptr && back->selected(kSetRecallMode) == 0);
+  ASSERT_TRUE(chooseOption(back, kSetRecallMode, 1));
+  ASSERT_TRUE(g_ctl->decor().behaviour.recallMode == 1 && back->selected(kSetRecallMode) == 1);
+  ASSERT_TRUE(g_ctl->decor().behaviour.latency == LatencyMode::Mix && g_host.latencyRestarts == 0);
+  Decor d = g_ctl->decor();
+  d.recall.valid = true;
+  d.recall.values.fill(0.0);
+  g_ctl->editDecor(d);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(marks->markShown(kInput));   // INPUT at its default (0.5) now sits away from its mark
+  d.behaviour.recallMode = 0;              // undo / a state: the back follows
+  g_ctl->editDecor(d);
+  EditorTest::tick(ed);
+  ASSERT_TRUE(back->selected(kSetRecallMode) == 0 && g_host.latencyRestarts == 0);
+  EditorTest::destroy(ed, root);
+  g_ctl->setComponentHandler(nullptr);
+  resetRecall();
+}
+
+// The controller's load rule (setComponentState): Auto marks the values just loaded, Manual keeps the saved marks.
+void test_controller_marks_at_project_load() {
+  Controller ctl;
+  ctl.initialize(nullptr);
+  double values[kNumParams];
+  loadDefaults(values);
+  values[kTone] = 0.2;
+  Decor s;
+  s.seed = 5;
+  s.recall.valid = true;
+  s.recall.values.fill(0.7);
+  for (uint32_t mode : {0u, 1u}) {
+    s.behaviour.recallMode = mode;
+    std::vector<uint8_t> bytes;
+    serializeState(values, s, bytes);
+    auto* stream = new Steinberg::MemoryStream(bytes.data(), static_cast<Steinberg::TSize>(bytes.size()));
+    ASSERT_TRUE(ctl.setComponentState(stream) == Steinberg::kResultOk);
+    stream->release();
+    const Decor d = ctl.decor();
+    ASSERT_TRUE(d.recall.valid && d.behaviour.recallMode == mode);
+    ASSERT_TRUE(d.recall.values[kTone] == (mode == 0 ? 0.2 : 0.7));
+  }
+  ctl.terminate();
+}
+
+// SETTINGS: every label (13 px) and hint (10 px, bold Arial as BackView draws them) ends before its row's control.
+void test_settings_text_fits_the_label_column() {
+  const auto content = backContent(Prefs{}, Behaviour{});
+  const auto& L = FairyTapes::Ui::backLayoutFor(kEditorHeight);
+  auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(100, 100), 1.0);
+  ASSERT_TRUE(ctx != nullptr);
+  ctx->beginDraw();
+  bool fits = true;
+  for (std::size_t i = 0; i < content.items.size(); ++i) {
+    const auto& it = content.items[i];
+    const double x0 = FairyTapes::Ui::labelX(it.column, L);
+    const auto box = FairyTapes::Ui::itemControlBox(it, FairyTapes::Ui::itemRow(content.items, i), L);
+    ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 13, VSTGUI::kBoldFace));
+    const double label = ctx->getStringWidth(it.label.c_str());
+    ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 10, VSTGUI::kBoldFace));
+    const double hint = it.hint.empty() ? 0.0 : ctx->getStringWidth(it.hint.c_str());
+    if (x0 + std::max(label, hint) + 6 > box.x) {
+      std::fprintf(stderr, "  %s: label %.0f px, hint \"%s\" %.0f px, room %.0f px\n", it.label.c_str(), label, it.hint.c_str(),
+                   hint, box.x - x0 - 6);
+      fits = false;
+    }
+  }
+  ctx->endDraw();
+  ASSERT_TRUE(fits);
+}
+
 int main() {
+  // The editor reads its SIZE (and the rest of the preferences) when it is made: a scratch folder, never the user's.
+  char scratch[] = "/tmp/deep_throat_editor_XXXXXX";
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  g_prefsHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   VSTGUI::init(nullptr);
   setResourcePath(false);
   Controller ctl;
@@ -1920,6 +2579,7 @@ int main() {
   RUN_TEST(test_editor_controls_follow_host);
   RUN_TEST(test_user_edit_reaches_host_once);
   RUN_TEST(test_double_click_resets_default);
+  RUN_TEST(test_wheel_turns_every_knob);
   RUN_TEST(test_mode_change_updates_dynamic_texts);
   RUN_TEST(test_in_off_dims_module_controls);
   RUN_TEST(test_listen_dims_with_its_module);
@@ -1937,7 +2597,11 @@ int main() {
   RUN_TEST(test_scope_and_level_dim_only_on_bypass);
   RUN_TEST(test_editor_timer_stops_on_close);
   RUN_TEST(test_breath_and_gr_gated_by_in_and_bypass);
+  RUN_TEST(test_rider_line_at_zero_under_bypass_or_rider_off);
+  RUN_TEST(test_displays_go_neutral_when_processing_stops);
+  RUN_TEST(test_stopped_displays_neutral_from_open_and_clear_click);
   RUN_TEST(test_wear_off_has_no_marks_and_no_tapes);
+  RUN_TEST(test_controls_wear_follows_level_and_seed);
   RUN_TEST(test_wear_level_change_redraws_without_rebuild);
   RUN_TEST(test_tape_text_edit_goes_to_decor);
   RUN_TEST(test_screw_drag_stores_angle_once);
@@ -1951,9 +2615,21 @@ int main() {
   RUN_TEST(test_settings_failed_write_is_ignored);
   RUN_TEST(test_tab_links_order);
   RUN_TEST(test_modes_tab_follows_mode);
+  RUN_TEST(test_latency_setting_on_back_and_front);
+  RUN_TEST(test_recall_marks_on_the_front);
+  RUN_TEST(test_recall_mode_and_marks_from_the_controller);
+  RUN_TEST(test_controller_marks_at_project_load);
+  RUN_TEST(test_settings_text_fits_the_label_column);
+  RUN_TEST(test_window_size_from_prefs_and_host_factor);
+  RUN_TEST(test_created_view_reads_size);
+  RUN_TEST(test_size_change_resizes_window);
+  RUN_TEST(test_size_change_refused_by_host);
+  RUN_TEST(test_open_does_not_reread_size);
   ctl.terminate();
   g_ctl = nullptr;
   VSTGUI::exit();
+  std::error_code ec;
+  std::filesystem::remove_all(g_prefsHome, ec);
   std::printf("deep_throat_editor_tests: %d passed, %d failed\n", g_passed, g_failed);
   return g_failed ? 1 : 0;
 }

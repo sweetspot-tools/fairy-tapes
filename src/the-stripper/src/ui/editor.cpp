@@ -22,11 +22,13 @@
 #include "fairy_ui/controls.h"
 #include "fairy_ui/editor_size.h"
 #include "fairy_ui/draw_util.h"
+#include "fairy_ui/limited_text_edit.h"
 #include "fairy_ui/meters.h"
 #include "fairy_ui/silkscreen_view.h"
 #include "fairy_ui/wear_view.h"
 #include "fairy_ui/rack_controls.h"
 #include "fairy_ui/sanitize.h"
+#include "fairy_ui/tape_draw.h"
 
 #include "public.sdk/source/vst/utility/stringconvert.h"
 #include "vstgui/lib/cframe.h"
@@ -106,6 +108,9 @@ double defaultNorm(Controller* ctl, ParamID id) {
 Editor::Editor(Controller* controller)
 : VSTGUIEditor(nullptr), ctl_(controller) {
   ctl_->addRef();
+  // The tape fonts' outlines are data files in the bundle's Resources (not in the binary): read them once, before any
+  // writing is laid out; without them the writing falls back to the system font.
+  FairyTapes::Ui::loadBundledTapeFonts();
   for (const auto& c : kControls) specs_[c.id] = &c;
   seen_.fill(std::nan(""));
   const auto px = FairyTapes::Ui::scaledSize(kWidth, kHeight, scale_);
@@ -549,7 +554,9 @@ void Editor::editTape(TapePieceView* piece) {
   const CRect t = piece->tapeRect();
   CRect box(t);
   box.inset(-4, -3);
-  tapeEdit_ = new CTextEdit(box, this, 9000 + piece->index(), piece->text().c_str());
+  // The field stops at the tape's limit while typing (what is typed is sanitised again in valueChanged).
+  tapeEdit_ = new FairyTapes::Ui::LimitedTextEdit(box, this, 9000 + piece->index(), piece->text().c_str(),
+                                                  FairyTapes::Ui::kTapeTextMaxChars);
   tapeEditIndex_ = piece->index();
   tapeEdit_->setFont(makeOwned<CFontDesc>("Arial", 13, kBoldFace));
   tapeEdit_->setFontColor(CColor(0x2b, 0x26, 0x20));
@@ -633,6 +640,7 @@ void Editor::refreshModules() {
     if (in && !std::isnan(seen_[in->id])) state.in[static_cast<int>(m)] = uiValue(in->inverted, seen_[in->id]) >= 0.5;
   }
   channelMode_ = isChannelMode(seen_[kStripMode]);
+  if (marks_) marks_->setChannelMode(channelMode_);
   namOn_ = seen_[kDriveNamOn] >= 0.5 || std::isnan(seen_[kDriveNamOn]);
   tapeOn_ = seen_[kDriveTapeOn] >= 0.5 || std::isnan(seen_[kDriveTapeOn]);
   if (strip_) {

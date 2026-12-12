@@ -1,0 +1,123 @@
+#include "controller.h"
+#include "params.h"
+#include "state.h"
+#include "base/source/fstreamer.h"
+#include "public.sdk/source/vst/vstparameters.h"
+#include <cstdio>
+#include <cstdlib>
+
+namespace FairyTapes::Doggystyle {
+
+namespace {
+
+using Steinberg::Vst::ParameterInfo;
+
+void asciiToStr128(const char* src, Steinberg::Vst::String128 dst) {
+  int i = 0;
+  for (; i < 127 && src[i]; ++i)
+    dst[i] = static_cast<Steinberg::Vst::TChar>(static_cast<unsigned char>(src[i]));
+  dst[i] = 0;
+}
+
+/// A continuous parameter shown in its own unit, on a linear or logarithmic scale.
+class UnitParameter : public Steinberg::Vst::Parameter {
+public:
+  UnitParameter(const Steinberg::Vst::TChar* title, Steinberg::Vst::ParamID id, const Steinberg::Vst::TChar* units,
+                double defaultNormalized, double min, double max, bool logarithmic, int decimals)
+    : Parameter(title, id, units, defaultNormalized, 0, ParameterInfo::kCanAutomate),
+      min_(min), max_(max), logarithmic_(logarithmic), decimals_(decimals) {}
+
+  Steinberg::Vst::ParamValue toPlain(Steinberg::Vst::ParamValue n) const SMTG_OVERRIDE {
+    return logarithmic_ ? logFromNorm(n, min_, max_) : min_ + std::clamp(n, 0.0, 1.0) * (max_ - min_);
+  }
+  Steinberg::Vst::ParamValue toNormalized(Steinberg::Vst::ParamValue plain) const SMTG_OVERRIDE {
+    const double v = std::clamp(plain, min_, max_);
+    return logarithmic_ ? std::log(v / min_) / std::log(max_ / min_) : (v - min_) / (max_ - min_);
+  }
+  void toString(Steinberg::Vst::ParamValue n, Steinberg::Vst::String128 string) const SMTG_OVERRIDE {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.*f", decimals_, toPlain(n) + 0.0);   // + 0.0: never "-0.0"
+    asciiToStr128(text, string);
+  }
+  bool fromString(const Steinberg::Vst::TChar* string, Steinberg::Vst::ParamValue& n) const SMTG_OVERRIDE {
+    char text[32] = {};
+    for (int i = 0; i < 31 && string[i]; ++i)
+      text[i] = string[i] == ',' ? '.' : static_cast<char>(string[i]);
+    char* end = nullptr;
+    const double v = std::strtod(text, &end);
+    if (end == text)
+      return false;
+    n = toNormalized(v);
+    return true;
+  }
+
+private:
+  double min_, max_;
+  bool logarithmic_;
+  int decimals_;
+};
+
+} // namespace
+
+Steinberg::tresult PLUGIN_API Controller::initialize(Steinberg::FUnknown* context) {
+  const auto result = EditController::initialize(context);
+  if (result != Steinberg::kResultOk)
+    return result;
+
+  double d[kNumParams];
+  fillDefaultParams(d);
+  const auto automate = ParameterInfo::kCanAutomate;
+  const auto toggle = [&](const Steinberg::Vst::TChar* title, Steinberg::Vst::ParamID id, int flags) {
+    parameters.addParameter(title, nullptr, 1, d[id], flags, static_cast<Steinberg::int32>(id));
+  };
+  const auto unit = [&](const Steinberg::Vst::TChar* title, Steinberg::Vst::ParamID id,
+                        const Steinberg::Vst::TChar* units, double min, double max, bool log, int decimals) {
+    parameters.addParameter(new UnitParameter(title, id, units, d[id], min, max, log, decimals));
+  };
+  const auto percent = [&](const Steinberg::Vst::TChar* title, Steinberg::Vst::ParamID id) {
+    unit(title, id, STR16("%"), 0.0, 100.0, false, 0);
+  };
+
+  // Registered in ParamID order so that index == id.
+  toggle(STR16("Bypass"), kBypass, automate | ParameterInfo::kIsBypass);
+  unit(STR16("Input"), kInput, STR16("dB"), -kGainRangeDb, kGainRangeDb, false, 1);
+  percent(STR16("Slap Amount"), kSlapAmount);
+
+  auto* ratio = new Steinberg::Vst::StringListParameter(STR16("Slap Ratio"), kSlapRatio);
+  for (const char* name : {"4", "8", "12", "20", "All"}) {
+    Steinberg::Vst::String128 s;
+    asciiToStr128(name, s);
+    ratio->appendString(s);
+  }
+  ratio->getInfo().defaultNormalizedValue = d[kSlapRatio];
+  ratio->setNormalized(d[kSlapRatio]);
+  parameters.addParameter(ratio);
+
+  unit(STR16("Slap Attack"), kSlapAttack, STR16("ms"), 0.02, 0.8, true, 2);
+  unit(STR16("Slap Release"), kSlapRelease, STR16("ms"), 20.0, 1100.0, true, 0);
+  percent(STR16("Thump Amount"), kThumpAmount);
+  unit(STR16("Thump Attack"), kThumpAttack, STR16("ms"), 5.0, 60.0, true, 1);
+  unit(STR16("Thump Release"), kThumpRelease, STR16("ms"), 40.0, 800.0, true, 0);
+  unit(STR16("Detector HP"), kDetectorHp, STR16("Hz"), 20.0, 250.0, true, 0);
+  percent(STR16("Blend (Slap-Thump)"), kBlend);
+  percent(STR16("Mix"), kMix);
+  toggle(STR16("NAM Bypass"), kNamBypass, automate);
+  percent(STR16("NAM Drive"), kNamDrive);
+  unit(STR16("Output"), kOutput, STR16("dB"), -kGainRangeDb, kGainRangeDb, false, 1);
+
+  return Steinberg::kResultOk;
+}
+
+Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream* state) {
+  if (!state)
+    return Steinberg::kResultFalse;
+  Steinberg::IBStreamer streamer(state, kLittleEndian);
+  PluginState st;
+  if (!readState(streamer, st))
+    return Steinberg::kResultFalse;
+  for (int i = 0; i < kNumParams; ++i)
+    setParamNormalized(static_cast<Steinberg::Vst::ParamID>(i), st.params[i]);
+  return Steinberg::kResultOk;
+}
+
+} // namespace FairyTapes::Doggystyle

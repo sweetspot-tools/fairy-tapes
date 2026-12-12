@@ -16,11 +16,13 @@ public:
 
   void setSampleRate(double sampleRate);
   void prepare(int maxBlockSize);
+  void prepareChannel();
+  void markBusIdle() { busNeedsPrepare_ = true; }
 
   /** Mode: 0=Opto (Voice), 1=FET (Drums), 2=VCA (Classic), 3=Bus (Mix bus). */
   void setMode(int mode);
-  /** amount 0..1 (more = more compression), mix 0=dry 1=wet. */
-  void setParams(float amount, float mix);
+  /** Amount and mix are 0..1. Transient recovery applies to the Bus engine. */
+  void setParams(float amount, float mix, float transient = 0.f);
   /** Gain reduction (dB, >= 0) of the active engine right now. */
   float currentGainReductionDb() const;
   /** Process stereo in place. Optional sidechain: when non-null, used for envelope detection only. */
@@ -32,6 +34,7 @@ private:
   int mode_{0};
   float amount_{0.f};
   float mix_{1.f};
+  bool busNeedsPrepare_{true};
 
   MultiCompOpto opto_;
   MultiCompFET fet_;

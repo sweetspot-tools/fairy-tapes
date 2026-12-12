@@ -11,10 +11,13 @@
  * UTF-8 lines "key=value"; '#' starts a comment; unknown keys and bad lines are ignored; a missing, unreadable,
  * oversized or binary file means defaults (each invalid value falls back on its own). Keys (stable, never renamed;
  * the same names as The Stripper's): wear=Off|Light|Heavy, notes=Show|Hide, tapeFont=Zeyada|RockSalt|HomemadeApple,
- * valuesFont=Tape|Standard. Writes are atomic (temporary file, then rename); a failed write is reported, never fatal.
+ * valuesFont=Tape|Standard, size=75|90|100|125 (the SIZE of the editor window, this plug-in only: not shared with the
+ * other plug-ins). Writes are atomic (temporary file, then rename); a failed write is reported, never fatal.
  */
 
 #pragma once
+
+#include "ui/editor_size.h"
 
 #include "fairy_ui/wear.h"
 
@@ -32,9 +35,10 @@ constexpr std::uintmax_t kMaxPrefsBytes = 64 * 1024;
 
 struct Prefs {
   WearLevel wear = WearLevel::Light;
-  bool notes = true;               // NOTES LAYER (tape and pen marks on the values): stored, nothing drawn yet
+  bool notes = true;               // NOTES LAYER: shows (true) or hides the recall marks
   TapeFont tapeFont = TapeFont::Zeyada;
   bool handwrittenValues = true;   // yellow values in the tape font (valuesFont=Tape) or plain (Standard)
+  EditorSize size = EditorSize::S100;   // SIZE of the editor window (this plug-in only), key size=75|90|100|125
 };
 
 Prefs parsePrefs(const std::string& text);

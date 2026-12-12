@@ -4,11 +4,27 @@
 // read-only values) / wear (FairyTapes::Ui::WearView) / paper tapes (TapeView) / screws (FairyTapes::Ui::ScrewView) /
 // SCOPE / controls / LEVEL rows and clip LEDs / BREATH lamp (an LED: a second ReadoutView, lamp only), all inside the
 // front side (a container); "BACK ->" at the right of the header is on top.
+// Window: 1000 x 614 logical px times the host's content scale factor (IPlugViewContentScaleSupport) times the SIZE of
+// this plug-in's preferences (ui/prefs.h, DeepThroat.prefs, key size=75|90|100|125), read when the view is made; the frame
+// is zoomed by the same factor, so the views keep their logical coordinates. checkSizeConstraint accepts only that size.
+// A new host factor, or a new SIZE chosen on the back, while the views are shown asks the host for the new window
+// (IPlugFrame::resizeView); if the host refuses, the window keeps its size and zoom (SIZE: the choice is still saved and
+// applies the next time the editor is made). Model: Happy Ending's editor.
 // Back of the panel (shared FairyTapes::Ui::BackView, contents from ui/back_settings.h: SETTINGS, MODES, ROUTING,
 // CREDITS): "BACK ->" turns the panel (FairyTapes::Ui::PanelFlip, about 0.8 s, run by the UI timer), "<- BACK" turns it
 // again; a text field open on a tape or a value is confirmed first. The editor remembers the tab while it lives. The
 // SETTINGS choices change the preferences: applied at once and saved in the file read at open (a failed write is
-// ignored, the choice stays for the session); RE-ROLL gives the instance a new seed.
+// ignored, the choice stays for the session); RE-ROLL gives the instance a new seed. BEHAVIOUR > LATENCY (MIX / LIVE,
+// spec 9b) goes to the instance decor (Controller::editDecor: saved with the project, sent to the processor, latency
+// restart asked of the host); with LIVE the front shows "LEVEL DETECTOR . LIVE" in amber in MODE, under the mode
+// buttons, and the faint detector tag of BREATH says LEVEL in every mode.
+// Recall marks (shared FairyTapes::Ui::RecallMarksView, over the wear and below the tapes, screws, SCOPE and controls;
+// mandatory for every plug-in, DESIGN_SYSTEM.md 2026-12-04; model: Pillow Talk's editor): a blue pen mark on the scale of
+// every knob that moved by 2 % or more from the value it had at the project load (RECALL MARKS AUTO) or at the last MARK
+// NOW (back, BEHAVIOUR); the marks live in the instance decor (state v4), MARK NOW stores the current values there
+// (Controller::editDecor). Knobs only. NOTES LAYER (APPEARANCE, a preference) shows or hides them. Alt/Ctrl + double click
+// on a knob returns it to its mark while the mark shows (AnalogKnob::altDoubleClickTarget), else the plain double click
+// gives the default.
 // Wear: the seed comes from the instance decor (Controller::decor, saved with the project), the level from the user
 // preferences (ui/prefs.h, read when the editor opens; a missing or bad file gives Light / Zeyada / values in the tape
 // font). The marks change in place when the seed or the level changes (no rebuild); the UI timer polls
@@ -19,9 +35,10 @@
 // Screws: the four corner screws for the seed (ui/screw_angles.h) plus the user's rotation; the end of a drag stores the
 // rotation in the instance decor (one edit per gesture). reroll() gives the instance a new seed, rotations 0, tapes blank.
 // The display values (meters, clips, scope, BREATH lamp) are the hidden read-only kDisp* parameters the processor writes;
-// the UI timer reads them on every run. SCOPE and the GR row dim with the global Bypass only; the IN / OUT rows and the
-// clip LEDs never dim. A breath (lamp, scope band) shows only with Breath IN on and no Bypass; the GR row is empty under
-// Bypass. A click on a clip LED writes the kClearClips trigger (the processor clears and answers 0).
+// the UI timer reads them on every run; after kDisplayStaleRuns runs without a new display value from the host (the
+// plug-in deactivated or not processing) it shows neutral values instead (silence, Rider on 0 dB, LEDs off). SCOPE and the GR row dim with the global Bypass only; the IN / OUT rows and the
+// clip LEDs never dim. A breath (lamp, scope band) shows only with Breath IN on and no Bypass; the Rider gain line rests
+// on 0 dB under Bypass or with RIDER IN off; the GR row is empty under Bypass. A click on a clip LED writes the kClearClips trigger (the processor clears and answers 0).
 // Every one of the 25 parameters is bound to one control (ui/layout.h kControls). User gestures go to the controller as
 // beginEdit / performEdit / endEdit; a double click on a knob is its default (one edit); a click on a knob's printed
 // value opens a text field (Enter or leaving it confirms, Escape cancels) whose text the controller reads
@@ -32,6 +49,7 @@
 #pragma once
 
 #include "params.h"
+#include "state.h"
 #include "ui/editor_size.h"
 #include "ui/layout.h"
 #include "ui/prefs.h"
@@ -68,6 +86,7 @@ class WearView;
 class ScrewView;
 class BackView;
 class TextLink;
+class RecallMarksView;
 }
 
 namespace FairyTapes::DeepThroat {
@@ -87,12 +106,15 @@ class Editor : public Steinberg::Vst::VSTGUIEditor,
                public Steinberg::IPlugViewContentScaleSupport,
                public VSTGUI::IControlListener {
 public:
-  // Logical size; the window is this times the host's content scale factor.
+  // Logical size; the window is this times the host's content scale factor times the SIZE of the preferences.
   static constexpr int kWidth = kEditorWidth;
   static constexpr int kHeight = kEditorHeight;
   // Wear seed when the controller is not Deep Throat's (cannot happen in the plug-in).
   static constexpr uint32_t kFallbackWearSeed = FairyTapes::Ui::kDefaultWearSeed;
   static constexpr int kNumScrewViews = 4;   // one per kScrewPos (checked against the state in editor.cpp)
+  // Timer runs (30 ms) with no display value from the host after which processing counts as stopped (about 0.5 s; the
+  // processor writes every 16 ms) and the displays show neutral values.
+  static constexpr int kDisplayStaleRuns = 17;
 
   explicit Editor(Steinberg::Vst::EditController* controller);
   ~Editor() override;
@@ -104,7 +126,7 @@ public:
   void beginEdit(int32_t) override {}
   void endEdit(int32_t) override {}
 
-  // IPlugView: fixed logical size, scaled by the content scale factor.
+  // IPlugView: fixed logical size, scaled by the content scale factor and SIZE; only that size is accepted.
   Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString type) override;
   Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect* rect) override;
 
@@ -173,14 +195,28 @@ private:
   // Removes the text field; without `confirm` what was typed is dropped (Escape).
   void closeValueEdit(bool confirm);
 
-  // Reads the preferences in `file` (any problem: the defaults) and applies them (open() passes prefsPath()).
-  void loadAppearance(const std::filesystem::path& file);
+  // Reads the preferences in `file` (any problem: the defaults) and applies them; with `withSize` also SIZE (the window).
+  // The constructor passes prefsPath() with SIZE; open() reads the rest again (reloadAppearanceOnOpen).
+  void loadAppearance(const std::filesystem::path& file, bool withSize = true);
+  // The preferences again when the view opens: Wear and the fonts may have changed in another instance since this editor
+  // was made; SIZE is not read again (the host was told the window size, it changes only from the back).
+  void reloadAppearanceOnOpen();
+  // The window for a host factor and a SIZE: the reported size (setRect), the frame's zoom and, while the views are
+  // shown, a request to the host (IPlugFrame::resizeView). The host may refuse: then everything stays as it was and false
+  // is returned (scale_ and size_ are only changed when it returns true).
+  bool applyWindowSize(double scale, EditorSize size);
+  // SIZE chosen on the back: shown as selected, the window asked for when it differs from the one the editor has (a
+  // refused one stays in the preferences and applies the next time the editor is made).
+  void setSize(EditorSize size);
+  PixelSize windowSize() const { return scaledEditorSize(scale_, size_); }
   // The controller's decor when its revision changed: seed (wear, tapes, screws), tape texts, screw rotations.
   void refreshDecor();
   // Marks for a seed and level, regenerated only when one of them changes.
   const std::vector<FairyTapes::Ui::WearMark>& wearMarks(uint32_t seed, WearLevel level);
   // Marks, tapes and the handwriting for the current seed and level.
   void applyWear();
+  // Wear (and grain) of every knob and button from a per-control seed, at the panel's level (none while the seed is 0).
+  void applyControlWear();
   // The handwriting (values under the knobs, read-outs) for the current switch, font and seed.
   void applyHandwriting();
   // Tape views for the current seed and level (removed and created again), texts from tapeTexts_.
@@ -197,14 +233,25 @@ private:
   void applyBackWear();
   // Turns the panel to the back (true) or to the front; open text fields are confirmed first.
   void startFlip(bool toBack);
-  // A SETTINGS choice on the back: applied to the preferences, saved (a failed write is ignored) and shown at once.
+  // A SETTINGS choice on the back: applied to the preferences, saved (a failed write is ignored) and shown at once; a
+  // BEHAVIOUR choice goes to the instance decor instead.
   void changeSetting(int key, int index);
+  // The LATENCY of the instance (decor) on the back's row and in the front's texts (MODE, BREATH tag).
+  void applyLatency(LatencyMode latency);
+  // RECALL MARKS of the instance (decor) on the back's row.
+  void applyRecallMode(uint32_t mode);
+  // Recall marks: MARK NOW (the current values into the instance decor), the pen marks of every knob, NOTES LAYER.
+  void markRecallNow();
+  void updateRecallMarks();
+  void applyNotesLayer();
+  double currentNorm(Steinberg::Vst::ParamID id) const;
   // Screw views for the current seed and the decor's rotations (created once, then updated in place).
   void placeScrews();
   // The end of a drag on screw `index`, which now shows `shownDeg`.
   void screwTurned(int index, double shownDeg);
 
   double scale_ = 1.0;   // sanitized content scale factor
+  EditorSize size_ = EditorSize::S100;   // the SIZE the window has (prefs_.size may be ahead of it when the host refused)
   FairyTapes::Ui::Skin skin_;
   VSTGUI::CViewContainer* root_ = nullptr;   // the container the views were created in
   PanelView* panel_ = nullptr;               // the views are owned by the frame (or that container)
@@ -212,6 +259,7 @@ private:
   ReadoutView* readouts_ = nullptr;   // the read-out texts (panel layer, under the wear)
   ReadoutView* lamp_ = nullptr;       // the BREATH lamp (an LED: top layer)
   FairyTapes::Ui::WearView* wear_ = nullptr;
+  FairyTapes::Ui::RecallMarksView* recallView_ = nullptr;   // the pen marks, owned by the front
   std::vector<TapeView*> tapes_;                                         // layoutFromSeed order
   std::array<FairyTapes::Ui::ScrewView*, kNumScrewViews> screws_{};      // kScrewPos order
   std::array<FairyTapes::Ui::NormalizedControl*, kNumParams> controls_{};
@@ -219,6 +267,10 @@ private:
   std::array<FairyTapes::Ui::MeterBar*, kMeterRowCount> bars_{};   // kMeterRows order
   std::array<FairyTapes::Ui::ClipLed*, kClipCount> clips_{};       // kClips order
   DimState dim_{};
+  uint32_t displayBeat_ = 0;   // Controller::displayBeat at the last timer run (taken when the views are built)
+  // Timer runs since it last changed (stops at kDisplayStaleRuns). The views start stale: an editor opened on a stopped
+  // plug-in shows neutral values, not the last ones, until the first new display value arrives.
+  int displayIdleRuns_ = kDisplayStaleRuns;
 
   // Appearance from the user preferences (defaults until open() reads them). prefs_ always holds what is applied;
   // prefsFile_ is where a SETTINGS choice is saved (empty: nowhere, e.g. in the tests and the render tool).
@@ -233,6 +285,9 @@ private:
 
   // The instance decor as last seen (seed_ also varies the handwriting per control).
   uint32_t seed_ = kFallbackWearSeed;
+  LatencyMode latency_ = LatencyMode::Mix;   // BEHAVIOUR > LATENCY of the instance
+  uint32_t recallMode_ = 0;                  // BEHAVIOUR > RECALL MARKS of the instance (0 Auto, 1 Manual)
+  RecallMarks recall_;                       // the decor's recall marks
   uint32_t decorRevision_ = 0;
   bool decorKnown_ = false;
   std::vector<std::string> tapeTexts_;

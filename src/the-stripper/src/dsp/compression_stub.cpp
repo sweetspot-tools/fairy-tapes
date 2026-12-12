@@ -10,32 +10,37 @@
 namespace FairyTapes::TheStripper::DSP {
 
 void CompressionStub::setSampleRate(double sampleRate) {
-  if (sampleRate > 0. && sampleRate < 500000.)
+  if (sampleRate > 0. && sampleRate < 500000. && sampleRate != sampleRate_) {
     sampleRate_ = sampleRate;
-  opto_.prepare(sampleRate_);
-  fet_.prepare(sampleRate_);
-  vca_.prepare(sampleRate_);
-  bus_.prepare(sampleRate_);
+    prepareChannel();
+    markBusIdle();
+  }
 }
 
 void CompressionStub::prepare(int /* maxBlockSize */) {
+  prepareChannel();
+  markBusIdle();
+}
+
+void CompressionStub::prepareChannel() {
   opto_.prepare(sampleRate_);
   fet_.prepare(sampleRate_);
   vca_.prepare(sampleRate_);
-  bus_.prepare(sampleRate_);
 }
 
 void CompressionStub::setMode(int mode) {
   mode_ = std::max(0, std::min(3, mode));
+  if (mode_ != 3)
+    markBusIdle();
 }
 
-void CompressionStub::setParams(float amount, float mix) {
+void CompressionStub::setParams(float amount, float mix, float transient) {
   amount_ = std::max(0.f, std::min(1.f, amount));
   mix_ = std::max(0.f, std::min(1.f, mix));
   opto_.setParams(amount_, mix_);
   fet_.setParams(amount_, mix_);
   vca_.setParams(amount_, mix_);
-  bus_.setParams(amount_, mix_);
+  bus_.setParams(amount_, mix_, transient);
 }
 
 float CompressionStub::currentGainReductionDb() const {
@@ -63,6 +68,10 @@ void CompressionStub::process(float* left, float* right, int numSamples,
       vca_.processStereo(left, right, numSamples, scL, scR);
       break;
     case 3:
+      if (busNeedsPrepare_) {
+        bus_.prepare(sampleRate_);
+        busNeedsPrepare_ = false;
+      }
       bus_.processStereo(left, right, numSamples, scL, scR);
       break;
     default:

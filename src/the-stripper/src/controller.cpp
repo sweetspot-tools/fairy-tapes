@@ -1,6 +1,6 @@
 /**
  * Fairy Tapes · The Stripper — VST3 Edit Controller implementation.
- * No custom UI: host (e.g. Reaper) shows standard parameter list.
+ * The editor is created in createView (src/ui/editor.cpp); the host's generic list shows the same parameters.
  */
 
 #include "controller.h"
@@ -11,6 +11,7 @@
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vsttypes.h"
 #include "base/source/fstreamer.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -21,9 +22,10 @@ namespace FairyTapes::TheStripper {
 namespace {
 
 void asciiToStr128(const char* src, Steinberg::Vst::String128 dst) {
-  for (int i = 0; i < 127 && src[i]; ++i)
+  int i = 0;
+  for (; i < 127 && src[i]; ++i)
     dst[i] = static_cast<Steinberg::Vst::TChar>(static_cast<unsigned char>(src[i]));
-  dst[127] = 0;
+  dst[i] = 0;
 }
 } // namespace
 
@@ -257,7 +259,7 @@ Steinberg::tresult PLUGIN_API Controller::getParameterInfo(Steinberg::int32 inde
     info.defaultNormalizedValue = kDefaultBypassStage;
     asciiToStr128("LP/HP Bypass", info.title);
     asciiToStr128("LPHP Byp", info.shortTitle);
-    asciiToStr128("Both modes", info.units);  // Channel: 4K-EQ HPF/LPF; Mix bus: LP/HP active when feasible
+    asciiToStr128("", info.units);  // HPF/LPF of the 4K-EQ, in both strip modes
     break;
   case kBypassEQ:
     info.stepCount = 1;
@@ -311,6 +313,12 @@ Steinberg::tresult PLUGIN_API Controller::getParameterInfo(Steinberg::int32 inde
     asciiToStr128("Compress Mix", info.title);
     asciiToStr128("Mix", info.shortTitle);
     asciiToStr128("", info.units);
+    break;
+  case kCompressTransient:
+    info.defaultNormalizedValue = kDefaultCompressTransient;
+    asciiToStr128("Transient", info.title);
+    asciiToStr128("Transient", info.shortTitle);
+    asciiToStr128("%", info.units);
     break;
   case kCompressorMode:
     info.stepCount = 2;
@@ -510,6 +518,7 @@ Steinberg::tresult PLUGIN_API Controller::getParamStringByValue(Steinberg::Vst::
     asciiToStr128(buf, string);
     return Steinberg::kResultOk;
   case kCompressMix:
+  case kCompressTransient:
     snprintf(buf, sizeof(buf), "%.0f%%", valueNormalized * 100.0);
     asciiToStr128(buf, string);
     return Steinberg::kResultOk;
@@ -586,8 +595,7 @@ Steinberg::tresult PLUGIN_API Controller::getParamStringByValue(Steinberg::Vst::
     asciiToStr128(buf, string);
     return Steinberg::kResultOk;
   case kGateThreshold:
-    snprintf(buf, sizeof(buf), "%.0f dB", -72.0 + valueNormalized * 72.0);
-    asciiToStr128(buf, string);
+    asciiToStr128(gateThresholdText(valueNormalized).c_str(), string);
     return Steinberg::kResultOk;
   default:
     string[0] = 0;
@@ -607,6 +615,8 @@ Steinberg::Vst::ParamValue PLUGIN_API Controller::normalizedParamToPlain(
     Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue valueNormalized) {
   if (tag == kInputGain || tag == kOutputGain)
     return static_cast<Steinberg::Vst::ParamValue>(normalizedToDb(valueNormalized));
+  if (tag == kCompressTransient)
+    return valueNormalized * 100.0;
   return valueNormalized;
 }
 
@@ -614,6 +624,8 @@ Steinberg::Vst::ParamValue PLUGIN_API Controller::plainParamToNormalized(
     Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue plainValue) {
   if (tag == kInputGain || tag == kOutputGain)
     return dbToNormalized(static_cast<double>(plainValue));
+  if (tag == kCompressTransient)
+    return std::clamp(plainValue / 100.0, 0.0, 1.0);
   return plainValue;
 }
 

@@ -15,6 +15,7 @@
 #include "ui/screw_angles.h"
 #include "ui/tapes.h"
 #include "ui/value_text.h"
+#include "value_format.h"
 
 #include "fairy_ui/knob_math.h"
 #include "fairy_ui/rack_geometry.h"
@@ -22,6 +23,8 @@
 #include "fairy_ui/tape_paper.h"
 
 #include <cctype>
+#include <clocale>
+#include <locale>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -168,8 +171,7 @@ void test_layout_in_buttons_top_right() {
     ASSERT_TRUE(cy(in) == b.y + 38);                // 38 px under the top border
     ASSERT_TRUE(cx(in) > b.x + b.w / 2);            // right half
     const float inset = (b.x + b.w) - cx(in);
-    const float expect = kInIds[m] == kBreathIn ? 34.f : kInIds[m] == kDeEssIn ? 36.f : 24.f;   // preview modBox arguments
-    ASSERT_TRUE(inset == expect);
+    ASSERT_TRUE(inset == 29.f);                     // DESIGN_SYSTEM.md: (x + w - 29, y + 38) in every module box
   }
   ASSERT_TRUE(controlOf(kBypass)->box == Box::Output);
 }
@@ -274,29 +276,29 @@ void test_preview_anchor_positions() {
   const ControlSpec& mode = *controlOf(kMode);
   ASSERT_TRUE(mode.box == Box::Mode && mode.rect.x == 61 && mode.rect.w == 56 && mode.rect.y == 292 && mode.rect.h == 72);
   ASSERT_TRUE(modeFaceRect(0).y == 292 && modeFaceRect(1).y == 318 && modeFaceRect(2).y == 344 && modeFaceRect(2).h == 20);
-  // RIDER (box 160,238): knobs at (222|310, 322 - 12), IN at (370, 276)
+  // RIDER (box 160,238): knobs at (222|310, 322 - 12), IN at (365, 276)
   const ControlSpec& tg = *controlOf(kRiderTarget);
   ASSERT_TRUE(cx(tg) == 222 && tg.rect.y + kKnobCentreOffsetY == 310 && !std::strcmp(tg.lo, "-30") && !std::strcmp(tg.hi, "-10"));
   ASSERT_TRUE(cx(*controlOf(kRiderRange)) == 310);
   const ControlSpec& rin = *controlOf(kRiderIn);
-  ASSERT_TRUE(cx(rin) == 370 && cy(rin) == 276);
-  // BREATH: IN with 34 px, LISTEN at (718, 352)
-  ASSERT_TRUE(cx(*controlOf(kBreathIn)) == 721 && cy(*controlOf(kBreathIn)) == 276);
-  ASSERT_TRUE(cx(*controlOf(kBreathListen)) == 718 && cy(*controlOf(kBreathListen)) == 352);
+  ASSERT_TRUE(cx(rin) == 365 && cy(rin) == 276);
+  // BREATH: IN at 29 px like every box, LISTEN under it at (726, 352)
+  ASSERT_TRUE(cx(*controlOf(kBreathIn)) == 726 && cy(*controlOf(kBreathIn)) == 276);
+  ASSERT_TRUE(cx(*controlOf(kBreathListen)) == 726 && cy(*controlOf(kBreathListen)) == 352);
   ASSERT_TRUE(cx(*controlOf(kBreathSens)) == 550 && !std::strcmp(controlOf(kBreathSens)->name, "SENSITIVITY"));
   // EQ, DE-ESS, COMP, TONE
-  ASSERT_TRUE(cx(*controlOf(kEqIn)) == 952 && cy(*controlOf(kEqIn)) == 276 && cx(*controlOf(kEqAmount)) == 812);
-  ASSERT_TRUE(cx(*controlOf(kDeEssIn)) == 225 && cy(*controlOf(kDeEssIn)) == 462);
-  ASSERT_TRUE(cx(*controlOf(kDeEssListen)) == 225 && cy(*controlOf(kDeEssListen)) == 536);
+  ASSERT_TRUE(cx(*controlOf(kEqIn)) == 947 && cy(*controlOf(kEqIn)) == 276 && cx(*controlOf(kEqAmount)) == 812);
+  ASSERT_TRUE(cx(*controlOf(kDeEssIn)) == 232 && cy(*controlOf(kDeEssIn)) == 462);
+  ASSERT_TRUE(cx(*controlOf(kDeEssListen)) == 232 && cy(*controlOf(kDeEssListen)) == 536);
   ASSERT_TRUE(cx(*controlOf(kDeEssFreq)) == 156 && controlOf(kDeEssFreq)->rect.y + kKnobCentreOffsetY == 510);
-  ASSERT_TRUE(cx(*controlOf(kCompIn)) == 646 && cy(*controlOf(kCompIn)) == 462);
+  ASSERT_TRUE(cx(*controlOf(kCompIn)) == 641 && cy(*controlOf(kCompIn)) == 462);
   ASSERT_TRUE(cy(*controlOf(kCompRatio)) == 532 && cx(*controlOf(kCompRatio)) == 488);
   ASSERT_TRUE(cx(*controlOf(kCompDist)) == 552 && cy(*controlOf(kCompDist)) == 532);
   ASSERT_TRUE(cx(*controlOf(kCompHpf)) == 616 && cy(*controlOf(kCompHpf)) == 532);
   ASSERT_TRUE(!std::strcmp(controlOf(kCompAmount)->lo, "-6") && !std::strcmp(controlOf(kCompAmount)->hi, "-30"));
   const ControlSpec& tone = *controlOf(kTone);
   ASSERT_TRUE(cx(tone) == 750 && tone.rect.y + kKnobCentreOffsetY == 510 && tone.capRadius == 30);
-  ASSERT_TRUE(cx(*controlOf(kToneIn)) == 952 && cy(*controlOf(kToneIn)) == 462);
+  ASSERT_TRUE(cx(*controlOf(kToneIn)) == 947 && cy(*controlOf(kToneIn)) == 462);
   // boxes
   ASSERT_TRUE(boxOf(Box::Input).rect.x == 24 && boxOf(Box::Input).rect.y == 96 && boxOf(Box::Input).rect.w == 110);
   ASSERT_TRUE(boxOf(Box::Comp).rect.x == 267 && boxOf(Box::Comp).rect.w == 403 && boxOf(Box::Comp).rect.h == 166);
@@ -507,7 +509,8 @@ fs::path scratchDir() {
 void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; }
 bool isDefaultPrefs(const Prefs& p) {
   const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues;
+  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
+         p.size == d.size;
 }
 
 void test_controls_are_in_enum_order() {
@@ -592,6 +595,66 @@ void test_value_text_parse_roundtrip() {
   ASSERT_TRUE(parseKnobValue(kTone, "50 %", n) && n == 0.75 && parseKnobValue(kTone, "0 %", n) && n == 0.5);
   ASSERT_TRUE(parseKnobValue(kEqAmount, "250", n) && n == 1.0 && !parseKnobValue(kEqAmount, "3 dB", n));
   ASSERT_TRUE(!parseKnobValue(kBypass, "1", n) && !parseKnobValue(kMode, "0.5", n));
+}
+
+// The texts the panel and the host show, with the C library's LC_NUMERIC of the moment (a host may set a comma one).
+bool numberTextsUseDots() {
+  for (Steinberg::Vst::ParamID id = 0; id < kNumParams; ++id)
+    for (double n : {0.0, 0.3, 0.5, 0.77, 1.0})
+      if (formatKnobValue(id, n).find(',') != std::string::npos) return false;
+  if (formatKnobValue(kInput, 0.75) != "+6.0 dB" || formatKnobValue(kBreathAmount, 6.5 / 12.0) != "6.5 dB") return false;
+  if (deEssNote(Mode::Puke) != "MOSTLY OFF IN PUKE (X0.15)" || deEssScaleText(modeRow(Mode::Puke)) != "x0.15") return false;
+  for (const auto& row : modesRows())
+    for (const auto& cell : row.cells)
+      if (cell.find(',') != std::string::npos) return false;
+  double a = -1, b = -1, c = -1;
+  return parseKnobValue(kBreathAmount, "6.5", a) && parseKnobValue(kBreathAmount, "6,5", b) &&
+         parseKnobValue(kBreathAmount, "6.5 dB", c) && std::fabs(a * 12.0 - 6.5) < 1e-12 && a == b && a == c;
+}
+
+// Value texts and their parsing do not follow the C locale: with a comma-decimal LC_NUMERIC the output still uses '.',
+// and "6.5" and "6,5" both read as 6.5. Needs a comma locale installed (it_IT, de_DE, fr_FR...): skipped, and said so,
+// when there is none.
+void test_value_texts_ignore_comma_c_locale() {
+  ASSERT_TRUE(numberTextsUseDots());   // the "C" locale of a test program
+  const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+  const char* found = nullptr;
+  for (const char* name : {"it_IT.UTF-8", "it_IT.utf8", "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "nl_NL.UTF-8",
+                           "es_ES.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8"})
+    if (std::setlocale(LC_NUMERIC, name) && std::string(std::localeconv()->decimal_point) == ",") {
+      found = name;
+      break;
+    }
+  if (!found) {
+    std::setlocale(LC_NUMERIC, before.c_str());
+    std::printf("  test_value_texts_ignore_comma_c_locale: SKIPPED, no comma-decimal locale installed\n");
+    return;
+  }
+  const bool ok = numberTextsUseDots();
+  std::setlocale(LC_NUMERIC, before.c_str());
+  if (!ok) std::fprintf(stderr, "  with LC_NUMERIC=%s\n", found);
+  ASSERT_TRUE(ok);
+}
+
+// The same without any installed locale: the decimal point of printf's output is replaced whatever it is (one byte or
+// several), and the number reader ignores the global C++ locale (a comma numpunct here).
+struct CommaPunct : std::numpunct<char> {
+  char do_decimal_point() const override { return ','; }
+  char do_thousands_sep() const override { return '.'; }
+  std::string do_grouping() const override { return "\3"; }
+};
+void test_value_texts_locale_free_helpers() {
+  namespace d = value_format_detail;
+  ASSERT_TRUE(d::dotDecimal("6,5", ",") == "6.5" && d::dotDecimal("-12,25", ",") == "-12.25");
+  ASSERT_TRUE(d::dotDecimal("6\xD9\xAB" "5", "\xD9\xAB") == "6.5");   // ARABIC DECIMAL SEPARATOR (two bytes)
+  ASSERT_TRUE(d::dotDecimal("6.5", ".") == "6.5" && d::dotDecimal("15", ",") == "15" && d::dotDecimal("6,5", "") == "6,5");
+  const std::locale previous = std::locale::global(std::locale(std::locale::classic(), new CommaPunct));
+  double x = 0;
+  const bool read = d::readNumber("6.5", x) && x == 6.5 && d::readNumber("-1e3", x) && x == -1000.0 && !d::readNumber("6.5x", x) &&
+                    !d::readNumber("", x);
+  const bool parsed = numberTextsUseDots();
+  std::locale::global(previous);
+  ASSERT_TRUE(read && parsed);
 }
 
 // Listen dims with its own module (as in the preview); the IN buttons and the rest stay out of every module.
@@ -1018,8 +1081,9 @@ void test_scope_traces_stay_inside_the_border() {
 
 
 // ---- Back of the panel: SETTINGS (Task 11) -------------------------------------------------------------------------
-// Every combination of the preference fields: the items are WEAR, TAPE FONT, VALUES FONT, LOOK in the APPEARANCE column,
-// and each one shows the option of its field.
+// Every combination of the preference fields: the items are WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, LOOK (then SIZE) in
+// the APPEARANCE column (then LATENCY, RECALL MARKS and MARK NOW in BEHAVIOUR, test_settings_latency_row and
+// test_settings_recall_rows), and each one shows the option of its field.
 void test_settings_items_reflect_prefs() {
   using FairyTapes::Ui::BackColumn;
   using FairyTapes::Ui::BackItemKind;
@@ -1033,23 +1097,25 @@ void test_settings_items_reflect_prefs() {
           p.handwrittenValues = v == 1;
           p.notes = n == 1;
           const auto items = settingsItems(p);
-          ASSERT_TRUE(items.size() == 4);
-          const int keys[] = {kSetWear, kSetTapeFont, kSetValuesFont, kSetLook};
-          const char* labels[] = {"WEAR", "TAPE FONT", "VALUES FONT", "LOOK"};
-          const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice, BackItemKind::Button};
-          for (std::size_t i = 0; i < 4; ++i) {
+          ASSERT_TRUE(items.size() == 9);
+          const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook};
+          const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK"};
+          const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice,
+                                        BackItemKind::Button};
+          for (std::size_t i = 0; i < 5; ++i) {
             ASSERT_TRUE(items[i].key == keys[i] && items[i].label == labels[i] && items[i].kind == kinds[i]);
             ASSERT_TRUE(items[i].column == BackColumn::Appearance);
+            if (kinds[i] != BackItemKind::Button) ASSERT_TRUE(items[i].selected == selectedFor(keys[i], p));
           }
           ASSERT_TRUE(items[0].selected == w);
           ASSERT_TRUE((items[0].options == std::vector<std::string>{"OFF", "LIGHT", "HEAVY"}));
-          ASSERT_TRUE(items[1].selected == f && items[1].tapeFontOptions);
-          ASSERT_TRUE((items[1].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
-          ASSERT_TRUE(items[2].selected == v);
-          ASSERT_TRUE((items[2].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
-          ASSERT_TRUE(items[3].options == std::vector<std::string>{"RE-ROLL"} && items[3].note == "new wear, dirt and screws");
-          for (int key : {kSetWear, kSetTapeFont, kSetValuesFont})
-            ASSERT_TRUE(items[static_cast<std::size_t>(key - 1)].selected == selectedFor(key, p));
+          ASSERT_TRUE(items[1].selected == n && items[1].hint == "pen marks on the knobs");
+          ASSERT_TRUE((items[1].options == std::vector<std::string>{"HIDE", "SHOW"}));
+          ASSERT_TRUE(items[2].selected == f && items[2].tapeFontOptions);
+          ASSERT_TRUE((items[2].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
+          ASSERT_TRUE(items[3].selected == v);
+          ASSERT_TRUE((items[3].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
+          ASSERT_TRUE(items[4].options == std::vector<std::string>{"RE-ROLL"} && items[4].note == "new wear, dirt and screws");
           // The template accepts the whole back (rows and controls inside APPEARANCE, keys unique, ROUTING and CREDITS
           // complete).
           const auto content = backContent(p);
@@ -1090,13 +1156,168 @@ void test_settings_item_to_prefs() {
             want.handwrittenValues = i == 1;
             ASSERT_TRUE(applySetting(kSetValuesFont, i, p) && same(p, want));
             ASSERT_TRUE(selectedFor(kSetValuesFont, p) == i);
+            p = base;
+            want = base;
+            want.notes = i == 1;   // NOTES LAYER: shows or hides the recall marks
+            ASSERT_TRUE(applySetting(kSetNotes, i, p) && same(p, want) && selectedFor(kSetNotes, p) == i);
           }
           for (const auto& bad : {std::pair<int, int>{kSetWear, -1}, {kSetWear, 3}, {kSetTapeFont, 3}, {kSetTapeFont, -1},
-                                  {kSetValuesFont, 2}, {kSetValuesFont, -1}, {kSetLook, 0}, {0, 0}, {99, 1}}) {
+                                  {kSetValuesFont, 2}, {kSetValuesFont, -1}, {kSetNotes, 2}, {kSetNotes, -1}, {kSetLook, 0},
+                                  {kSetRecallMode, 1}, {kSetMarkNow, 0}, {0, 0}, {99, 1}}) {
             Prefs p = base;
             ASSERT_TRUE(!applySetting(bad.first, bad.second, p) && same(p, base));
           }
         }
+}
+
+// SIZE (DESIGN_SYSTEM, every plug-in its own): the sixth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
+// plug-in (Prefs::size, key size= in DeepThroat.prefs, default 100); a click changes only that field.
+void test_settings_size_row() {
+  using FairyTapes::Ui::BackColumn;
+  using FairyTapes::Ui::BackItemKind;
+  using FairyTapes::Ui::EditorSize;
+  const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+  ASSERT_TRUE(Prefs{}.size == EditorSize::S100);
+  for (int i = 0; i < 4; ++i) {
+    Prefs p;
+    p.size = sizes[i];
+    const auto items = settingsItems(p);
+    ASSERT_TRUE(items.size() == 9);
+    const auto& it = items[5];
+    ASSERT_TRUE(it.key == kSetSize && it.label == "SIZE" && it.kind == BackItemKind::Choice && it.column == BackColumn::Appearance);
+    ASSERT_TRUE((it.options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}) && !it.hint.empty());
+    ASSERT_TRUE(it.selected == i && selectedFor(kSetSize, p) == i);
+    const auto problems = FairyTapes::Ui::backContentProblems(backContent(p), FairyTapes::Ui::backLayoutFor(kEditorHeight));
+    for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+    ASSERT_TRUE(problems.empty());
+    Prefs q;
+    q.wear = WearLevel::Heavy;
+    q.notes = false;
+    ASSERT_TRUE(applySetting(kSetSize, i, q) && q.size == sizes[i] && q.wear == WearLevel::Heavy && !q.notes);
+  }
+  Prefs p;
+  for (int bad : {-1, 4}) ASSERT_TRUE(!applySetting(kSetSize, bad, p) && p.size == EditorSize::S100);
+  // the window: logical size x host factor x SIZE
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S90).width == 900 && scaledEditorSize(1.0, EditorSize::S90).height == 553);
+  ASSERT_TRUE(scaledEditorSize(2.0, EditorSize::S125).width == 2500 && scaledEditorSize(2.0, EditorSize::S125).height == 1535);
+  ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S75).width == 750 && scaledEditorSize(1.0, EditorSize::S75).height == 461);
+}
+
+// size= in the preferences file: 75 / 90 / 100 / 125 (or the label), anything else is the default; written back.
+void test_prefs_size_key() {
+  using FairyTapes::Ui::EditorSize;
+  ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90 && parsePrefs("size=125 %\n").size == EditorSize::S125);
+  ASSERT_TRUE(parsePrefs("size=80\n").size == EditorSize::S100 && parsePrefs("size=\n").size == EditorSize::S100);
+  for (EditorSize z : {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125}) {
+    Prefs p;
+    p.size = z;
+    p.wear = WearLevel::Off;
+    const std::string text = serializePrefs(p);
+    ASSERT_TRUE(text.find(std::string("size=") + FairyTapes::Ui::sizeKey(z) + "\n") != std::string::npos);
+    const Prefs q = parsePrefs(text);
+    ASSERT_TRUE(q.size == z && q.wear == WearLevel::Off);
+  }
+}
+
+// LATENCY (spec 9b, plan Task 12): one row in BEHAVIOUR, MIX / LIVE, showing the instance's setting (Behaviour of the
+// decor, saved with the project); a choice there changes the behaviour, never the preferences, and the template accepts
+// the back with it.
+void test_settings_latency_row() {
+  using FairyTapes::Ui::BackColumn;
+  using FairyTapes::Ui::BackItemKind;
+  for (LatencyMode m : {LatencyMode::Mix, LatencyMode::Live}) {
+    Behaviour b;
+    b.latency = m;
+    const auto items = settingsItems(Prefs{}, b);
+    ASSERT_TRUE(items.size() == 9);
+    const auto& it = items[6];
+    ASSERT_TRUE(it.key == kSetLatency && it.label == "LATENCY" && it.kind == BackItemKind::Choice);
+    ASSERT_TRUE(it.column == BackColumn::Behaviour && !it.hint.empty());
+    ASSERT_TRUE((it.options == std::vector<std::string>{"MIX", "LIVE"}));
+    ASSERT_TRUE(it.selected == (m == LatencyMode::Live ? 1 : 0) && selectedFor(kSetLatency, Prefs{}, b) == it.selected);
+    for (const auto& other : items)
+      if (other.key != kSetLatency && other.key != kSetRecallMode && other.key != kSetMarkNow)
+        ASSERT_TRUE(other.column == BackColumn::Appearance);
+    const auto content = backContent(Prefs{}, b);
+    const auto problems = FairyTapes::Ui::backContentProblems(content, FairyTapes::Ui::backLayoutFor(kEditorHeight));
+    for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+    ASSERT_TRUE(problems.empty());
+  }
+  ASSERT_TRUE(backContent(Prefs{}).items[6].selected == 0);   // no behaviour given: MIX, the default
+  Behaviour b;
+  Prefs p;
+  ASSERT_TRUE(applyBehaviourSetting(kSetLatency, 1, b) && b.latency == LatencyMode::Live);
+  ASSERT_TRUE(applyBehaviourSetting(kSetLatency, 0, b) && b.latency == LatencyMode::Mix);
+  for (int bad : {-1, 2}) ASSERT_TRUE(!applyBehaviourSetting(kSetLatency, bad, b) && b.latency == LatencyMode::Mix);
+  for (int key : {(int)kSetWear, (int)kSetTapeFont, (int)kSetValuesFont, (int)kSetLook, (int)kSetSize, 0}) ASSERT_TRUE(!applyBehaviourSetting(key, 1, b));
+  ASSERT_TRUE(!applySetting(kSetLatency, 1, p));   // not a preference
+  // The notes say what the setting does (one line of the box each).
+  std::string notes;
+  for (const auto& n : settingsNotes()) notes += n + "\n";
+  ASSERT_TRUE(notes.find("LATENCY") != std::string::npos && notes.find("LIVE") != std::string::npos);
+}
+
+// The recall marks (DESIGN_SYSTEM, 2026-12-04, mandatory for every plug-in; The Stripper's items): BEHAVIOUR has RECALL
+// MARKS AUTO / MANUAL (Behaviour::recallMode, saved with the project) and the MARK NOW button under LATENCY; the fourth
+// note tells the double click and the Alt + double click; the template (kTall rows) takes the six APPEARANCE rows and the
+// three BEHAVIOUR rows with every hint off the bottom border.
+void test_settings_recall_rows() {
+  using FairyTapes::Ui::BackColumn;
+  using FairyTapes::Ui::BackItemKind;
+  const auto items = settingsItems(Prefs{}, Behaviour{});
+  ASSERT_TRUE(items.size() == 9);
+  const auto& mode = items[7];
+  const auto& mark = items[8];
+  ASSERT_TRUE(mode.key == kSetRecallMode && mode.label == "RECALL MARKS" && mode.kind == BackItemKind::Choice);
+  ASSERT_TRUE(mode.column == BackColumn::Behaviour && mode.hint == "auto: set at every load" && mode.cellWidth == 84);
+  ASSERT_TRUE((mode.options == std::vector<std::string>{"AUTO", "MANUAL"}) && mode.selected == 0);   // Auto by default
+  ASSERT_TRUE(mark.key == kSetMarkNow && mark.label == "MARK NOW" && mark.kind == BackItemKind::Button);
+  ASSERT_TRUE(mark.column == BackColumn::Behaviour && mark.hint == "marks at the current values" && mark.cellWidth == 120);
+  ASSERT_TRUE(mark.options == std::vector<std::string>{"MARK NOW"});
+  Behaviour b;
+  ASSERT_TRUE(applyBehaviourSetting(kSetRecallMode, 1, b) && b.recallMode == 1 && b.latency == LatencyMode::Mix);
+  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, b) == 1 && settingsItems(Prefs{}, b)[7].selected == 1);
+  ASSERT_TRUE(!applyBehaviourSetting(kSetRecallMode, 2, b) && !applyBehaviourSetting(kSetRecallMode, -1, b) && b.recallMode == 1);
+  ASSERT_TRUE(!applyBehaviourSetting(kSetMarkNow, 0, b) && b.recallMode == 1);
+  b.recallMode = 7;   // unknown: shown as Auto
+  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, b) == 0);
+  const auto notes = settingsNotes();
+  ASSERT_TRUE(notes.size() == 4 && notes[3].find("Alt + double-click") != std::string::npos);
+  // the rows fit the template of the panel's height
+  const auto& L = FairyTapes::Ui::backLayoutFor(kEditorHeight);
+  int rows[2] = {0, 0};
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const int col = items[i].column == BackColumn::Appearance ? 0 : 1;
+    const int row = FairyTapes::Ui::itemRow(items, i);
+    rows[col] = std::max(rows[col], row + 1);
+    const auto& box = col == 0 ? L.appearance : L.behaviour;
+    ASSERT_TRUE(FairyTapes::Ui::itemRowY(row, L) + 32 + 6 <= box.y + box.h);   // the hint's descenders off the border
+  }
+  ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && L.rowStep - 32 >= 4);
+  const auto problems = FairyTapes::Ui::backContentProblems(backContent(Prefs{}, b), L);
+  for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
+  ASSERT_TRUE(problems.empty());
+}
+
+// LIVE on the front (spec 9b): an amber "LEVEL DETECTOR \xC2\xB7 LIVE" in MODE, under the three mode buttons (a printed
+// status, never handwritten: the tape fonts have no middle dot; it never dims, as the MODE tags), and the faint detector
+// tag of BREATH says LEVEL in every mode; MIX: no text, the tag of the mode.
+void test_live_detector_text() {
+  for (Mode m : {Mode::Speak, Mode::Sing, Mode::Puke}) {
+    ASSERT_TRUE(std::string(detectorTag(m, LatencyMode::Mix)) == detectorTag(m));
+    ASSERT_TRUE(std::string(detectorTag(m, LatencyMode::Live)) == "LEVEL");
+  }
+  ASSERT_TRUE(liveDetectorText(LatencyMode::Live) == "LEVEL DETECTOR \xC2\xB7 LIVE");
+  ASSERT_TRUE(liveDetectorText(LatencyMode::Mix).empty());
+  const Readout& r = kReadouts[static_cast<int>(ReadoutId::LiveDetector)];
+  ASSERT_TRUE(r.id == ReadoutId::LiveDetector && r.amber && !r.handwritable && r.module == Module::None);
+  ASSERT_TRUE(r.align == TextAlign::Centre && r.size == 9);
+  const Rect box = boxOf(Box::Mode).rect;
+  ASSERT_TRUE(r.x == box.x + box.w / 2);
+  ASSERT_TRUE(inside(textRect(liveDetectorText(LatencyMode::Live).c_str(), r.x, r.y, r.size, 0.68f, r.align), box));
+  for (const ControlSpec& c : kControls)   // under the mode buttons
+    if (c.id == kMode) ASSERT_TRUE(r.y - r.size > c.rect.y + c.rect.h);
+  for (const Readout& o : kReadouts) ASSERT_TRUE(o.id == ReadoutId::LiveDetector || o.handwritable);
 }
 
 // ---- Back of the panel: MODES, ROUTING, CREDITS (Task 12) -----------------------------------------------------------
@@ -1274,8 +1495,31 @@ void test_routing_diagram_blocks_in_engine_order() {
   ASSERT_TRUE(dashed >= 3);
   // the detection and meter blocks of the preview are there
   for (const char* s : {"BREATH DETECTOR", "LEVEL", "LISTEN", "DELAY", "IN METER", "OUT METER", "GR"}) ASSERT_TRUE(findText(d, s) != nullptr);
+  // the look-ahead delay exists in LATENCY MIX only (spec 9b): its tag says so, under the block name
+  const RoutingPrim* delay = findText(d, "DELAY");
+  const RoutingPrim* look = findText(d, "LOOKAHEAD", 9);
+  const RoutingPrim* mixOnly = findText(d, "MIX ONLY", 9);
+  ASSERT_TRUE(look != nullptr && mixOnly != nullptr && countText(d, "MIX ONLY") == 1);
+  ASSERT_TRUE(look->x == delay->x && mixOnly->x == delay->x && delay->y < look->y && look->y < mixOnly->y);
+  ASSERT_TRUE(boxAround(d, mixOnly->x, mixOnly->y - 3) == boxAround(d, delay->x, delay->y - 4));
   // legend: the symbols the diagram uses, one note line
   ASSERT_TRUE(r.legend.symbols.size() == 7 && r.legend.notes.size() == 1);
+}
+
+// Engine order at the input (engine.cpp): the input peaks and the input clip are read on the raw input, then the Input gain,
+// then the lookahead delay; the detection taps the gained, not delayed signal. Listen: Breath Listen wins over De-ess Listen.
+void test_routing_diagram_input_side_follows_the_engine() {
+  const auto r = deepThroatRouting();
+  const auto& d = r.flow;
+  ASSERT_TRUE(countText(d, "INPUT") == 1);   // one Input gain stage, shared by the audio path and the detection
+  const RoutingPrim* meter = findText(d, "IN METER");
+  const RoutingPrim* input = findText(d, "INPUT");
+  const RoutingPrim* delay = findText(d, "DELAY");
+  ASSERT_TRUE(meter != nullptr && input != nullptr && delay != nullptr);
+  ASSERT_TRUE(meter->x < input->x && input->x < delay->x);
+  std::string notes;
+  for (const auto& n : r.legend.notes) notes += n;
+  ASSERT_TRUE(notes.find("BREATH wins") != std::string::npos && notes.find("DE-ESS band first") == std::string::npos);
 }
 
 void test_routing_diagram_inside_panel() {
@@ -1296,6 +1540,38 @@ void test_routing_diagram_inside_panel() {
     ASSERT_TRUE(problem.rfind("routing:", 0) != 0);
 }
 
+// The ROUTING paths are text parsed with strtod (shared parseRoutingPath), which follows LC_NUMERIC: Deep Throat's
+// paths use whole numbers written without the locale, so a comma-decimal locale builds the same diagram. Skipped (and
+// said so) when no comma locale is installed.
+void test_routing_diagram_same_under_comma_locale() {
+  auto extents = []() {
+    std::vector<double> out;
+    for (const RoutingPrim& p : deepThroatRouting().flow) {
+      double x0, y0, x1, y1;
+      FairyTapes::Ui::routingExtent(p, x0, y0, x1, y1);
+      out.insert(out.end(), {x0, y0, x1, y1});
+    }
+    return out;
+  };
+  const std::vector<double> plain = extents();
+  ASSERT_TRUE(!plain.empty());
+  const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+  const char* found = nullptr;
+  for (const char* name : {"it_IT.UTF-8", "it_IT.utf8", "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8"})
+    if (std::setlocale(LC_NUMERIC, name) && std::string(std::localeconv()->decimal_point) == ",") {
+      found = name;
+      break;
+    }
+  if (!found) {
+    std::setlocale(LC_NUMERIC, before.c_str());
+    std::printf("  test_routing_diagram_same_under_comma_locale: SKIPPED, no comma-decimal locale installed\n");
+    return;
+  }
+  const std::vector<double> comma = extents();
+  std::setlocale(LC_NUMERIC, before.c_str());
+  ASSERT_TRUE(comma == plain);
+}
+
 // Exactly the five components shipped in the bundle (the DSP is ours), with author and license; version and notices.
 void test_credits_entries() {
   const auto c = credits();
@@ -1311,7 +1587,7 @@ void test_credits_entries() {
   const auto b = backCredits();
   ASSERT_TRUE(b.title == "DEEP THROAT");
   ASSERT_TRUE(b.versionLine.find(std::string("Version ") + kPluginVersion) == 0);
-  ASSERT_TRUE(std::string(kPluginVersion) == "1.0.0");
+  ASSERT_TRUE(std::string(kPluginVersion) == "0.1.0");
   ASSERT_TRUE(b.entries.size() == 5 && b.entries[4].name == c[4].name);
   ASSERT_TRUE(!b.licenseLines.empty() && b.licenseLines[0].find("GPL-3.0") != std::string::npos);
   ASSERT_TRUE(b.notices.size() == 2);
@@ -1424,6 +1700,10 @@ int main() {
   RUN_TEST(test_controls_are_in_enum_order);
   RUN_TEST(test_value_text_formats);
   RUN_TEST(test_value_text_parse_roundtrip);
+  RUN_TEST(test_settings_size_row);
+  RUN_TEST(test_prefs_size_key);
+  RUN_TEST(test_value_texts_ignore_comma_c_locale);
+  RUN_TEST(test_value_texts_locale_free_helpers);
   RUN_TEST(test_listen_belongs_to_its_module);
   RUN_TEST(test_mode_view_cells_match_faces);
   RUN_TEST(test_prefs_parse_defaults_and_bad_values);
@@ -1440,11 +1720,16 @@ int main() {
   RUN_TEST(test_scope_traces_stay_inside_the_border);
   RUN_TEST(test_settings_items_reflect_prefs);
   RUN_TEST(test_settings_item_to_prefs);
+  RUN_TEST(test_settings_latency_row);
+  RUN_TEST(test_settings_recall_rows);
+  RUN_TEST(test_live_detector_text);
   RUN_TEST(test_modes_rows_from_table);
   RUN_TEST(test_modes_follow_table_edit);
   RUN_TEST(test_active_mode_column);
   RUN_TEST(test_routing_diagram_blocks_in_engine_order);
+  RUN_TEST(test_routing_diagram_input_side_follows_the_engine);
   RUN_TEST(test_routing_diagram_inside_panel);
+  RUN_TEST(test_routing_diagram_same_under_comma_locale);
   RUN_TEST(test_credits_entries);
   RUN_TEST(test_no_brand_in_user_facing_strings);
   { std::error_code ec; fs::remove_all(scratchDir(), ec); }

@@ -13,8 +13,10 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <dlfcn.h>
 
 #ifndef HOTLINE_MODULE
@@ -124,6 +126,10 @@ void exerciseFactory(FactoryFn getFactory) {
 } // namespace
 
 int main() {
+  // The editor reads its SIZE from the user's preferences when it is made: an empty scratch folder instead (Linux), so
+  // the 1000 x 470 checks never depend on the developer's own preferences file.
+  char scratch[] = "/tmp/hotline_factory_XXXXXX";
+  if (mkdtemp(scratch)) setenv("XDG_CONFIG_HOME", scratch, 1);
   struct stat st{};
   if (stat(HOTLINE_MODULE, &st) != 0) {
     std::printf("SKIP: module not built: %s\n", HOTLINE_MODULE);
@@ -145,6 +151,7 @@ int main() {
     CHECK(exitFn());
   }
   dlclose(h);
+  rmdir(scratch);   // nothing was written there
   std::printf("%s\n", g_failed ? "Factory lifecycle FAILED" : "Factory lifecycle OK");
   return g_failed ? 1 : 0;
 }

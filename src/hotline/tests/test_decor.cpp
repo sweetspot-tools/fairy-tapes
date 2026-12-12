@@ -319,13 +319,15 @@ fs::path tempDir() {
 void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; }
 bool isDefault(const Prefs& p) {
   const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues;
+  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
+         p.size == d.size;
 }
 
 void prefsDefaults() {
   const Prefs p;
   ASSERT_TRUE(p.wear == WearLevel::Light);   // the preview's default
   ASSERT_TRUE(p.notes && p.tapeFont == TapeFont::Zeyada && p.handwrittenValues);
+  ASSERT_TRUE(p.size == FairyTapes::Ui::EditorSize::S100);   // SIZE 100 %
 }
 
 void prefsMissingEmptyOrCorruptFileGivesDefaults() {
@@ -370,6 +372,30 @@ void prefsRoundTrip() {
   std::ifstream in(f);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   ASSERT_TRUE(text.find("Hotline") != std::string::npos && text.find("wear=") != std::string::npos);
+}
+
+// size= (SIZE of the editor window, this plug-in only): 75 / 90 / 100 / 125 or the label ("90 %"); anything else is the
+// default 100 on its own; every size is written back and read again with the rest unchanged.
+void prefsSizeKey() {
+  using FairyTapes::Ui::EditorSize;
+  ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90 && parsePrefs("size=125 %\n").size == EditorSize::S125);
+  ASSERT_TRUE(parsePrefs("size=75\n").size == EditorSize::S75 && parsePrefs("size=100\n").size == EditorSize::S100);
+  for (const char* bad : {"size=80\n", "size=\n", "size=big\n", "size=-90\n", "size=1250\n"})
+    ASSERT_TRUE(parsePrefs(bad).size == EditorSize::S100);
+  const Prefs mixed = parsePrefs("wear=Heavy\nsize=huge\ntapeFont=RockSalt\n");   // a bad size leaves the other keys alone
+  ASSERT_TRUE(mixed.wear == WearLevel::Heavy && mixed.tapeFont == TapeFont::RockSalt && mixed.size == EditorSize::S100);
+  const fs::path f = tempDir() / "size" / "Hotline.prefs";
+  for (EditorSize z : {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125}) {
+    Prefs p;
+    p.size = z;
+    p.wear = WearLevel::Off;
+    p.handwrittenValues = false;
+    const std::string text = serializePrefs(p);
+    ASSERT_TRUE(text.find(std::string("size=") + FairyTapes::Ui::sizeKey(z) + "\n") != std::string::npos);
+    ASSERT_TRUE(savePrefs(f, p));
+    const Prefs q = loadPrefs(f);
+    ASSERT_TRUE(q.size == z && q.wear == WearLevel::Off && !q.handwrittenValues);
+  }
 }
 
 void prefsSaveFailsOnUnwritablePath() {
@@ -420,6 +446,7 @@ int main() {
   RUN_TEST(prefsMissingEmptyOrCorruptFileGivesDefaults);
   RUN_TEST(prefsBadValuesFallBackOneByOne);
   RUN_TEST(prefsRoundTrip);
+  RUN_TEST(prefsSizeKey);
   RUN_TEST(prefsSaveFailsOnUnwritablePath);
   RUN_TEST(prefsOwnFilePerOs);
   std::error_code ec;

@@ -4,6 +4,7 @@
 
 #include "../mode_table.h"
 #include "../params.h"
+#include "../value_format.h"
 
 #include <algorithm>
 #include <cctype>
@@ -16,11 +17,8 @@ namespace FairyTapes::DeepThroat::Ui {
 namespace detail {
 inline double sane(double v) { return std::isfinite(v) ? std::clamp(v, 0.0, 1.0) : 0.5; }
 
-inline std::string fmt(const char* f, double v) {
-  char buf[48];
-  std::snprintf(buf, sizeof buf, f, v);
-  return buf;
-}
+// printf of one double with '.' as the decimal point whatever the C locale (value_format.h).
+inline std::string fmt(const char* f, double v) { return FairyTapes::DeepThroat::value_format_detail::printNumber(f, v); }
 
 // Tenths of v rounded like JS toFixed(1): the exact binary value of the double decides; only an exactly
 // representable tie (x.x5, e.g. 1.25) goes away from zero. fma gives the exact remainder, so near ties
@@ -132,6 +130,12 @@ inline std::string hpfChoiceText(int choice) {
 inline std::string modeTagLine1(Mode m) { return modeTagLine1(modeRow(m)); }
 inline std::string modeTagLine2(Mode m) { return modeTagLine2(modeRow(m)); }
 inline const char* detectorTag(Mode m) { return detectorTag(modeRow(m)); }
+// LATENCY LIVE (spec 9b): the level detector runs in every mode, so the BREATH tag says LEVEL, and MODE shows the amber
+// liveDetectorText under its buttons (the breaths are reduced late).
+inline const char* detectorTag(Mode m, LatencyMode l) { return l == LatencyMode::Live ? "LEVEL" : detectorTag(m); }
+inline std::string liveDetectorText(LatencyMode l) {
+  return l == LatencyMode::Live ? "LEVEL DETECTOR \xC2\xB7 LIVE" : std::string();
+}
 inline std::string riderMaxText(Mode m) { return riderMaxText(modeRow(m)); }
 inline std::string deEssNote(Mode m) { return m == Mode::Puke ? deEssNote(modeRow(m)) : std::string(); }
 

@@ -12,6 +12,7 @@ namespace FairyTapes::TheStripper::DSP {
 namespace {
 constexpr float kPi = 3.14159265358979f;
 constexpr float kTwoPi = 6.28318530718f;
+constexpr float kLpfOpenHz = 20000.f;
 
 template <typename T>
 T clamp(T v, T lo, T hi) {
@@ -40,6 +41,23 @@ float FourKEQ::HighPassFilter::processR(float x) {
   return stage2.processR(stage1R.processSample(x));
 }
 
+void FourKEQ::LowPassFilter::reset() {
+  left = {};
+  right = {};
+}
+
+float FourKEQ::LowPassFilter::processSample(float input, State& state) const {
+  // Trapezoidal state-variable low pass. Keeping the integrator state
+  // lets the cutoff move while processing and avoids large intermediate
+  // values as the poles approach Nyquist.
+  const double delta = input - state.low;
+  const double band = bandStateGain * state.band + crossGain * delta;
+  const double low = state.low + crossGain * state.band + lowPassGain * delta;
+  state.band = 2.0 * band - state.band;
+  state.low = 2.0 * low - state.low;
+  return static_cast<float>(low);
+}
+
 void FourKEQ::AllPassBand::reset() {
   allPassL.reset();
   allPassR.reset();
@@ -55,10 +73,19 @@ void FourKEQ::reset() {
   phaseShift_.reset();
 }
 
+void FourKEQ::markIdle() {
+  lastHpfEnabled_ = false;
+  lastLpfEnabled_ = false;
+  lastBandsEnabled_ = false;
+}
+
 void FourKEQ::prepare(double sampleRate, int maxBlockSize) {
   if (sampleRate <= 0.0 || maxBlockSize <= 0)
     return;
-  sampleRate_ = clamp(sampleRate, 8000.0, 384000.0);
+  const double rate = clamp(sampleRate, 8000.0, 384000.0);
+  if (rate != sampleRate_)
+    coeffsStale_ = true;   // every filter was designed at the old rate: re-design on the next block
+  sampleRate_ = rate;
   maxBlockSize_ = maxBlockSize;
 
   setPhaseShiftFreq(sampleRate_, 200.0f);
@@ -91,23 +118,6 @@ void FourKEQ::setCoeffsHighPass(double sampleRate, float freq, float q, Biquad& 
   bqR.setCoefficients(b0, b1, b2, a1, a2);
 }
 
-void FourKEQ::setCoeffsLowPass(double sampleRate, float freq, float q, Biquad& bqL, Biquad& bqR) {
-  if (sampleRate <= 0.0f || q < 0.1f)
-    return;
-  float w0 = kTwoPi * freq / static_cast<float>(sampleRate);
-  float cosW0 = std::cos(w0);
-  float sinW0 = std::sin(w0);
-  float alpha = sinW0 / (2.0f * q);
-  float norm = 1.0f / (1.0f + alpha);
-  float b0 = (1.0f - cosW0) * 0.5f * norm;
-  float b1 = (1.0f - cosW0) * norm;
-  float b2 = (1.0f - cosW0) * 0.5f * norm;
-  float a1 = -2.0f * cosW0 * norm;
-  float a2 = (1.0f - alpha) * norm;
-  bqL.setCoefficients(b0, b1, b2, a1, a2);
-  bqR.setCoefficients(b0, b1, b2, a1, a2);
-}
-
 float FourKEQ::preWarpFrequency(float freq, double sampleRate) const {
   float nyquist = static_cast<float>(sampleRate * 0.5);
   float omega = kPi * freq / static_cast<float>(sampleRate);
@@ -126,13 +136,31 @@ float FourKEQ::preWarpFrequency(float freq, double sampleRate) const {
   return std::min(warpedFreq, nyquist * 0.99f);
 }
 
+void FourKEQ::setCoeffsBrownShelf(double pivot, float gain, bool isHighShelf, FilterBand& band) {
+  float b0 = 1.f, b1 = 0.f, a1 = 0.f;
+  if (gain != 0.f) {
+    const double amplitude = std::pow(10.0, gain / 40.0);
+    const double exponent = -kTwoPi * pivot / sampleRate_;
+    const double pole = isHighShelf ? exponent * amplitude : exponent / amplitude;
+    const double zero = isHighShelf ? exponent / amplitude : exponent * amplitude;
+    // Match the analog pole and zero in z and normalize to the desired DC gain.
+    const double dcGain = isHighShelf ? 1.0 : amplitude * amplitude;
+    const double normalization = dcGain * (std::expm1(pole) / std::expm1(zero));
+    b0 = static_cast<float>(normalization);
+    b1 = static_cast<float>(-normalization * std::exp(zero));
+    a1 = static_cast<float>(-std::exp(pole));
+  }
+  band.filterL.setCoefficients(b0, b1, 0.f, a1, 0.f);
+  band.filterR.setCoefficients(b0, b1, 0.f, a1, 0.f);
+}
+
 void FourKEQ::setCoeffsSSLShelf(double sampleRate, float freq, float q, float gainDB,
-                                bool isHighShelf, bool isBlack, Biquad& bqL, Biquad& bqR) {
+                                bool isHighShelf, Biquad& bqL, Biquad& bqR) {
   float A = std::pow(10.0f, gainDB / 40.0f);
   float w0 = kTwoPi * freq / static_cast<float>(sampleRate);
   float cosw0 = std::cos(w0);
   float sinw0 = std::sin(w0);
-  float sslQ = isBlack ? (q * 1.4f) : (q * 0.65f);
+  float sslQ = q * 1.4f;
   float alpha = sinw0 / (2.0f * sslQ);
 
   float b0, b1, b2, a0, a1, a2;
@@ -212,22 +240,38 @@ void FourKEQ::updateHPF(float hpfFreq) {
 }
 
 void FourKEQ::updateLPF(float lpfFreq, bool isBlack) {
-  if (sampleRate_ <= 0.0f)
+  if (lpfFreq >= kLpfOpenHz)
     return;
-  float processFreq = lpfFreq;
-  if (lpfFreq > sampleRate_ * 0.3f)
-    processFreq = preWarpFrequency(lpfFreq, sampleRate_);
-  float q = isBlack ? 0.8f : 0.707f;
-  setCoeffsLowPass(sampleRate_, processFreq, q, lpf_.filterL, lpf_.filterR);
+
+  constexpr double pi = 3.14159265358979323846;
+  const double cutoff = std::min<double>(lpfFreq, 0.495 * sampleRate_);
+  const double openStart = std::min(18000.0, 0.44 * sampleRate_);
+  const double opening = std::max(0.0, (lpfFreq - openStart) / (kLpfOpenHz - openStart));
+  // Relax the bilinear warp towards Nyquist at the top of the control.
+  // Limit how close the poles get before the exact bypass at full scale.
+  const double inverseWarp = std::max(0.0001, (1.0 - opening * opening) / std::tan(pi * cutoff / sampleRate_));
+  const double inverseQ = isBlack ? 1.0 / 0.8 : 1.0 / 0.707;
+  const double squared = inverseWarp * inverseWarp;
+  lpf_.lowPassGain = 1.0 / (1.0 + inverseWarp * inverseQ + squared);
+  lpf_.crossGain = inverseWarp * lpf_.lowPassGain;
+  lpf_.bandStateGain = squared * lpf_.lowPassGain;
 }
 
 void FourKEQ::updateLFBand(float gain, float freq, bool isBlack, bool isBell) {
   if (sampleRate_ <= 0.0f)
     return;
-  if (isBlack && isBell)
-    setCoeffsSSLPeak(sampleRate_, freq, 0.7f, gain, isBlack, lfFilter_.filterL, lfFilter_.filterR);
+  if (!isBlack) {
+    constexpr double lowShelfPivotScale = 0.99;
+    constexpr double lowShelfShiftDecadesPerDb = 0.018;
+    // The circuit sweep expands the shelf upwards as boost or cut increases.
+    const double pivot = freq * lowShelfPivotScale * std::pow(10.0, lowShelfShiftDecadesPerDb * std::abs(gain));
+    setCoeffsBrownShelf(pivot, gain, false, lfFilter_);
+    return;
+  }
+  if (isBell)
+    setCoeffsSSLPeak(sampleRate_, freq, 0.7f, gain, true, lfFilter_.filterL, lfFilter_.filterR);
   else
-    setCoeffsSSLShelf(sampleRate_, freq, 0.7f, gain, false, isBlack, lfFilter_.filterL, lfFilter_.filterR);
+    setCoeffsSSLShelf(sampleRate_, freq, 0.7f, gain, false, lfFilter_.filterL, lfFilter_.filterR);
 }
 
 void FourKEQ::updateLMBand(float gain, float freq, float q, bool isBlack) {
@@ -252,11 +296,23 @@ void FourKEQ::updateHMBand(float gain, float freq, float q, bool isBlack) {
 void FourKEQ::updateHFBand(float gain, float freq, bool isBlack, bool isBell) {
   if (sampleRate_ <= 0.0f)
     return;
-  float warpedFreq = preWarpFrequency(freq, sampleRate_);
-  if (isBlack && isBell)
-    setCoeffsSSLPeak(sampleRate_, warpedFreq, 0.7f, gain, isBlack, hfFilter_.filterL, hfFilter_.filterR);
+  if (!isBlack) {
+    constexpr double referenceKnobHz = 16000.0;
+    constexpr double referenceGainDb = 12.0;
+    constexpr double referencePivotHz = 4375.0;
+    constexpr double gainShiftDbPerDecade = 65.0;
+    // The circuit sweep shifts the transition down as boost or cut increases.
+    const double pivot = referencePivotHz * (freq / referenceKnobHz) *
+                         std::pow(10.0, (referenceGainDb - std::abs(gain)) / gainShiftDbPerDecade);
+    setCoeffsBrownShelf(pivot, gain, true, hfFilter_);
+    return;
+  }
+
+  const float warpedFreq = preWarpFrequency(freq, sampleRate_);
+  if (isBell)
+    setCoeffsSSLPeak(sampleRate_, warpedFreq, 0.7f, gain, true, hfFilter_.filterL, hfFilter_.filterR);
   else
-    setCoeffsSSLShelf(sampleRate_, warpedFreq, 0.7f, gain, true, isBlack, hfFilter_.filterL, hfFilter_.filterR);
+    setCoeffsSSLShelf(sampleRate_, warpedFreq, 0.7f, gain, true, hfFilter_.filterL, hfFilter_.filterR);
 }
 
 void FourKEQ::updateFilters(const FourKEQParams& p) {
@@ -282,16 +338,28 @@ void FourKEQ::process(float* left, float* right, int numSamples, const FourKEQPa
                        p.hmGain != lastParams_.hmGain || p.hmFreq != lastParams_.hmFreq || p.hmQ != lastParams_.hmQ ||
                        p.hfGain != lastParams_.hfGain || p.hfFreq != lastParams_.hfFreq || p.hfBell != lastParams_.hfBell ||
                        p.eqTypeBlack != lastParams_.eqTypeBlack);
-  if (paramsChanged)
+  if (paramsChanged || coeffsStale_)
     updateFilters(p);
+  coeffsStale_ = false;
   lastParams_ = p;
 
   if (p.hpfEnabled && !lastHpfEnabled_)
     hpf_.reset();
   lastHpfEnabled_ = p.hpfEnabled;
-  if (p.lpfEnabled && !lastLpfEnabled_)
+  const bool lowPassActive = p.lpfEnabled && p.lpfFreq < kLpfOpenHz;
+  if (lowPassActive && !lastLpfEnabled_)
     lpf_.reset();
-  lastLpfEnabled_ = p.lpfEnabled;
+  lastLpfEnabled_ = lowPassActive;
+  if (p.bandsEnabled && !lastBandsEnabled_) {
+    // the bands come back in (EQ IN on again): start them from silence, not from the state they had when they went out
+    lfFilter_.reset();
+    lmFilter_.reset();
+    hmFilter_.reset();
+    hfFilter_.reset();
+    phaseShift_.reset();
+  }
+  lastBandsEnabled_ = p.bandsEnabled;
+  const bool bands = p.bandsEnabled;
 
   for (int i = 0; i < numSamples; ++i) {
     float l = left[i];
@@ -301,19 +369,21 @@ void FourKEQ::process(float* left, float* right, int numSamples, const FourKEQPa
       l = hpf_.processL(l);
       r = hpf_.processR(r);
     }
-    l = lfFilter_.processL(l);
-    r = lfFilter_.processR(r);
-    l = lmFilter_.processL(l);
-    r = lmFilter_.processR(r);
-    l = hmFilter_.processL(l);
-    r = hmFilter_.processR(r);
-    l = hfFilter_.processL(l);
-    r = hfFilter_.processR(r);
-    if (p.lpfEnabled) {
-      l = lpf_.processL(l);
-      r = lpf_.processR(r);
+    if (bands) {
+      l = lfFilter_.processL(l);
+      r = lfFilter_.processR(r);
+      l = lmFilter_.processL(l);
+      r = lmFilter_.processR(r);
+      l = hmFilter_.processL(l);
+      r = hmFilter_.processR(r);
+      l = hfFilter_.processL(l);
+      r = hfFilter_.processR(r);
     }
-    if (!p.eqTypeBlack) {
+    if (lowPassActive) {
+      l = lpf_.processSample(l, lpf_.left);
+      r = lpf_.processSample(r, lpf_.right);
+    }
+    if (bands && !p.eqTypeBlack) {
       l = phaseShift_.processL(l);
       r = phaseShift_.processR(r);
     }

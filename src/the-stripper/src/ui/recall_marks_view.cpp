@@ -26,6 +26,12 @@ void RecallMarksView::setMarksExist(bool exist) {
   invalid();
 }
 
+void RecallMarksView::setChannelMode(bool channelMode) {
+  if (channelMode_ == channelMode) return;
+  channelMode_ = channelMode;
+  invalid();
+}
+
 void RecallMarksView::setValues(Steinberg::Vst::ParamID id, double current, double recalled) {
   if (id >= kNumParams) return;
   if (current_[id] == current && recalled_[id] == recalled) return;
@@ -42,7 +48,7 @@ void RecallMarksView::draw(CDrawContext* ctx) {
   ctx->setLineWidth(1.4);
   ctx->setLineStyle(CLineStyle(CLineStyle::kLineCapRound, CLineStyle::kLineJoinRound));
   for (const auto& c : kControls) {
-    if (c.kind != Kind::Knob || c.sharesView) continue;
+    if (c.kind != Kind::Knob || c.sharesView || !visibleInMode(c.id, channelMode_)) continue;
     if (!recallMarkVisible(current_[c.id], recalled_[c.id], exist_)) continue;
     const KnobLook* look = knobLookOf(c.id);
     const double R = look ? look->radius : 19.0;

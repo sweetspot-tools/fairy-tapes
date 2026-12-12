@@ -45,4 +45,5 @@
   X(kGateThreshold, 34, 0.0) \
   X(kDriveNamOn, 35, 1.0) \
   X(kDriveTapeOn, 36, 1.0) \
-  X(kDriveTapeAmount, 37, 0.0)
+  X(kDriveTapeAmount, 37, 0.0) \
+  X(kCompressTransient, 38, 0.0)

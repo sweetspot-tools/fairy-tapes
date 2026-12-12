@@ -16,6 +16,7 @@ public:
 
   void setSeed(std::uint32_t seed);
   void setMarksExist(bool exist);                                         // false until the project was loaded or marked
+  void setChannelMode(bool channelMode);
   void setValues(Steinberg::Vst::ParamID id, double current, double recalled);   // normalised, for a knob's id
 
   void draw(VSTGUI::CDrawContext* context) override;
@@ -24,6 +25,7 @@ public:
 private:
   std::uint32_t seed_;
   bool exist_ = false;
+  bool channelMode_ = true;
   std::array<double, kNumParams> current_{}, recalled_{};
 };
 

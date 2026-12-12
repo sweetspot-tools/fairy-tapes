@@ -20,7 +20,7 @@
 
 namespace FairyTapes::TheStripper {
 
-constexpr int kStateVersion = 12;
+constexpr int kStateVersion = 13;
 constexpr std::int32_t kMaxModelPathBytes = 4096;
 constexpr int kMaxTapePieces = 4;            // pieces of tape whose writing is saved
 constexpr std::int32_t kMaxTapeTextBytes = 64;   // 14 characters, UTF-8, with room to spare
@@ -88,6 +88,7 @@ inline void fillDefaultParams(double* p) {
   p[kDriveNamOn] = kDefaultDriveNamOn;
   p[kDriveTapeOn] = kDefaultDriveTapeOn;
   p[kDriveTapeAmount] = kDefaultDriveTapeAmount;
+  p[kCompressTransient] = kDefaultCompressTransient;
 }
 
 namespace state_detail {
@@ -110,7 +111,7 @@ bool readDoubles(S& s, double* buf, int n) {
 }
 } // namespace state_detail
 
-/// Reads any state version (1..12). Returns false for an unknown version or a truncated stream; `out` is then unspecified.
+/// Reads any state version. Returns false for an unknown version or a truncated stream; `out` is then unspecified.
 template <class S>
 bool readState(S& s, PluginState& out) {
   using namespace state_detail;
@@ -154,8 +155,10 @@ bool readState(S& s, PluginState& out) {
   } else if (version == 7) {
     if (!readDoubles(s, P, kNumParamsV7))
       return false;
-  } else if (version >= 8) {   // 8..12: parameters, then the model path (10: then seed and tape; 11: screws and recall)
-    const int nParams = version == 8 ? kNumParamsV8 : version <= 11 ? kNumParamsV11 : kNumParams;
+  } else if (version >= 8) {   // Parameters, then model path (v10: seed and tape, v11: screws and recall).
+    const int nParams = version == 8 ? kNumParamsV8
+                      : version <= 11 ? kNumParamsV11
+                      : version == 12 ? kNumParamsV12 : kNumParams;
     if (!readDoubles(s, P, nParams))
       return false;
     std::int32_t len = 0;
@@ -290,7 +293,7 @@ bool readState(S& s, PluginState& out) {
   return true;
 }
 
-/// Writes the current version (12).
+/// Writes the current state version.
 template <class S>
 bool writeState(S& s, const PluginState& in) {
   if (!s.writeInt32(kStateVersion))

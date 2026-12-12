@@ -137,12 +137,15 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   Decor st;
   if (!deserializeState(bytes.data(), bytes.size(), values, st))
     return Steinberg::kResultFalse;
+  applyRecallOnLoad(values, st);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
   for (int i = 0; i < (int)kNumParams; ++i)
     setParamNormalized((Steinberg::Vst::ParamID)i, values[i]);
   bool generated = false;
   Decor copy;
+  LatencyMode before;
   {
     std::lock_guard<std::mutex> lk(decor_mutex_);
+    before = decor_.behaviour.latency;
     // No seed in the state (v1 or 0): keep the one already known (usually the processor's, sent from its setState);
     // with none, generate one and tell the processor.
     if (st.seed == 0) st.seed = decor_.seed;
@@ -152,6 +155,7 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   }
   ++decor_revision_;
   if (generated) sendDecor(copy);
+  latencyMaybeChanged(before, copy.behaviour.latency);
   return Steinberg::kResultOk;
 }
 
@@ -159,12 +163,16 @@ Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* messa
   Decor d;
   if (!decodeDecorMessage(message, d))
     return EditController::notify(message);
+  LatencyMode before;
+  const LatencyMode after = d.behaviour.latency;
   {
     std::lock_guard<std::mutex> lk(decor_mutex_);
+    before = decor_.behaviour.latency;
     if (d.seed == 0) d.seed = decor_.seed;
     decor_ = std::move(d);
   }
   ++decor_revision_;
+  latencyMaybeChanged(before, after);   // a state the host gave the processor only
   return Steinberg::kResultOk;
 }
 
@@ -185,17 +193,27 @@ Decor Controller::decor() {
 
 void Controller::editDecor(Decor d) {
   sanitizeDecor(d);
+  LatencyMode before;
   {
     std::lock_guard<std::mutex> lk(decor_mutex_);
+    before = decor_.behaviour.latency;
     if (d.seed == 0) d.seed = decor_.seed;
     ensureSeed(d);
     decor_ = d;
   }
   ++decor_revision_;
-  sendDecor(d);
+  sendDecor(d);   // the processor keeps the new LATENCY for its next preparation
   // Not a parameter: tell the host the project changed so the new decor gets saved.
   if (Steinberg::FUnknownPtr<Steinberg::Vst::IComponentHandler2> handler2{componentHandler})
     handler2->setDirty(true);
+  latencyMaybeChanged(before, d.behaviour.latency);
+}
+
+void Controller::latencyMaybeChanged(LatencyMode before, LatencyMode after) {
+  // The host deactivates the processor, which prepares the engine for the new LATENCY in setActive / setupProcessing,
+  // and reads the latency again.
+  if (before != after && componentHandler)
+    componentHandler->restartComponent(Steinberg::Vst::kLatencyChanged);
 }
 
 void Controller::sendDecor(const Decor& d) {
@@ -207,6 +225,12 @@ void Controller::sendDecor(const Decor& d) {
   encodeDecorMessage(msg, d);
   sendMessage(msg);
   msg->release();
+}
+
+Steinberg::tresult PLUGIN_API Controller::setParamNormalized(Steinberg::Vst::ParamID tag, Steinberg::Vst::ParamValue value) {
+  // Only the processor's display values: kClearClips is also written by the editor itself (a clip click).
+  if (tag >= kMeterBase && tag < kNumDisplayIDs) display_beat_.fetch_add(1, std::memory_order_relaxed);
+  return EditController::setParamNormalized(tag, value);
 }
 
 Steinberg::IPlugView* PLUGIN_API Controller::createView(Steinberg::FIDString name) {

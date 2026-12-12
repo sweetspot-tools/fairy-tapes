@@ -55,9 +55,9 @@ private:
   float holdCounter_{0.f};
   float prevInputL_{0.f};
   float prevInputR_{0.f};
-  HardwareEmulation::TransformerEmulation inputTransformer_;
-  HardwareEmulation::TransformerEmulation outputTransformer_;
-  HardwareEmulation::TubeEmulation tube_;
+  Shared::HardwareEmulation::TransformerEmulation inputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation outputTransformer_;
+  Shared::HardwareEmulation::TubeEmulation tube_;
 };
 
 // FET (1176 style): fixed threshold, input gain from amount, fast attack/release + transformer
@@ -83,8 +83,8 @@ private:
   float previousLevelL_{0.f};
   float previousLevelR_{0.f};
   float previousGR_{0.f};
-  HardwareEmulation::TransformerEmulation inputTransformer_;
-  HardwareEmulation::TransformerEmulation outputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation inputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation outputTransformer_;
 };
 
 // VCA (dbx 160 style): RMS detection, OverEasy soft knee, feedforward
@@ -120,7 +120,7 @@ private:
 class MultiCompBus {
 public:
   void prepare(double sampleRate);
-  void setParams(float amount, float mix);
+  void setParams(float amount, float mix, float transient);
   /** Gain reduction (dB, >= 0) the envelope applies right now (the lower of the two channels). */
   float currentGainReductionDb() const {
     const float g = std::min(envelopeL_, envelopeR_);
@@ -148,8 +148,18 @@ private:
   float hpStateScR_{0.f};
   float prevScL_{0.f};
   float prevScR_{0.f};
-  HardwareEmulation::TransformerEmulation inputTransformer_;
-  HardwareEmulation::TransformerEmulation outputTransformer_;
+  float transientAmount_{0.f};
+  float transientFast_{0.f};
+  float transientSlow_{0.f};
+  float transientBlend_{0.f};
+  float transientFastAttack_{0.f};
+  float transientFastRelease_{0.f};
+  float transientSlowAttack_{0.f};
+  float transientSlowRelease_{0.f};
+  float transientBlendAttack_{0.f};
+  float transientBlendRelease_{0.f};
+  Shared::HardwareEmulation::TransformerEmulation inputTransformer_;
+  Shared::HardwareEmulation::TransformerEmulation outputTransformer_;
 };
 
 }  // namespace FairyTapes::TheStripper::DSP

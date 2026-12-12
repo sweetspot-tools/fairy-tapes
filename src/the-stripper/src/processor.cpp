@@ -3,7 +3,7 @@
  * Chain: Input → [Drive, Channel] → EQ (with the 4K saturation) → Compression → [Drive, Mix bus] → Limiter → Gate → Output.
  * The Drive block (NAM then TAPE) moves with Strip Mode: right after the input in Channel, before the limiter in Mix bus.
  * EQ: 4K-EQ in both modes. Channel = Black (G-series, tight). Mix bus = Brown (E-series, wide/glue).
- * LP/HP active in both modes. Compression: Multi-Comp DSP (Dusk Audio port); Channel = Voice/Drums/Classic, Mix bus = Bus only.
+ * LP/HP active in both modes and independent of the EQ's IN (their own IN only). Compression: Multi-Comp DSP (Dusk Audio port); Channel = Voice/Drums/Classic, Mix bus = Bus only.
  */
 
 #include "processor.h"
@@ -22,6 +22,9 @@
 namespace FairyTapes::TheStripper {
 
 namespace {
+/// NaN and infinities become silence: one of them would stay in the filters and detectors until the plug-in is reloaded.
+float finiteOrZero(float x) { return std::isfinite(x) ? x : 0.0f; }
+
 constexpr Steinberg::int32 kMaxBlockSize = 8192;
 }
 
@@ -55,11 +58,26 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
   if (state) {
     scratch_[0].resize(kMaxBlockSize);
     scratch_[1].resize(kMaxBlockSize);
+    sidechainScratch_[0].resize(kMaxBlockSize);
+    sidechainScratch_[1].resize(kMaxBlockSize);
+    compressionStub_.markBusIdle();
+    // A new rate resets the NAM model (it allocates): do it here, not on the audio thread (process() repeats the call,
+    // which is free while the rate is unchanged).
+    if (processSetup.sampleRate > 0.0)
+      namDrive_.setSampleRate(processSetup.sampleRate);
   } else {
     scratch_[0].clear();
     scratch_[1].clear();
+    sidechainScratch_[0].clear();
+    sidechainScratch_[1].clear();
   }
   return AudioEffect::setActive(state);
+}
+
+Steinberg::tresult PLUGIN_API Processor::setProcessing(Steinberg::TBool state) {
+  if (state)
+    compressionStub_.markBusIdle();
+  return Steinberg::kResultOk;
 }
 
 Steinberg::tresult PLUGIN_API Processor::setBusArrangements(
@@ -141,8 +159,8 @@ void Processor::processChain(float* const* out, const float* const* in,
 
   // Copy in -> scratch and apply input gain
   for (Steinberg::int32 i = 0; i < numSamples; ++i) {
-    L[i] = inL[i] * input_lin;
-    R[i] = inR[i] * input_lin;
+    L[i] = finiteOrZero(inL[i]) * input_lin;
+    R[i] = finiteOrZero(inR[i]) * input_lin;
   }
 
   clip_[0].process(L, R, numSamples);   // Input: output of the input gain stage
@@ -154,11 +172,14 @@ void Processor::processChain(float* const* out, const float* const* in,
   // Gain staging (Channel only): not implemented (design). Params kBypassGainStaging and kGainStagingTrim
   // are kept for future use; no processing applied here.
 
-  // EQ: 4K-EQ in both modes. Channel = Black (G, tight); Mix bus = Brown (E, wide/glue).
+  // FILTERS then EQUALISER, one 4K-EQ object: Channel = Black (G, tight); Mix bus = Brown (E, wide/glue).
+  // HPF and LPF follow only their own IN (2026-11-02): with the EQ's IN off they still run, bands and SATURATE stay out.
   const bool bypass_eq = isBypassStage(param_value_[kBypassEQ]);
   const bool bypass_lphp = isBypassStage(param_value_[kBypassLPHP]);
+  const bool hpf_on = !bypass_lphp && (param_value_[kEqHPFOn] >= 0.5);
+  const bool lpf_on = !bypass_lphp && (param_value_[kEqLPFOn] >= 0.5);
 
-  if (!bypass_eq) {
+  if (!bypass_eq || hpf_on || lpf_on) {
     if (sampleRate != lastEqSampleRate_ || numSamples != lastEqBlockSize_) {
       fourkEq_.prepare(sampleRate, numSamples);
       lastEqSampleRate_ = sampleRate;
@@ -166,9 +187,9 @@ void Processor::processChain(float* const* out, const float* const* in,
     }
     DSP::FourKEQParams eqp;
     eqp.hpfFreq = static_cast<float>(eqNormToHPFFreq(param_value_[kEqHPFFreq]));
-    eqp.hpfEnabled = !bypass_lphp && (param_value_[kEqHPFOn] >= 0.5);
+    eqp.hpfEnabled = hpf_on;
     eqp.lpfFreq = static_cast<float>(eqNormToLPFFreq(param_value_[kEqLPFFreq]));
-    eqp.lpfEnabled = !bypass_lphp && (param_value_[kEqLPFOn] >= 0.5);
+    eqp.lpfEnabled = lpf_on;
     eqp.lfGain = static_cast<float>(eqNormToGainDb(param_value_[kEqLFGain]));
     eqp.lfFreq = static_cast<float>(eqNormToLFFreq(param_value_[kEqLFFreq]));
     eqp.lfBell = param_value_[kEqLFBell] >= 0.5;
@@ -182,39 +203,59 @@ void Processor::processChain(float* const* out, const float* const* in,
     eqp.hfFreq = static_cast<float>(eqNormToHFFreq(param_value_[kEqHFFreq]));
     eqp.hfBell = param_value_[kEqHFBell] >= 0.5;
     eqp.eqTypeBlack = channel_mode; // Channel = Black (G), Mix bus = Brown (E)
+    eqp.bandsEnabled = !bypass_eq;  // EQ out: filters only (the 4K-EQ is linear; the filters keep their state, no click)
     fourkEq_.process(L, R, numSamples, eqp);
-    // The 4K console saturation: last step of the EQ (G series in Channel, E series in Mix bus), out with the EQ's IN.
-    if (sampleRate != saturationRate_) {
-      eqSaturation_.setSampleRate(sampleRate);
-      eqSaturation_.reset();
-      saturationRate_ = sampleRate;
-    }
-    eqSaturation_.setConsoleType(channel_mode ? DSP::SSLSaturation::ConsoleType::GSeries : DSP::SSLSaturation::ConsoleType::ESeries);
-    const float satAmount = static_cast<float>(std::clamp(param_value_[kEqSaturation], 0.0, 1.0));
-    if (satAmount > 0.001f) {
-      for (int i = 0; i < numSamples; ++i) {
-        L[i] = eqSaturation_.processSample(L[i], satAmount, true);
-        R[i] = eqSaturation_.processSample(R[i], satAmount, false);
+    if (!bypass_eq) {
+      // The 4K console saturation: last step of the EQ (G series in Channel, E series in Mix bus), out with the EQ's IN.
+      if (sampleRate != saturationRate_) {
+        eqSaturation_.setSampleRate(sampleRate);
+        eqSaturation_.reset();
+        saturationRate_ = sampleRate;
+      }
+      eqSaturation_.setConsoleType(channel_mode ? DSP::SSLSaturation::ConsoleType::GSeries : DSP::SSLSaturation::ConsoleType::ESeries);
+      const float satAmount = static_cast<float>(std::clamp(param_value_[kEqSaturation], 0.0, 1.0));
+      if (satAmount > 0.001f) {
+        for (int i = 0; i < numSamples; ++i) {
+          L[i] = eqSaturation_.processSample(L[i], satAmount, true);
+          R[i] = eqSaturation_.processSample(R[i], satAmount, false);
+        }
       }
     }
-    clip_[1].process(L, R, numSamples);
+    clip_[1].process(L, R, numSamples);   // CLIP EQ taps the line after FILTERS and EQUALISER (ROUTING): lit while either is in
   } else {
+    fourkEq_.markIdle();                  // both out: the next time one comes in, its filters start from silence
     clip_[1].clear();
   }
 
   // Compression: Multi-Comp (Opto/FET/VCA/Bus). Channel = Voice/Drums/Classic; Mix bus = Bus only.
   if (!bypass_compression) {
-    compressionStub_.setSampleRate(sampleRate);
-    compressionStub_.prepare(numSamples);
-    const bool channel_mode = isChannelMode(param_value_[kStripMode]);
+    // The setup rate keeps Bus timing stable even when the host omits the optional process context.
+    const double compressorRate = !channel_mode && processSetup.sampleRate > 0.0 ? processSetup.sampleRate : sampleRate;
+    compressionStub_.setSampleRate(compressorRate);
+    if (channel_mode)
+      compressionStub_.prepareChannel();
     const int effective_mode = channel_mode
         ? static_cast<int>(param_value_[kCompressorMode] * 2.0 + 0.5)  // 0, 0.5, 1 -> 0, 1, 2 (Voice, Drums, Classic)
         : 3;  // Mix bus: Bus
     compressionStub_.setMode(effective_mode);
     const float amount = static_cast<float>(param_value_[kCompressAmount]);
     const float mix = static_cast<float>(param_value_[kCompressMix]);
-    compressionStub_.setParams(amount, mix);
-    compressionStub_.process(L, R, numSamples, sidechainL, sidechainR);
+    const float transient = static_cast<float>(param_value_[kCompressTransient]);
+    compressionStub_.setParams(amount, mix, transient);
+    // The sidechain is cleaned like the input: a NaN would stay in the detector for good.
+    const float* const sidechain[2] = {sidechainL, sidechainR};
+    const float* clean[2] = {nullptr, nullptr};
+    for (int c = 0; c < 2; ++c) {
+      if (!sidechain[c])
+        continue;
+      std::vector<float>& buffer = sidechainScratch_[c];
+      if (buffer.size() < static_cast<size_t>(numSamples))
+        continue;
+      for (Steinberg::int32 i = 0; i < numSamples; ++i)
+        buffer[i] = finiteOrZero(sidechain[c][i]);
+      clean[c] = buffer.data();
+    }
+    compressionStub_.process(L, R, numSamples, clean[0], clean[1]);
     grComp_.updateDb(compressionStub_.currentGainReductionDb(), numSamples);
     clip_[2].process(L, R, numSamples);
   } else {
@@ -285,6 +326,9 @@ void Processor::processDriveBlock(float* L, float* R, Steinberg::int32 numSample
 
 Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& data) {
   updateParamsFromChanges(data.inputParameterChanges);
+  if (param_value_[kBypass] >= 0.5 || isBypassStage(param_value_[kBypassCompression]) ||
+      isChannelMode(param_value_[kStripMode]))
+    compressionStub_.markBusIdle();
 
   if (data.numInputs == 0 || data.numOutputs == 0)
     return Steinberg::kResultOk;

@@ -2,17 +2,17 @@
 # Requires VST3 SDK at ${VST3_SDK_PATH} (default: ../../../vendors/vst3sdk from repo root)
 
 cmake_minimum_required(VERSION 3.25)
-project(TheStripper VERSION 1.0.0 LANGUAGES CXX)
+project(TheStripper VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 
-# VST3 SDK path (clone https://github.com/steinbergmedia/vst3sdk into vendors/vst3sdk at repo root)
+# VST3 SDK path: the vendors/vst3sdk submodule at the repo root (git clone --recurse-submodules)
 set(VST3_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../vendors/vst3sdk" CACHE PATH "Path to Steinberg VST3 SDK")
 # Distribution folder: built .vst3 bundles go here (gitignored). Suite root = CMAKE_SOURCE_DIR.
 set(SUITE_DIST_DIR "${CMAKE_SOURCE_DIR}/dist")
 
 if(NOT EXISTS "${VST3_SDK_PATH}/base")
-  message(FATAL_ERROR "VST3 SDK not found at ${VST3_SDK_PATH}. Clone it with:\n  git clone https://github.com/steinbergmedia/vst3sdk ${VST3_SDK_PATH}")
+  message(FATAL_ERROR "VST3 SDK not found at ${VST3_SDK_PATH}. Fetch it from the repo root with:\n  git submodule update --init --recursive vendors/vst3sdk")
 endif()
 
 # SDK include and source (minimal set for a plugin)
@@ -29,6 +29,11 @@ add_subdirectory(${GPU_NAM_DIR} ${CMAKE_CURRENT_BINARY_DIR}/gpu_nam)
 # NamDrive + NeuralAmpModelerCore (shared with other plugins; needs gpu_nam above)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/nam_drive ${CMAKE_CURRENT_BINARY_DIR}/nam_drive)
 
+
+# Transformer and tube colour of the compressors (header-only, shared with other plugins).
+if(NOT TARGET hardware_emulation)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/hardware_emulation ${CMAKE_CURRENT_BINARY_DIR}/hardware_emulation)
+endif()
 
 # Platform module entry point from the VST3 SDK (ModuleEntry / bundleEntry / InitDll).
 if(WIN32)
@@ -64,7 +69,6 @@ add_library(the_stripper MODULE
 target_include_directories(the_stripper PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/hardware_emulation
   ${VST3_SDK_PATH}
   ${VST3_SDK_BASE}/source
   ${VST3_SDK_PLUGINTERFACES}/base
@@ -118,10 +122,15 @@ add_custom_command(TARGET the_stripper POST_BUILD
           "${THE_STRIPPER_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(the_stripper "${THE_STRIPPER_BUNDLE}")
+
 # Link gpu_nam (GPU NAM inference with automatic CPU-stub fallback).
 # cudart is propagated as a PUBLIC dependency of gpu_nam.
 nam_drive_link(the_stripper)
-target_link_libraries(the_stripper PRIVATE gpu_nam sdk fairy_ui fairy_ui_widgets)   # shared code-drawn VSTGUI controls (shared/ui)
+target_link_libraries(the_stripper PRIVATE gpu_nam hardware_emulation sdk fairy_ui fairy_ui_widgets)   # shared code-drawn VSTGUI controls (shared/ui)
 if(APPLE)
   target_link_libraries(the_stripper PRIVATE "-framework CoreFoundation")
   target_link_options(the_stripper PRIVATE
@@ -149,13 +158,12 @@ add_executable(the_stripper_tests
 target_include_directories(the_stripper_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/hardware_emulation
   ${VST3_SDK_PATH}
   ${VST3_SDK_PLUGINTERFACES}/base
   ${VST3_SDK_PLUGINTERFACES}/vst
 )
 nam_drive_link(the_stripper_tests)
-target_link_libraries(the_stripper_tests PRIVATE gpu_nam)
+target_link_libraries(the_stripper_tests PRIVATE gpu_nam hardware_emulation)
 add_test(NAME the_stripper_tests COMMAND the_stripper_tests)
 
 # State and frozen-parameter-table tests: header-only, no SDK libraries needed.
@@ -176,7 +184,7 @@ add_test(NAME the_stripper_layout_tests COMMAND the_stripper_layout_tests)
 # Local model source (folder scan, filter, name helpers): header-only, no VSTGUI.
 add_executable(the_stripper_model_source_tests tests/test_model_source.cpp)
 target_include_directories(the_stripper_model_source_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(the_stripper_model_source_tests PRIVATE fairy_ui)   # truncateToWidth comes from the common tape kit
+target_link_libraries(the_stripper_model_source_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)   # truncateToWidth comes from the common tape kit
 add_test(NAME the_stripper_model_source_tests COMMAND the_stripper_model_source_tests)
 
 # User preferences file (header-only, no SDK).
@@ -194,24 +202,24 @@ add_test(NAME the_stripper_silkscreen_items_tests COMMAND the_stripper_silkscree
 # Tape fonts as vector paths (header-only, no VSTGUI).
 add_executable(the_stripper_tape_kit_tests tests/test_tape_kit.cpp)
 target_include_directories(the_stripper_tape_kit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(the_stripper_tape_kit_tests PRIVATE fairy_ui)
+target_link_libraries(the_stripper_tape_kit_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME the_stripper_tape_kit_tests COMMAND the_stripper_tape_kit_tests)
 
 # Writable tape pieces (header-only, no VSTGUI).
 add_executable(the_stripper_tape_pieces_tests tests/test_tape_pieces.cpp)
 target_include_directories(the_stripper_tape_pieces_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_PLUGINTERFACES}/base)
-target_link_libraries(the_stripper_tape_pieces_tests PRIVATE fairy_ui)
+target_link_libraries(the_stripper_tape_pieces_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME the_stripper_tape_pieces_tests COMMAND the_stripper_tape_pieces_tests)
 
 # Back of the panel: credits, button help, settings options, the content given to the common back view (header-only, no VSTGUI).
 add_executable(the_stripper_back_panel_tests tests/test_back_panel.cpp)
 target_include_directories(the_stripper_back_panel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_PLUGINTERFACES}/base)
-target_link_libraries(the_stripper_back_panel_tests PRIVATE fairy_ui)
+target_link_libraries(the_stripper_back_panel_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME the_stripper_back_panel_tests COMMAND the_stripper_back_panel_tests)
 
 # Typed values: parsing and the inverse of the display (header-only, no VSTGUI).
 add_executable(the_stripper_value_text_tests tests/test_value_text.cpp)
-target_include_directories(the_stripper_value_text_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(the_stripper_value_text_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_PLUGINTERFACES}/base)   # params.h: the real gate display
 add_test(NAME the_stripper_value_text_tests COMMAND the_stripper_value_text_tests)
 
 # Recall marks (header-only, no VSTGUI).
@@ -226,7 +234,7 @@ add_executable(the_stripper_render EXCLUDE_FROM_ALL tools/render_editor.cpp ${VS
   src/ui/model_browser.cpp
   src/ui/model_strip.cpp src/ui/tape_piece_view.cpp src/ui/buttons_tab.cpp src/ui/recall_marks_view.cpp)
 target_include_directories(the_stripper_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_BASE}/source ${VST3_SDK_PLUGINTERFACES}/base ${VST3_SDK_PLUGINTERFACES}/vst ${VST3_SDK_PUBLIC}/source ${VST3_SDK_PUBLIC}/source/vst)
-target_link_libraries(the_stripper_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(the_stripper_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # Model messages (header-only, fake message objects): no SDK libraries needed.
 add_executable(the_stripper_message_tests tests/test_messages.cpp)

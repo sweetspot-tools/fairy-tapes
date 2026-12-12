@@ -1,0 +1,181 @@
+/**
+ * Fairy Tapes · Happy Ending — the contents of the back panel for the shared template (fairy_ui/back_panel.h): the tabs in
+ * the order of the spec (SETTINGS, BUTTONS, ROUTING, CREDITS), the SETTINGS items and the notes. Model: Deep Throat's
+ * ui/back_settings.h. Pure (no VSTGUI), unit tested (tests/test_ui.cpp); the editor adds the callbacks and applies the
+ * changes.
+ *
+ * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy), NOTES LAYER (Hide / Show: the
+ * recall marks, since 2026-12-04), TAPE FONT (Zeyada / Rock Salt / Homemade Apple), VALUES FONT (Standard / Tape font),
+ * LOOK > RE-ROLL (a new seed for the instance) and SIZE (75 / 90 / 100 / 125 %, the editor of this plug-in only). The
+ * preview's METER HOLD and METER RELEASE rows change nothing there: they are not offered. BEHAVIOUR (saved with the
+ * project) has The Stripper's recall marks items (mandatory for every plug-in): RECALL MARKS AUTO / MANUAL (Behaviour of the
+ * decor, state v3) and the MARK NOW button; then OVERSAMPLING: OFF / 2x / 4x, which is the stored parameter kOversampling
+ * (the controller messages the processor and asks the host to read the latency again), with its note under it (two text
+ * lines: it goes last, so the note never meets a row). BUTTONS is a custom tab (ui/buttons_text.h, drawn by the editor); ROUTING (ui/routing_diagram.h) and
+ * CREDITS (ui/credits.h) are filled here.
+ */
+#pragma once
+
+#include "params.h"
+#include "state.h"
+#include "ui/back_layout.h"
+#include "ui/credits.h"
+#include "ui/prefs.h"
+#include "ui/routing_diagram.h"
+
+#include "fairy_ui/back_panel.h"
+
+#include <string>
+#include <vector>
+
+namespace FairyTapes::HappyEnding::Ui {
+
+// Keys of the SETTINGS items (BackItem::key).
+enum SettingKey : int {
+  kSetWear = 1,      // APPEARANCE: OFF / LIGHT / HEAVY                          -> Prefs::wear
+  kSetTapeFont,      //             Zeyada / Rock Salt / Homemade Apple (stepper) -> Prefs::tapeFont
+  kSetValuesFont,    //             STANDARD / TAPE FONT                       -> Prefs::handwrittenValues
+  kSetLook,          //             RE-ROLL (button): new seed, screws and tapes cleared (instance decor, not Prefs)
+  kSetSize,          //             75 % / 90 % / 100 % / 125 %                -> Prefs::size
+  kSetOversampling,  // BEHAVIOUR:  OFF / 2x / 4x                              -> the stored parameter kOversampling
+  kSetNotes,         // APPEARANCE: HIDE / SHOW                                 -> Prefs::notes (the recall marks)
+  kSetRecallMode,    // BEHAVIOUR:  AUTO / MANUAL                               -> Behaviour::recallMode (instance decor)
+  kSetMarkNow,       //             MARK NOW (button): the recall marks at the current values (the editor)
+};
+
+// Indices of the tabs in backContent().tabs.
+enum BackTabIndex : int { kTabSettings = 0, kTabButtons, kTabRouting, kTabCredits };
+
+namespace detail {
+constexpr EditorSize kSizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
+constexpr int kNumSizes = static_cast<int>(sizeof(kSizes) / sizeof(kSizes[0]));
+inline int sizeIndex(EditorSize s) {
+  for (int i = 0; i < kNumSizes; ++i)
+    if (kSizes[i] == s) return i;
+  return 2;
+}
+inline int oversamplingSteps() { return kParams[kOversampling].steps; }
+inline int limitedStep(int step) { return step < 0 ? 0 : (step >= oversamplingSteps() ? oversamplingSteps() - 1 : step); }
+} // namespace detail
+
+// The option shown as selected for `key` (0 for a button or an unknown key). `oversamplingIndex` is the step of kOversampling.
+inline int selectedFor(int key, const Prefs& p, int oversamplingIndex, const Behaviour& b = {}) {
+  switch (key) {
+  case kSetWear: return static_cast<int>(p.wear);
+  case kSetNotes: return p.notes ? 1 : 0;
+  case kSetRecallMode: return FairyTapes::Ui::recallModeIndex(recallModeOf(b));
+  case kSetTapeFont: return static_cast<int>(p.tapeFont);
+  case kSetValuesFont: return p.handwrittenValues ? 1 : 0;
+  case kSetSize: return detail::sizeIndex(p.size);
+  case kSetOversampling: return detail::limitedStep(oversamplingIndex);
+  default: return 0;
+  }
+}
+
+// Applies option `index` of `key` to the preferences; false (nothing changed) for an unknown key, the RE-ROLL button,
+// OVERSAMPLING (a project setting, not a preference) or an index out of range.
+inline bool applySetting(int key, int index, Prefs& p) {
+  auto in = [index](int n) { return index >= 0 && index < n; };
+  switch (key) {
+  case kSetWear:
+    if (!in(3)) return false;
+    p.wear = static_cast<WearLevel>(index);
+    return true;
+  case kSetTapeFont:
+    if (!in(3)) return false;
+    p.tapeFont = static_cast<TapeFont>(index);
+    return true;
+  case kSetValuesFont:
+    if (!in(2)) return false;
+    p.handwrittenValues = index == 1;
+    return true;
+  case kSetNotes:
+    if (!in(2)) return false;
+    p.notes = index == 1;
+    return true;
+  case kSetSize:
+    if (!in(detail::kNumSizes)) return false;
+    p.size = detail::kSizes[index];
+    return true;
+  default: return false;
+  }
+}
+
+// Applies option `index` of a behaviour `key` (RECALL MARKS) to the instance behaviour; false (nothing changed) for any
+// other key or an index out of range. The editor sends the result to the controller (Controller::editDecor).
+inline bool applyBehaviourSetting(int key, int index, Behaviour& b) {
+  if (key != kSetRecallMode || index < 0 || index > 1) return false;
+  b.recallMode = static_cast<std::uint32_t>(index);
+  return true;
+}
+
+// The step of kOversampling for option `index` of the OVERSAMPLING row; false (`step` unchanged) for any other key or an
+// index the parameter has no step for. The editor writes it as one edit of the parameter.
+inline bool oversamplingStepFor(int key, int index, int& step) {
+  if (key != kSetOversampling || index < 0 || index >= detail::oversamplingSteps()) return false;
+  step = index;
+  return true;
+}
+
+// The SETTINGS items for the given preferences and OVERSAMPLING step, in row order (no callbacks). Labels, hints, options and
+// widths from the preview (happy_ending_rack.html).
+inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const Prefs& p, int oversamplingIndex, const Behaviour& b = {}) {
+  using namespace FairyTapes::Ui;
+  const auto A = BackColumn::Appearance, B = BackColumn::Behaviour;
+  std::vector<BackItem> items;
+  items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, p, 0), 84));
+  items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", p.notes));
+  items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
+                              selectedFor(kSetTapeFont, p, 0), true));
+  items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the knobs", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
+  items.push_back(buttonItem(kSetLook, A, "LOOK", "RE-ROLL", "new wear, dirt and screws"));
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, p, 0), 63));
+  items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "auto: set at every load", {"AUTO", "MANUAL"},
+                             selectedFor(kSetRecallMode, p, oversamplingIndex, b)));
+  BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
+  mark.hint = "marks at the current values";
+  items.push_back(mark);
+  items.push_back(choiceItem(kSetOversampling, B, "OVERSAMPLING", "CLIP, TUBE, FINAL, METALHEAD", {"OFF", "2\xC3\x97", "4\xC3\x97"},
+                             selectedFor(kSetOversampling, p, oversamplingIndex), 63));
+  return items;
+}
+
+// The line under the OVERSAMPLING row (the preview's, drawn by the editor in the BEHAVIOUR box at kOversamplingNoteBaseline).
+inline const char* oversamplingNote() {
+  return "linear phase; the latency is reported to the host and changes only with this setting";
+}
+// OVERSAMPLING is the third BEHAVIOUR row (after RECALL MARKS and MARK NOW): its note 50 px under the row top, under the
+// hint (32 px), as the preview had it under the first row (196 = 146 + 50).
+constexpr int kOversamplingRow = 2;
+constexpr double kOversamplingNoteBaseline = kBackLayout.firstRowY + kBackLayout.rowStep * kOversamplingRow + 50;
+
+// The NOTES box of SETTINGS (the preview's notes, one line each).
+inline std::vector<std::string> settingsNotes() {
+  return {
+      "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.",
+      "Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.",
+      "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.",
+      "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).",
+  };
+}
+
+// The whole back for the given preferences and OVERSAMPLING step (no callbacks). BUTTONS is a custom tab the editor draws.
+inline FairyTapes::Ui::BackContent backContent(const Prefs& p, int oversamplingIndex, const Behaviour& b = {}) {
+  using namespace FairyTapes::Ui;
+  BackContent c;
+  c.headerLine = "HAPPY ENDING  \xC2\xB7  MASTERING VST3";
+  c.tabs = {{"SETTINGS", BackTabKind::Settings},
+            {"BUTTONS", BackTabKind::Custom},
+            {"ROUTING", BackTabKind::Routing},
+            {"CREDITS", BackTabKind::Credits}};
+  c.items = settingsItems(p, oversamplingIndex, b);
+  c.notes = settingsNotes();
+  c.credits = backCredits();
+  c.routing.flow = happyEndingRouting();
+  c.routing.legend = happyEndingLegend();
+  return c;
+}
+
+} // namespace FairyTapes::HappyEnding::Ui

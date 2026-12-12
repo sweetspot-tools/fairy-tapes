@@ -74,14 +74,14 @@ void MultiCompOpto::prepare(double sampleRate) {
   maxReduction_ = 0.f;
   holdCounter_ = 0.f;
   prevInputL_ = prevInputR_ = 0.f;
-  const auto& la2a = HardwareEmulation::HardwareProfiles::getLA2A();
+  const auto& la2a = Shared::HardwareEmulation::HardwareProfiles::getLA2A();
   inputTransformer_.setProfile(la2a.inputTransformer);
   inputTransformer_.setEnabled(true);
   inputTransformer_.prepare(sampleRate_, 2);
   outputTransformer_.setProfile(la2a.outputTransformer);
   outputTransformer_.setEnabled(true);
   outputTransformer_.prepare(sampleRate_, 2);
-  tube_.setTubeType(HardwareEmulation::TubeEmulation::TubeType::Triode_12BH7);
+  tube_.setTubeType(Shared::HardwareEmulation::TubeEmulation::TubeType::Triode_12BH7);
   tube_.setDrive(0.3f);
   tube_.prepare(sampleRate_, 2);
 }
@@ -201,7 +201,7 @@ void MultiCompFET::prepare(double sampleRate) {
   envelopeL_ = envelopeR_ = 1.f;
   previousLevelL_ = previousLevelR_ = 0.f;
   previousGR_ = 0.f;
-  const auto& fet = HardwareEmulation::HardwareProfiles::getFET1176();
+  const auto& fet = Shared::HardwareEmulation::HardwareProfiles::getFET1176();
   inputTransformer_.setProfile(fet.inputTransformer);
   inputTransformer_.setEnabled(true);
   inputTransformer_.prepare(sampleRate_, 2);
@@ -377,7 +377,17 @@ void MultiCompBus::prepare(double sampleRate) {
   previousGR_ = 0.f;
   hpStateScL_ = hpStateScR_ = 0.f;
   prevScL_ = prevScR_ = 0.f;
-  const auto& ssl = HardwareEmulation::HardwareProfiles::getSSLBus();
+  transientFast_ = transientSlow_ = transientBlend_ = 0.f;
+  const auto coefficient = [rate = static_cast<float>(sampleRate_)](float ms) {
+    return 1.f - std::exp(-1000.f / (ms * rate));
+  };
+  transientFastAttack_ = coefficient(0.6f);
+  transientFastRelease_ = coefficient(11.f);
+  transientSlowAttack_ = coefficient(24.f);
+  transientSlowRelease_ = coefficient(65.f);
+  transientBlendAttack_ = coefficient(0.5f);
+  transientBlendRelease_ = coefficient(6.f);
+  const auto& ssl = Shared::HardwareEmulation::HardwareProfiles::getSSLBus();
   inputTransformer_.setProfile(ssl.inputTransformer);
   inputTransformer_.setEnabled(true);
   inputTransformer_.prepare(sampleRate_, 2);
@@ -386,10 +396,11 @@ void MultiCompBus::prepare(double sampleRate) {
   outputTransformer_.prepare(sampleRate_, 2);
 }
 
-void MultiCompBus::setParams(float amount, float mix) {
+void MultiCompBus::setParams(float amount, float mix, float transient) {
   thresholdDb_ = 6.f - amount * 30.f;
   ratio_ = 2.5f;
   mix_ = clamp(mix, 0.f, 1.f);
+  transientAmount_ = std::isfinite(transient) ? clamp(transient, 0.f, 1.f) : 0.f;
 }
 
 void MultiCompBus::processStereo(float* left, float* right, int numSamples,
@@ -455,9 +466,25 @@ void MultiCompBus::processStereo(float* left, float* right, int numSamples,
     float outR = inR * envelopeR_;
     outL = outputTransformer_.processSample(outL, 0);
     outR = outputTransformer_.processSample(outR, 1);
-    left[i] = dryL * dryMul + outL * wetMul;
-    right[i] = dryR * dryMul + outR * wetMul;
+    const float mixedL = dryL * dryMul + outL * wetMul;
+    const float mixedR = dryR * dryMul + outR * wetMul;
+
+    // The main signal opens the same transient blend in both channels, even when compression is keyed externally.
+    const float level = std::max(std::abs(dryL), std::abs(dryR));
+    transientFast_ += (level - transientFast_) * (level > transientFast_ ? transientFastAttack_ : transientFastRelease_);
+    transientSlow_ += (level - transientSlow_) * (level > transientSlow_ ? transientSlowAttack_ : transientSlowRelease_);
+    const float contrast = (transientFast_ - transientSlow_) / std::max(0.04f, transientFast_);
+    const float targetBlend = 0.60f * clamp((contrast - 0.30f) / 0.55f, 0.f, 1.f);
+    transientBlend_ += (targetBlend - transientBlend_) *
+                       (targetBlend > transientBlend_ ? transientBlendAttack_ : transientBlendRelease_);
+    const float blend = transientAmount_ * transientBlend_;
+    left[i] = mixedL + blend * (dryL - mixedL);
+    right[i] = mixedR + blend * (dryR - mixedR);
   }
+  // Keep the new followers out of the subnormal range after long stretches of silence.
+  if (transientFast_ < 1e-20f) transientFast_ = 0.f;
+  if (transientSlow_ < 1e-20f) transientSlow_ = 0.f;
+  if (transientBlend_ < 1e-20f) transientBlend_ = 0.f;
 }
 
 }  // namespace FairyTapes::TheStripper::DSP

@@ -1,0 +1,823 @@
+/**
+ * Fairy Tapes · Doggystyle — unit tests for params, DSP, state and model config.
+ * Run via CTest; build target: doggystyle_tests.
+ */
+
+#include "params.h"
+#include "chain.h"
+#include "model_config.h"
+#include "state.h"
+#include "dsp/detector_hp.h"
+#include "dsp/slap_comp.h"
+#include "dsp/thump_comp.h"
+#include "dsp/parallel_comp.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace {
+
+int g_failed = 0;
+int g_run = 0;
+
+#define ASSERT_TRUE(expr) do { \
+  if (!(expr)) { \
+    std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); \
+    ++g_failed; return; \
+  } \
+} while(0)
+
+#define ASSERT_NEAR(a, b, eps) do { \
+  if (!(std::fabs(double(a) - double(b)) <= double(eps))) { \
+    std::fprintf(stderr, "  FAIL [%s:%d]: %s ~ %s (got %.9f vs %.9f, eps=%.9f)\n", \
+                 __FILE__, __LINE__, #a, #b, double(a), double(b), double(eps)); \
+    ++g_failed; return; \
+  } \
+} while(0)
+
+#define RUN_TEST(fn) do { fn(); ++g_run; } while(0)
+
+using namespace FairyTapes::Doggystyle;
+using DSP::DetectorHp;
+using DSP::SlapComp;
+using DSP::ThumpComp;
+using DSP::ParallelComp;
+using DSP::ParallelParams;
+
+constexpr double kSr = 48000.0;
+constexpr double kTwoPi = 6.283185307179586;
+constexpr int kBlock = 256;
+
+// ---- signals ----
+
+float lin(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)); }
+
+double rms(const std::vector<float>& x, std::size_t from = 0) {
+  double sum = 0.0;
+  for (std::size_t i = from; i < x.size(); ++i) sum += double(x[i]) * x[i];
+  return std::sqrt(sum / double(x.size() - from));
+}
+
+double db(double v) { return 20.0 * std::log10(std::max(v, 1e-12)); }
+
+float peak(const std::vector<float>& x) {
+  float p = 0.0f;
+  for (float v : x) p = std::max(p, std::fabs(v));
+  return p;
+}
+
+std::vector<float> sine(double hz, double peakDb, double seconds) {
+  std::vector<float> x(static_cast<std::size_t>(seconds * kSr));
+  for (std::size_t i = 0; i < x.size(); ++i)
+    x[i] = lin(peakDb) * static_cast<float>(std::sin(kTwoPi * hz * double(i) / kSr));
+  return x;
+}
+
+/// Deterministic pink noise (filtered white noise) scaled to the given RMS level.
+std::vector<float> pinkNoise(double rmsDb, double seconds) {
+  std::vector<float> x(static_cast<std::size_t>(seconds * kSr));
+  std::uint32_t seed = 22222;
+  double b0 = 0, b1 = 0, b2 = 0;
+  for (float& v : x) {
+    seed = seed * 1664525u + 1013904223u;
+    const double white = double(seed >> 8) / 8388608.0 - 1.0;
+    b0 = 0.99765 * b0 + white * 0.0990460;
+    b1 = 0.96300 * b1 + white * 0.2965164;
+    b2 = 0.57000 * b2 + white * 1.0526913;
+    v = static_cast<float>(b0 + b1 + b2 + white * 0.1848);
+  }
+  const float g = lin(rmsDb) / static_cast<float>(rms(x));
+  for (float& v : x) v *= g;
+  return x;
+}
+
+/// Drum-like hits at 120 BPM: a short decaying burst, starting at its peak unless a rise time is given.
+std::vector<float> clicks(double peakDb, double seconds, double decayMs = 8.0, double riseMs = 0.0) {
+  std::vector<float> x(static_cast<std::size_t>(seconds * kSr), 0.0f);
+  const std::size_t period = static_cast<std::size_t>(0.5 * kSr);
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    const double t = double(i % period) / kSr;
+    const double rise = riseMs > 0.0 ? std::min(1.0, t * 1000.0 / riseMs) : 1.0;
+    if (t < 0.06)
+      x[i] = lin(peakDb) * static_cast<float>(rise * std::cos(kTwoPi * 180.0 * t) * std::exp(-t * 1000.0 / decayMs));
+  }
+  return x;
+}
+
+/// Amplitude of the component at `hz` over [from, end): the window must hold whole periods.
+double amplitudeAt(const std::vector<float>& x, double hz, std::size_t from) {
+  double re = 0.0, im = 0.0;
+  for (std::size_t i = from; i < x.size(); ++i) {
+    const double a = kTwoPi * hz * double(i - from) / kSr;
+    re += x[i] * std::cos(a);
+    im += x[i] * std::sin(a);
+  }
+  return 2.0 * std::sqrt(re * re + im * im) / double(x.size() - from);
+}
+
+/// Second and third harmonic together, relative to the fundamental (dBc), over the last second.
+double harmonicsDbc(const std::vector<float>& x, double f0) {
+  const std::size_t from = x.size() - static_cast<std::size_t>(kSr);
+  const double h2 = amplitudeAt(x, 2.0 * f0, from), h3 = amplitudeAt(x, 3.0 * f0, from);
+  return db(std::sqrt(h2 * h2 + h3 * h3) / amplitudeAt(x, f0, from));
+}
+
+/// Runs a stereo processor over a mono signal (L = R) in blocks; returns the left output.
+template <class P>
+std::vector<float> run(P& proc, const std::vector<float>& in) {
+  std::vector<float> l = in, r = in;
+  for (std::size_t off = 0; off < l.size(); off += kBlock) {
+    const int n = static_cast<int>(std::min<std::size_t>(kBlock, l.size() - off));
+    proc.process(l.data() + off, r.data() + off, n);
+  }
+  return l;
+}
+
+/// Output level (dB, after one second of settling) of a processor made by `make`.
+template <class Make>
+double outDb(Make make, const std::vector<float>& in) {
+  auto p = make();
+  return db(rms(run(p, in), static_cast<std::size_t>(kSr)));
+}
+
+template <class P>
+bool zeroAndOneSampleBlocks(P& p) {
+  p.process(nullptr, nullptr, 0);
+  float l = 0.5f, r = 0.5f;
+  p.process(&l, &r, 0);
+  if (l != 0.5f || r != 0.5f) return false;
+  for (int i = 0; i < 2000; ++i) {
+    l = r = 0.5f * static_cast<float>(std::sin(kTwoPi * 100.0 * i / kSr));
+    p.process(&l, &r, 1);
+    if (!std::isfinite(l) || !std::isfinite(r) || std::fabs(l) > 4.0f) return false;
+  }
+  return true;
+}
+
+// ---- params ----
+
+void test_blendGains_endpoints() {
+  const BlendGains a = blendGains(0.0f);
+  ASSERT_NEAR(a.slap, 1.0, 1e-6);
+  ASSERT_NEAR(a.thump, 0.0, 1e-6);
+  const BlendGains b = blendGains(1.0f);
+  ASSERT_NEAR(b.slap, 0.0, 1e-6);
+  ASSERT_NEAR(b.thump, 1.0, 1e-6);
+}
+
+void test_blendGains_constant_power() {
+  for (float x : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+    const BlendGains g = blendGains(x);
+    ASSERT_NEAR(g.slap * g.slap + g.thump * g.thump, 1.0, 0.012);
+  }
+}
+
+void test_gainDb_range() {
+  ASSERT_NEAR(gainDbFromNorm(0.0), -12.0, 1e-9);
+  ASSERT_NEAR(gainDbFromNorm(0.5), 0.0, 1e-9);
+  ASSERT_NEAR(gainDbFromNorm(1.0), 12.0, 1e-9);
+  ASSERT_NEAR(dbToLinear(0.0), 1.0, 1e-12);
+  ASSERT_NEAR(dbToLinear(-20.0), 0.1, 1e-12);
+}
+
+void test_slap_ratio_steps() {
+  const double expected[5] = {4, 8, 12, 20, 20};
+  for (int i = 0; i < 5; ++i) {
+    ASSERT_TRUE(slapRatioIndexFromNorm(i / 4.0) == i);
+    ASSERT_NEAR(slapRatioFromIndex(i), expected[i], 1e-12);
+    ASSERT_TRUE(slapRatioIsAll(i) == (i == 4));
+  }
+}
+
+void test_time_ranges_boundaries() {
+  ASSERT_NEAR(slapAttackMsFromNorm(0.0), 0.02, 1e-9);
+  ASSERT_NEAR(slapAttackMsFromNorm(1.0), 0.8, 1e-9);
+  ASSERT_NEAR(slapReleaseMsFromNorm(0.0), 20.0, 1e-6);
+  ASSERT_NEAR(slapReleaseMsFromNorm(1.0), 1100.0, 1e-6);
+  ASSERT_NEAR(thumpAttackMsFromNorm(0.0), 5.0, 1e-6);
+  ASSERT_NEAR(thumpAttackMsFromNorm(1.0), 60.0, 1e-6);
+  ASSERT_NEAR(thumpReleaseMsFromNorm(0.0), 40.0, 1e-6);
+  ASSERT_NEAR(thumpReleaseMsFromNorm(1.0), 800.0, 1e-6);
+  ASSERT_NEAR(detectorHpHzFromNorm(0.0), 20.0, 1e-6);
+  ASSERT_NEAR(detectorHpHzFromNorm(1.0), 250.0, 1e-6);
+}
+
+void test_default_detector_hp_about_80hz() {
+  const double hz = detectorHpHzFromNorm(kDefaultDetectorHp);
+  ASSERT_TRUE(hz > 78.0 && hz < 82.0);
+}
+
+void test_param_enum_count() {
+  ASSERT_TRUE(kNumParams == 15);
+  ASSERT_TRUE(kBypass == 0 && kOutput == 14);
+}
+
+void test_defaults_in_range() {
+  double p[kNumParams];
+  for (double& v : p) v = -1.0;
+  fillDefaultParams(p);
+  for (double v : p) ASSERT_TRUE(v >= 0.0 && v <= 1.0);
+  ASSERT_NEAR(p[kInput], 0.5, 1e-12);
+  ASSERT_NEAR(p[kSlapAmount], 0.5, 1e-12);
+  ASSERT_TRUE(slapRatioFromIndex(slapRatioIndexFromNorm(p[kSlapRatio])) == 12.0);
+  ASSERT_NEAR(p[kSlapAttack], 0.3, 1e-12);
+  ASSERT_NEAR(p[kSlapRelease], 0.35, 1e-12);
+  ASSERT_NEAR(p[kThumpAmount], 0.4, 1e-12);
+  ASSERT_NEAR(p[kThumpAttack], 0.4, 1e-12);
+  ASSERT_NEAR(p[kThumpRelease], 0.5, 1e-12);
+  ASSERT_NEAR(p[kBlend], 0.5, 1e-12);
+  ASSERT_NEAR(p[kMix], 1.0, 1e-12);
+  ASSERT_NEAR(p[kNamBypass], 1.0, 1e-12);
+  ASSERT_NEAR(p[kNamDrive], 0.3, 1e-12);
+  ASSERT_NEAR(p[kOutput], 0.5, 1e-12);
+  ASSERT_NEAR(p[kBypass], 0.0, 1e-12);
+}
+
+// ---- detector high-pass ----
+
+void test_detectorHp_attenuates_below_cutoff() {
+  for (auto [hz, lo, hi] : {std::tuple{40.0, 0.0, 0.2}, std::tuple{1000.0, 0.95, 1.01}}) {
+    DetectorHp f;
+    f.prepare(kSr);
+    f.setCutoffHz(250.0f);
+    std::vector<float> x = sine(hz, 0.0, 1.0);
+    for (float& v : x) v = f.process(v, 0);
+    std::vector<float> tail(x.begin() + x.size() / 2, x.end());
+    ASSERT_TRUE(peak(tail) >= lo && peak(tail) <= hi);
+  }
+}
+
+// ---- Slap ----
+
+SlapComp makeSlap(float amount, int ratio, double attackNorm = kDefaultSlapAttack,
+                  double releaseNorm = kDefaultSlapRelease, double hpNorm = kDefaultDetectorHp) {
+  SlapComp c;
+  c.prepare(kSr);
+  c.setParams(amount, ratio, static_cast<float>(slapAttackMsFromNorm(attackNorm)),
+              static_cast<float>(slapReleaseMsFromNorm(releaseNorm)));
+  c.setDetectorHpHz(static_cast<float>(detectorHpHzFromNorm(hpNorm)));
+  return c;
+}
+
+void test_slap_higher_ratio_more_reduction() {
+  // Level compensation cancels out: compare how much 12 dB of input difference is left at the output.
+  const auto loud = pinkNoise(-12.0, 3.0), quiet = pinkNoise(-24.0, 3.0);
+  auto range = [&](int ratio) {
+    auto make = [&] { return makeSlap(0.5f, ratio); };
+    return outDb(make, loud) - outDb(make, quiet);
+  };
+  ASSERT_TRUE(range(3) < range(0) - 0.5);
+}
+
+void test_slap_faster_attack_lower_peak() {
+  const auto in = clicks(-6.0, 3.0);
+  auto fast = makeSlap(0.7f, 2, 0.0);
+  auto slow = makeSlap(0.7f, 2, 1.0);
+  ASSERT_TRUE(peak(run(fast, in)) < peak(run(slow, in)));
+}
+
+void test_slap_hard_onset_does_not_overshoot_full_scale() {
+  auto c = makeSlap(1.0f, 2);
+  ASSERT_TRUE(peak(run(c, clicks(-6.0, 3.0))) < 1.0f);
+}
+
+void test_slap_level_compensation() {
+  const auto in = pinkNoise(-18.0, 3.0);
+  for (int ratio = 0; ratio < kNumSlapRatios; ++ratio)
+    for (float amount : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+      const double out = outDb([&] { return makeSlap(amount, ratio); }, in);
+      if (std::fabs(out + 18.0) > 3.0)
+        std::fprintf(stderr, "  slap ratio %d amount %.2f: %.2f dB\n", ratio, amount, out);
+      ASSERT_NEAR(out, -18.0, 3.0);
+    }
+}
+
+void test_slap_all_mode_is_bounded() {
+  auto c = makeSlap(1.0f, 4, 0.0, 0.0, 0.0);
+  const auto out = run(c, sine(60.0, 0.0, 5.0));
+  for (float v : out) ASSERT_TRUE(std::isfinite(v) && std::fabs(v) < 4.0f);
+}
+
+void test_slap_all_mode_is_dirtier_than_20() {
+  const auto in = sine(100.0, -12.0, 3.0);
+  auto twenty = makeSlap(0.7f, 3);
+  auto all = makeSlap(0.7f, 4);
+  ASSERT_TRUE(harmonicsDbc(run(all, in), 100.0) > harmonicsDbc(run(twenty, in), 100.0) + 1.0);
+}
+
+void test_slap_detector_hp_reduces_lf_pumping() {
+  const auto in = sine(40.0, -12.0, 3.0);
+  const double low = outDb([] { return makeSlap(0.5f, 2, kDefaultSlapAttack, kDefaultSlapRelease, 0.0); }, in);
+  const double high = outDb([] { return makeSlap(0.5f, 2, kDefaultSlapAttack, kDefaultSlapRelease, 1.0); }, in);
+  ASSERT_TRUE(high >= low + 2.0);
+}
+
+void test_slap_silence_stays_silent() {
+  auto c = makeSlap(1.0f, 4);
+  run(c, pinkNoise(-6.0, 0.5));
+  const auto out = run(c, std::vector<float>(static_cast<std::size_t>(10 * kSr), 0.0f));
+  for (std::size_t i = static_cast<std::size_t>(2 * kSr); i < out.size(); ++i) ASSERT_TRUE(out[i] == 0.0f);
+}
+
+void test_slap_zero_and_one_sample_blocks() {
+  auto c = makeSlap(1.0f, 4);
+  ASSERT_TRUE(zeroAndOneSampleBlocks(c));
+}
+
+// ---- Thump ----
+
+ThumpComp makeThump(float amount, double attackNorm = kDefaultThumpAttack, double releaseNorm = kDefaultThumpRelease,
+                    double hpNorm = kDefaultDetectorHp) {
+  ThumpComp c;
+  c.prepare(kSr);
+  c.setParams(amount, static_cast<float>(thumpAttackMsFromNorm(attackNorm)),
+              static_cast<float>(thumpReleaseMsFromNorm(releaseNorm)));
+  c.setDetectorHpHz(static_cast<float>(detectorHpHzFromNorm(hpNorm)));
+  return c;
+}
+
+void test_thump_slow_attack_lets_transient_through() {
+  // A kick-like onset (10 ms to the crest): a peak on the very first sample would pass at any attack time.
+  const auto in = clicks(-9.0, 3.0, 80.0, 10.0);
+  auto slow = makeThump(0.7f, 1.0);
+  auto fast = makeThump(0.7f, 0.0);
+  const double slowDb = db(peak(run(slow, in)) / peak(in)), fastDb = db(peak(run(fast, in)) / peak(in));
+  ASSERT_TRUE(slowDb >= fastDb + 1.5);
+}
+
+void test_thump_more_amount_more_reduction() {
+  // As for Slap: how much of a 12 dB input difference is left at the output.
+  const auto loud = pinkNoise(-12.0, 3.0), quiet = pinkNoise(-24.0, 3.0);
+  auto range = [&](float amount) {
+    auto make = [&] { return makeThump(amount); };
+    return outDb(make, loud) - outDb(make, quiet);
+  };
+  ASSERT_TRUE(range(0.8f) < range(0.2f) - 1.0);
+}
+
+void test_thump_level_compensation() {
+  const auto in = pinkNoise(-18.0, 3.0);
+  for (float amount : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+    const double out = outDb([&] { return makeThump(amount); }, in);
+    if (std::fabs(out + 18.0) > 3.0)
+      std::fprintf(stderr, "  thump amount %.2f: %.2f dB\n", amount, out);
+    ASSERT_NEAR(out, -18.0, 3.0);
+  }
+}
+
+void test_thump_adds_harmonics() {
+  // The tube always runs (drive 0.2 at Amount 0), so "negligible" means below -45 dBc and clearly under Amount 1.
+  const auto in = sine(100.0, -12.0, 3.0);
+  auto none = makeThump(0.0f);
+  auto full = makeThump(1.0f);
+  const double clean = harmonicsDbc(run(none, in), 100.0), dirty = harmonicsDbc(run(full, in), 100.0);
+  ASSERT_TRUE(dirty > -60.0);
+  ASSERT_TRUE(clean < -45.0);
+  ASSERT_TRUE(dirty > clean + 3.0);
+}
+
+void test_thump_detector_hp() {
+  const auto in = sine(40.0, -12.0, 3.0);
+  const double low = outDb([] { return makeThump(0.7f, kDefaultThumpAttack, kDefaultThumpRelease, 0.0); }, in);
+  const double high = outDb([] { return makeThump(0.7f, kDefaultThumpAttack, kDefaultThumpRelease, 1.0); }, in);
+  ASSERT_TRUE(high >= low + 2.0);
+}
+
+void test_thump_silence_stays_silent() {
+  auto c = makeThump(1.0f);
+  const std::vector<float> zeros(static_cast<std::size_t>(60 * kSr), 0.0f);
+  for (float v : run(c, zeros)) ASSERT_TRUE(v == 0.0f);
+}
+
+void test_thump_zero_and_one_sample_blocks() {
+  auto c = makeThump(1.0f);
+  ASSERT_TRUE(zeroAndOneSampleBlocks(c));
+}
+
+// ---- ParallelComp ----
+
+ParallelParams parallelDefaults() {
+  ParallelParams p;
+  p.slapAmount = static_cast<float>(kDefaultSlapAmount);
+  p.slapRatioIndex = slapRatioIndexFromNorm(kDefaultSlapRatio);
+  p.slapAttackMs = static_cast<float>(slapAttackMsFromNorm(kDefaultSlapAttack));
+  p.slapReleaseMs = static_cast<float>(slapReleaseMsFromNorm(kDefaultSlapRelease));
+  p.thumpAmount = static_cast<float>(kDefaultThumpAmount);
+  p.thumpAttackMs = static_cast<float>(thumpAttackMsFromNorm(kDefaultThumpAttack));
+  p.thumpReleaseMs = static_cast<float>(thumpReleaseMsFromNorm(kDefaultThumpRelease));
+  p.detectorHpHz = static_cast<float>(detectorHpHzFromNorm(kDefaultDetectorHp));
+  p.blend = 0.5f;
+  p.mix = 1.0f;
+  return p;
+}
+
+ParallelComp makeParallel(const ParallelParams& p, int maxBlock = kBlock) {
+  ParallelComp c;
+  c.prepare(kSr, maxBlock);
+  c.setParams(p);
+  return c;
+}
+
+bool sameWithin(const std::vector<float>& a, const std::vector<float>& b, float eps) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (!(std::fabs(a[i] - b[i]) <= eps)) return false;
+  return true;
+}
+
+void test_mix_zero_is_dry() {
+  ParallelParams p = parallelDefaults();
+  p.mix = 0.0f;
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto c = makeParallel(p);
+  ASSERT_TRUE(sameWithin(run(c, in), in, 1e-6f));
+}
+
+void test_blend_zero_equals_slap_alone() {
+  ParallelParams p = parallelDefaults();
+  p.blend = 0.0f;
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto c = makeParallel(p);
+  auto s = makeSlap(p.slapAmount, p.slapRatioIndex);
+  ASSERT_TRUE(sameWithin(run(c, in), run(s, in), 1e-5f));
+}
+
+void test_blend_one_equals_thump_alone() {
+  ParallelParams p = parallelDefaults();
+  p.blend = 1.0f;
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto c = makeParallel(p);
+  auto t = makeThump(p.thumpAmount);
+  ASSERT_TRUE(sameWithin(run(c, in), run(t, in), 1e-5f));
+}
+
+void test_blocks_longer_than_prepared() {
+  const ParallelParams p = parallelDefaults();
+  const auto in = pinkNoise(-12.0, 1.0);
+  auto whole = makeParallel(p, 64);
+  auto blocks = makeParallel(p);
+  std::vector<float> l = in, r = in;
+  whole.process(l.data(), r.data(), static_cast<int>(l.size()));
+  ASSERT_TRUE(sameWithin(l, run(blocks, in), 1e-6f));
+}
+
+void test_slap_peak_lower_than_thump_on_clicks() {
+  ParallelParams p = parallelDefaults();
+  p.slapAmount = p.thumpAmount = 0.7f;
+  // A drum-like onset of 1 ms: a step faster than the attack passes either branch.
+  const auto in = clicks(-6.0, 3.0, 8.0, 1.0);
+  p.blend = 0.0f;
+  auto slap = makeParallel(p);
+  p.blend = 1.0f;
+  auto thump = makeParallel(p);
+  ASSERT_TRUE(peak(run(slap, in)) < peak(run(thump, in)));
+}
+
+void test_mono_input_stays_identical_on_both_channels() {
+  auto c = makeParallel(parallelDefaults());
+  std::vector<float> l = pinkNoise(-12.0, 1.0), r = l;
+  for (std::size_t off = 0; off < l.size(); off += kBlock)
+    c.process(l.data() + off, r.data() + off, static_cast<int>(std::min<std::size_t>(kBlock, l.size() - off)));
+  ASSERT_TRUE(sameWithin(l, r, 1e-6f));
+}
+
+void test_amounts_zero_wet_close_to_dry() {
+  ParallelParams p = parallelDefaults();
+  p.slapAmount = p.thumpAmount = 0.0f;
+  const auto in = pinkNoise(-18.0, 3.0);
+  ASSERT_NEAR(outDb([&] { return makeParallel(p); }, in), -18.0, 3.0);
+}
+
+void test_zero_and_one_sample_blocks() {
+  auto c = makeParallel(parallelDefaults());
+  ASSERT_TRUE(zeroAndOneSampleBlocks(c));
+}
+
+void test_no_nan_on_silence_and_full_scale() {
+  ParallelParams p = parallelDefaults();
+  p.slapAmount = p.thumpAmount = 1.0f;
+  p.slapRatioIndex = 4;
+  auto c = makeParallel(p);
+  std::vector<float> in = sine(60.0, 0.0, 2.0);
+  for (std::size_t i = 0; i < in.size() / 2; ++i) in[i] = in[i] >= 0.0f ? 1.0f : -1.0f;   // full-scale square
+  in.insert(in.end(), static_cast<std::size_t>(10 * kSr), 0.0f);
+  const auto out = run(c, in);
+  for (float v : out) ASSERT_TRUE(std::isfinite(v) && std::fabs(v) < 6.0f && std::fpclassify(v) != FP_SUBNORMAL);
+  for (std::size_t i = out.size() - static_cast<std::size_t>(kSr); i < out.size(); ++i) ASSERT_TRUE(out[i] == 0.0f);
+}
+
+// ---- model config ----
+
+namespace fs = std::filesystem;
+
+/// A scratch folder holding "amp.nam" and, when text is given, "doggystyle.json".
+struct ConfigDir {
+  fs::path dir = fs::temp_directory_path() / "doggystyle_config_test";
+  fs::path config = dir / "doggystyle.json";
+  explicit ConfigDir(const std::string& json) {
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "amp.nam") << "{}";
+    if (!json.empty()) std::ofstream(config) << json;
+  }
+  ~ConfigDir() { fs::remove_all(dir); }
+};
+
+void test_readModelConfig_valid() {
+  const fs::path abs = fs::temp_directory_path() / "doggystyle_config_test" / "amp.nam";
+  ConfigDir d("{\"nam_model\": \"" + abs.generic_string() + "\"}");
+  const auto got = readModelConfig(d.config);
+  ASSERT_TRUE(got.has_value() && fs::equivalent(*got, abs));
+}
+
+void test_readModelConfig_relative_to_the_config() {
+  ConfigDir d("{\"nam_model\": \"amp.nam\"}");
+  const auto got = readModelConfig(d.config);
+  ASSERT_TRUE(got.has_value() && fs::equivalent(*got, d.dir / "amp.nam"));
+}
+
+void test_readModelConfig_missing_key() {
+  ConfigDir d("{\"other\": 1}");
+  ASSERT_TRUE(!readModelConfig(d.config));
+  ConfigDir notString("{\"nam_model\": 3}");
+  ASSERT_TRUE(!readModelConfig(notString.config));
+}
+
+void test_readModelConfig_malformed_json() {
+  ConfigDir d("{\"nam_model\": ");
+  ASSERT_TRUE(!readModelConfig(d.config));
+  ConfigDir array("[1, 2]");
+  ASSERT_TRUE(!readModelConfig(array.config));
+}
+
+void test_readModelConfig_missing_file() {
+  ConfigDir noConfig("");
+  ASSERT_TRUE(!readModelConfig(noConfig.config));
+  ConfigDir noModel("{\"nam_model\": \"gone.nam\"}");
+  ASSERT_TRUE(!readModelConfig(noModel.config));
+}
+
+// ---- state ----
+
+struct MemStream {
+  std::vector<unsigned char> buf;
+  std::size_t pos = 0;
+  bool writeInt32(std::int32_t v) { put(&v, sizeof v); return true; }
+  bool writeDouble(double v) { put(&v, sizeof v); return true; }
+  long long writeRaw(const void* p, std::int32_t n) { put(p, static_cast<std::size_t>(n)); return n; }
+  bool readInt32(std::int32_t& v) { return take(&v, sizeof v); }
+  bool readDouble(double& v) { return take(&v, sizeof v); }
+  long long readRaw(void* p, std::int32_t n) { return take(p, static_cast<std::size_t>(n)) ? n : 0; }
+  void put(const void* p, std::size_t n) { const auto* c = static_cast<const unsigned char*>(p); buf.insert(buf.end(), c, c + n); }
+  bool take(void* p, std::size_t n) { if (pos + n > buf.size()) return false; std::memcpy(p, buf.data() + pos, n); pos += n; return true; }
+};
+
+void test_state_roundtrip() {
+  PluginState in;
+  for (int i = 0; i < kNumParams; ++i) in.params[i] = (i + 1) / 20.0;
+  in.modelPath = "/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC/amp.nam";   // non-ASCII UTF-8
+  MemStream s;
+  ASSERT_TRUE(writeState(s, in));
+  ASSERT_TRUE(s.buf.size() == 4 + kNumParams * 8 + 4 + in.modelPath.size());
+  PluginState out;
+  ASSERT_TRUE(readState(s, out));
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(out.params[i] == in.params[i]);
+  ASSERT_TRUE(out.modelPath == in.modelPath);
+}
+
+void test_state_unknown_version_rejected() {
+  for (std::int32_t version : {0, kStateVersion + 1, -1}) {
+    MemStream s;
+    s.writeInt32(version);
+    for (int i = 0; i < kNumParams; ++i) s.writeDouble(0.5);
+    s.writeInt32(0);
+    PluginState out;
+    ASSERT_TRUE(!readState(s, out));
+  }
+}
+
+void test_state_truncated_or_corrupt_rejected() {
+  PluginState in;
+  fillDefaultParams(in.params);
+  in.modelPath = "amp.nam";
+  MemStream full;
+  ASSERT_TRUE(writeState(full, in));
+  for (std::size_t len : {std::size_t(2), std::size_t(20), full.buf.size() - 1}) {
+    MemStream s;
+    s.buf.assign(full.buf.begin(), full.buf.begin() + static_cast<std::ptrdiff_t>(len));
+    PluginState out;
+    ASSERT_TRUE(!readState(s, out));
+  }
+  MemStream huge;
+  huge.writeInt32(kStateVersion);
+  for (int i = 0; i < kNumParams; ++i) huge.writeDouble(0.5);
+  huge.writeInt32(1 << 30);
+  PluginState out;
+  ASSERT_TRUE(!readState(huge, out));
+}
+
+// ---- chain ----
+
+void test_params_to_parallel_params_mapping() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  ParallelParams d = toParallelParams(p);
+  ASSERT_NEAR(d.slapAmount, 0.5, 1e-6);
+  ASSERT_TRUE(d.slapRatioIndex == 2);
+  ASSERT_NEAR(d.slapAttackMs, slapAttackMsFromNorm(0.3), 1e-6);
+  ASSERT_NEAR(d.slapReleaseMs, slapReleaseMsFromNorm(0.35), 1e-3);
+  ASSERT_NEAR(d.thumpAmount, 0.4, 1e-6);
+  ASSERT_NEAR(d.thumpAttackMs, thumpAttackMsFromNorm(0.4), 1e-5);
+  ASSERT_NEAR(d.thumpReleaseMs, thumpReleaseMsFromNorm(0.5), 1e-3);
+  ASSERT_NEAR(d.detectorHpHz, detectorHpHzFromNorm(0.55), 1e-4);
+  ASSERT_NEAR(d.blend, 0.5, 1e-6);
+  ASSERT_NEAR(d.mix, 1.0, 1e-6);
+  for (double v : {0.0, 1.0}) {
+    for (double& x : p) x = v;
+    d = toParallelParams(p);
+    ASSERT_NEAR(d.slapAmount, v, 1e-6);
+    ASSERT_TRUE(d.slapRatioIndex == (v == 0.0 ? 0 : 4));
+    ASSERT_NEAR(d.slapAttackMs, v == 0.0 ? 0.02 : 0.8, 1e-6);
+    ASSERT_NEAR(d.slapReleaseMs, v == 0.0 ? 20.0 : 1100.0, 1e-3);
+    ASSERT_NEAR(d.thumpAttackMs, v == 0.0 ? 5.0 : 60.0, 1e-5);
+    ASSERT_NEAR(d.thumpReleaseMs, v == 0.0 ? 40.0 : 800.0, 1e-3);
+    ASSERT_NEAR(d.detectorHpHz, v == 0.0 ? 20.0 : 250.0, 1e-4);
+    ASSERT_NEAR(d.blend, v, 1e-6);
+    ASSERT_NEAR(d.mix, v, 1e-6);
+  }
+}
+
+Chain& prepared(Chain& c, const double* p) {
+  c.prepare(kSr, kBlock);
+  c.setParams(p);
+  return c;
+}
+
+void test_chain_nam_bypassed_is_transparent() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  const auto in = pinkNoise(-12.0, 1.0);
+  Chain chain;
+  auto alone = makeParallel(toParallelParams(p));
+  ASSERT_TRUE(sameWithin(run(prepared(chain, p), in), run(alone, in), 1e-6f));
+  // NAM switched on with no model loaded: still the compressor alone.
+  p[kNamBypass] = 0.0;
+  Chain noModel;
+  auto again = makeParallel(toParallelParams(p));
+  ASSERT_TRUE(sameWithin(run(prepared(noModel, p), in), run(again, in), 1e-6f));
+}
+
+void test_chain_runs_the_loaded_model_only_when_nam_is_on() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  const auto in = pinkNoise(-12.0, 1.0);
+  const fs::path model = fs::path(NAM_DRIVE_FIXTURES) / "linear_delay3.nam";
+  Chain bypassed, on;
+  prepared(bypassed, p);
+  ASSERT_TRUE(bypassed.nam().loadModel(model));
+  auto alone = makeParallel(toParallelParams(p));
+  const auto dry = run(alone, in);
+  ASSERT_TRUE(sameWithin(run(bypassed, in), dry, 1e-6f));
+  p[kNamBypass] = 0.0;
+  prepared(on, p);
+  ASSERT_TRUE(on.nam().loadModel(model));
+  ASSERT_TRUE(!sameWithin(run(on, in), dry, 1e-3f));
+}
+
+void test_chain_gains_and_bypass() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kMix] = 0.0;       // dry only: what is left is input gain and output gain
+  p[kInput] = 1.0;     // +12 dB
+  p[kOutput] = 0.25;   // -6 dB
+  const auto in = pinkNoise(-24.0, 0.5);
+  Chain c;
+  const auto out = run(prepared(c, p), in);
+  ASSERT_NEAR(db(rms(out)) - db(rms(in)), 6.0, 0.01);
+  p[kBypass] = 1.0;
+  p[kMix] = 1.0;
+  Chain bypass;
+  ASSERT_TRUE(sameWithin(run(prepared(bypass, p), in), in, 0.0f));
+}
+
+// ---- review fixes: bad input and parameter jumps ----
+
+void test_chain_survives_non_finite_and_absurd_input() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 1.0;
+  Chain c;
+  prepared(c, p);
+  for (float bad : {std::nanf(""), INFINITY, -INFINITY, 1e38f, -1e38f}) {
+    std::vector<float> in = sine(200.0, -12.0, 0.1);
+    in[5] = bad;
+    for (float v : run(c, in)) ASSERT_TRUE(std::isfinite(v) && std::fabs(v) < 16.0f);
+  }
+  // And it still works afterwards.
+  ASSERT_TRUE(rms(run(c, sine(200.0, -12.0, 1.0)), static_cast<std::size_t>(kSr / 2)) > 0.01);
+}
+
+/// Largest sample-to-sample step when `param` jumps from `from` to `to` in the middle of a 1 kHz tone, relative to the
+/// largest step of the two settled signals.
+double stepRatio(int param, double from, double to) {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[param] = from;
+  // Input also changes how much the compressors reduce (they overshoot until the attack catches up): look at its gain alone.
+  if (param == kInput) p[kMix] = 0.0;
+  Chain c;
+  prepared(c, p);
+  std::vector<float> l = sine(1000.0, -18.0, 2.0), r = l;
+  const std::size_t half = (l.size() / 2 / kBlock) * kBlock + 12;   // away from a zero crossing of the tone
+  for (std::size_t off = 0; off < l.size();) {
+    if (off == half) { p[param] = to; c.setParams(p); }
+    const std::size_t limit = off < half ? half : l.size();
+    const int n = static_cast<int>(std::min<std::size_t>(kBlock, limit - off));
+    c.process(l.data() + off, r.data() + off, n);
+    off += static_cast<std::size_t>(n);
+  }
+  auto maxStep = [&](std::size_t a, std::size_t b) {
+    float m = 0.0f;
+    for (std::size_t i = a + 1; i < b; ++i) m = std::max(m, std::fabs(l[i] - l[i - 1]));
+    return double(m);
+  };
+  const std::size_t ms100 = static_cast<std::size_t>(0.1 * kSr);
+  const double settled = std::max(maxStep(half - ms100, half), maxStep(l.size() - ms100, l.size()));
+  return maxStep(half - 1, half + ms100) / settled;
+}
+
+void test_parameter_jumps_do_not_click() {
+  struct Jump { int param; double from, to; };
+  for (const Jump j : {Jump{kInput, 0.5, 1.0}, Jump{kOutput, 0.5, 1.0}, Jump{kOutput, 1.0, 0.0}, Jump{kMix, 0.0, 1.0},
+                       Jump{kBlend, 0.0, 1.0}, Jump{kBypass, 0.0, 1.0}, Jump{kBypass, 1.0, 0.0}}) {
+    const double ratio = stepRatio(j.param, j.from, j.to);
+    if (!(ratio < 1.3))
+      std::fprintf(stderr, "  param %d %.1f -> %.1f: step ratio %.2f\n", j.param, j.from, j.to, ratio);
+    ASSERT_TRUE(ratio < 1.3);
+  }
+}
+
+} // namespace
+
+int main() {
+  RUN_TEST(test_blendGains_endpoints);
+  RUN_TEST(test_blendGains_constant_power);
+  RUN_TEST(test_gainDb_range);
+  RUN_TEST(test_slap_ratio_steps);
+  RUN_TEST(test_time_ranges_boundaries);
+  RUN_TEST(test_default_detector_hp_about_80hz);
+  RUN_TEST(test_param_enum_count);
+  RUN_TEST(test_defaults_in_range);
+
+
+  RUN_TEST(test_detectorHp_attenuates_below_cutoff);
+  RUN_TEST(test_slap_higher_ratio_more_reduction);
+  RUN_TEST(test_slap_faster_attack_lower_peak);
+  RUN_TEST(test_slap_hard_onset_does_not_overshoot_full_scale);
+  RUN_TEST(test_slap_level_compensation);
+  RUN_TEST(test_slap_all_mode_is_bounded);
+  RUN_TEST(test_slap_all_mode_is_dirtier_than_20);
+  RUN_TEST(test_slap_detector_hp_reduces_lf_pumping);
+  RUN_TEST(test_slap_silence_stays_silent);
+  RUN_TEST(test_slap_zero_and_one_sample_blocks);
+  RUN_TEST(test_thump_slow_attack_lets_transient_through);
+  RUN_TEST(test_thump_more_amount_more_reduction);
+  RUN_TEST(test_thump_level_compensation);
+  RUN_TEST(test_thump_adds_harmonics);
+  RUN_TEST(test_thump_detector_hp);
+  RUN_TEST(test_thump_silence_stays_silent);
+  RUN_TEST(test_thump_zero_and_one_sample_blocks);
+  RUN_TEST(test_mix_zero_is_dry);
+  RUN_TEST(test_blend_zero_equals_slap_alone);
+  RUN_TEST(test_blend_one_equals_thump_alone);
+  RUN_TEST(test_blocks_longer_than_prepared);
+  RUN_TEST(test_slap_peak_lower_than_thump_on_clicks);
+  RUN_TEST(test_mono_input_stays_identical_on_both_channels);
+  RUN_TEST(test_amounts_zero_wet_close_to_dry);
+  RUN_TEST(test_zero_and_one_sample_blocks);
+  RUN_TEST(test_no_nan_on_silence_and_full_scale);
+  RUN_TEST(test_readModelConfig_valid);
+  RUN_TEST(test_readModelConfig_relative_to_the_config);
+  RUN_TEST(test_readModelConfig_missing_key);
+  RUN_TEST(test_readModelConfig_malformed_json);
+  RUN_TEST(test_readModelConfig_missing_file);
+  RUN_TEST(test_state_roundtrip);
+  RUN_TEST(test_state_unknown_version_rejected);
+  RUN_TEST(test_state_truncated_or_corrupt_rejected);
+  RUN_TEST(test_params_to_parallel_params_mapping);
+  RUN_TEST(test_chain_nam_bypassed_is_transparent);
+  RUN_TEST(test_chain_runs_the_loaded_model_only_when_nam_is_on);
+  RUN_TEST(test_chain_gains_and_bypass);
+  RUN_TEST(test_parameter_jumps_do_not_click);
+  RUN_TEST(test_chain_survives_non_finite_and_absurd_input);
+
+  std::printf("%d tests, %d failed\n", g_run, g_failed);
+  return g_failed ? 1 : 0;
+}

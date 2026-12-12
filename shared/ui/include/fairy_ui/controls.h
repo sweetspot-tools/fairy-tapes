@@ -67,6 +67,10 @@ public:
   std::function<bool(float& value)> altDoubleClickTarget;
   // Value text under the label; formatted only when the value changes.
   void setValueFormatter(ValueFormatter formatter);
+  // A stepped knob: `count` positions (>= 2) at index / (count - 1). Only the mouse wheel uses it (one step per notch);
+  // 0 or 1 = continuous. The plug-in sets it from the parameter's step count.
+  void setStepCount(int count);
+  int stepCount() const { return stepCount_; }
 
   void draw(VSTGUI::CDrawContext* context) override;
 
@@ -74,6 +78,11 @@ public:
   VSTGUI::CMouseEventResult onMouseMoved(VSTGUI::CPoint& where, const VSTGUI::CButtonState& buttons) override;
   VSTGUI::CMouseEventResult onMouseUp(VSTGUI::CPoint& where, const VSTGUI::CButtonState& buttons) override;
   VSTGUI::CMouseEventResult onMouseCancel() override;
+  // Mouse wheel (vertical; Shift = fine, also as the horizontal scroll macOS makes of Shift + wheel): a continuous knob
+  // moves kWheelStep per notch (knob_math.h), a stepped one one step per notch, fractional notches adding up. Every change
+  // is one complete edit gesture (beginEdit, valueChanged, endEdit). Ignored, and left to other views, while the knob is
+  // hidden, mouse-disabled or being dragged, and while a text field has the focus.
+  void onMouseWheelEvent(VSTGUI::MouseWheelEvent& event) override;
   // Closes a drag gesture left open when the view goes away (CFrame sends no mouse cancel).
   bool removed(VSTGUI::CView* parent) override;
 
@@ -94,6 +103,9 @@ private:
   VSTGUI::CCoord dragAnchorY_ = 0;
   double dragAnchorValue_ = 0;
   float gestureStartValue_ = 0;
+
+  int stepCount_ = 0;
+  double wheelNotches_ = 0;   // stepped knob: wheel notches not yet turned into a step (sign = direction)
 };
 
 class ToggleButton : public NormalizedControl {

@@ -2,7 +2,7 @@
 # Requires VST3 SDK at ${VST3_SDK_PATH} (defined by the suite root CMakeLists.txt)
 
 cmake_minimum_required(VERSION 3.25)
-project(Hotline VERSION 1.0.0 LANGUAGES CXX)
+project(Hotline VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 
@@ -85,6 +85,11 @@ add_custom_command(TARGET hotline POST_BUILD
           "${HOTLINE_BUNDLE}/Contents/Resources/panel_grain.png"
   VERBATIM)
 
+# The tape fonts' outlines are separate data files under the fonts' own licences, never compiled into the module:
+# copied with their licence texts into Contents/Resources (and checked by the CTests this adds).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/cmake/FairyUiTapeFonts.cmake)
+fairy_ui_add_tape_fonts(hotline "${HOTLINE_BUNDLE}")
+
 target_link_libraries(hotline PRIVATE sdk fairy_ui fairy_ui_widgets)
 if(APPLE)
   target_link_libraries(hotline PRIVATE "-framework CoreFoundation")
@@ -120,7 +125,7 @@ add_executable(hotline_decor_tests
   src/ui/prefs.cpp
 )
 target_include_directories(hotline_decor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-target_link_libraries(hotline_decor_tests PRIVATE fairy_ui)
+target_link_libraries(hotline_decor_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)
 add_test(NAME hotline_decor_tests COMMAND hotline_decor_tests)
 
 # The back of the panel without a window: SETTINGS content, DEVICES cards, ROUTING diagram, CREDITS (headers over the shared
@@ -135,6 +140,30 @@ add_executable(hotline_ui_tests tests/test_ui.cpp)
 target_include_directories(hotline_ui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_link_libraries(hotline_ui_tests PRIVATE sdk fairy_ui_widgets)
 add_test(NAME hotline_ui_tests COMMAND hotline_ui_tests)
+
+# Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
+# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
+# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+if(UNIX AND NOT APPLE)
+  add_executable(hotline_editor_tests
+    tests/test_editor.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    src/controller.cpp
+    src/devices.cpp
+    src/engine.cpp
+    src/ui/decor.cpp
+    src/ui/devices_tab.cpp
+    src/ui/editor.cpp
+    src/ui/panel_view.cpp
+    src/ui/prefs.cpp
+    src/ui/tape_view.cpp
+  )
+  target_include_directories(hotline_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
+  target_link_libraries(hotline_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
+  add_test(NAME hotline_editor_tests COMMAND hotline_editor_tests)
+endif()
 
 # Developer tool: draws the editor offscreen into a PNG (no host needed). Not built by default.
 add_executable(hotline_render EXCLUDE_FROM_ALL
@@ -154,7 +183,7 @@ add_executable(hotline_render EXCLUDE_FROM_ALL
 target_include_directories(hotline_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_compile_definitions(hotline_render PRIVATE
   HOTLINE_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets/")
-target_link_libraries(hotline_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets)
+target_link_libraries(hotline_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.

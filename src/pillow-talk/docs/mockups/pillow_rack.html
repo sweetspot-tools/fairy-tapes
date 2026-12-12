@@ -307,7 +307,7 @@ function box(x,y,w,h,title,where){
 function btn(cx,cy,label,on,cb,ledCol){
   var g=el('g',{style:'cursor:pointer'});
   var bi=++CTRL;aluBtnGap(g,cx-12,cy-11,24,22,bi);var ps=pressShadow(g,cx-12,cy-11,24,22,2);
-  el('rect',{x:cx-12,y:cy-11,width:24,height:22,rx:2,fill:'#b9ae8d',stroke:'#d8cfb0'},ps.face);aluBtnOverlay(ps.face,cx-12,cy-11,24,22,bi);
+  el('rect',{x:cx-12,y:cy-11,width:24,height:22,rx:2,fill:'#9a9ca1',stroke:'#b8b8bb'},ps.face);aluBtnOverlay(ps.face,cx-12,cy-11,24,22,bi);
   var led=el('circle',{cx:cx,cy:cy+21,r:3.4,stroke:'#000','stroke-width':.6},g);
   /* printed label: panel layer (below the tape); it follows its module / the global bypass for dimming */
   var lg=el('g',{transform:'translate(0,'+OFFY+')'},LY.scale);lg.style.transition='opacity .15s';txt(label,cx,cy-17,11,W,'middle',800,lg);g._lg=lg;if(CUR){(CUR._x=CUR._x||[]).push(lg);}
@@ -325,10 +325,23 @@ function choice(cx,cy,label,on,cb,w){w=w||34;var h=20,x=cx-w/2,y=cy-h/2;
   g._paint(on);g.addEventListener('click',function(){cb(g);});return g;
 }
 function toggle(g){g._on=!g._on;g._paint(g._on);}
+/* recall marks (mandatory for every plug-in, 2026-12-04; shared fairy_ui/recall_marks.h, The Stripper's look): a blue
+   ballpoint stroke across the scale dots where the knob was at the project load (RECALL MARKS AUTO; here: when the page
+   opened) or at the last MARK NOW, shown only while the knob is 2 % or more away from it. Knobs only; the notes layer
+   (NOTES LAYER HIDE hides them); Alt/Ctrl + double click returns the knob to its mark while the mark shows. */
+var RECALL=[],NOTES=lsGet('pt_notes','1')==='1';
+function recallStroke(cx,cy,R,v,seed){var rr=mulberry32(seed>>>0),a=(225-270*v)*Math.PI/180,dx=Math.cos(a),dy=-Math.sin(a),nx=-dy,ny=dx,r0=R+3.5,r1=R+14.5,d='';
+  for(var i=0;i<=4;i++){var r=r0+(r1-r0)*i/4,w=(i===0||i===4)?rnd(rr,-.4,.4):rnd(rr,-.9,.9);d+=(i?' L':'M')+(cx+dx*r+nx*w).toFixed(2)+' '+(cy+dy*r+ny*w).toFixed(2);}return d;}
+function markNow(){RECALL.forEach(function(k){k.rec=k.get();k.paint();});}
+function showNotes(on){NOTES=on;lsSet('pt_notes',on?'1':'0');RECALL.forEach(function(k){k.paint();});}
 /* knob: black cap, yellow ring, tick dots, end labels, yellow pointer */
 function knob(cx,cy,label,v,lo,hi,sub,opt){
   opt=opt||{};var R=opt.r||19;
   var g=el('g',{style:'cursor:ns-resize'});
+  /* the pen mark: over the wear, below the cap; it goes with its knob (SYNC hides TIME and HOLD) */
+  var rk={rec:v,get:function(){return v;}},mk=el('path',{fill:'none',stroke:'#2a4fa8','stroke-opacity':.84,'stroke-width':1.4,'stroke-linecap':'round','stroke-linejoin':'round'},g);
+  rk.paint=function(){var on=NOTES&&Math.abs(v-rk.rec)>=0.02;mk.style.display=on?'':'none';if(on)mk.setAttribute('d',recallStroke(cx,cy,R,rk.rec,(SEED^Math.imul(RECALL.indexOf(rk)+1,2654435761))>>>0));};
+  RECALL.push(rk);
   /* the printed scale (dots and end values) lives on the panel layer, below the wear: tape and scratches can cover it; it dims with its module */
   var sg=el('g',{transform:'translate(0,'+OFFY+')'},LY.scale);sg.style.transition='opacity .15s';if(CUR){(CUR._x=CUR._x||[]).push(sg);}
   for(var i=0;i<=10;i++){var a=polar(cx,cy,R+9,225-270*i/10);el('circle',{cx:a[0],cy:a[1],r:i%5===0?1.9:1.2,fill:W},sg);}
@@ -341,7 +354,7 @@ function knob(cx,cy,label,v,lo,hi,sub,opt){
   var subT=txt(sub||'',cx,cy+R+39.5,10,AMBL,'middle',700,vg);HWTXT.push([subT,10]);
   function draw(){
     var ang=225-270*v;pg.setAttribute('transform','rotate('+(-ang)+' '+cx+' '+cy+')');
-    if(opt.fmt)subT.textContent=opt.fmt(v);if(opt.onchg)opt.onchg(v);
+    if(opt.fmt)subT.textContent=opt.fmt(v);if(opt.onchg)opt.onchg(v);rk.paint();
   }
   draw();var y0=0,v0=0,drag=false,def=(opt.def!==undefined?opt.def:v);
   if(opt.fmt&&opt.fmt.num){subT.style.cursor='text';
@@ -349,7 +362,7 @@ function knob(cx,cy,label,v,lo,hi,sub,opt){
   hit.addEventListener('pointerdown',function(e){drag=true;y0=e.clientY;v0=v;hit.setPointerCapture(e.pointerId);});
   hit.addEventListener('pointermove',function(e){if(!drag)return;v=Math.max(0,Math.min(1,v0+(y0-e.clientY)/(e.shiftKey?2000:200)));draw();});
   hit.addEventListener('pointerup',function(){drag=false;});
-  hit.addEventListener('dblclick',function(){v=def;draw();});
+  hit.addEventListener('dblclick',function(e){v=((e.altKey||e.ctrlKey||e.metaKey)&&Math.abs(v-rk.rec)>=0.02)?rk.rec:def;draw();});
 }
 function db(range){return withNum(function(v){var d=(v-0.5)*2*range;return (d>0?'+':'')+d.toFixed(1)+' dB';},function(v){return (v-0.5)*2*range;});}
 var pct=withNum(function(v){return Math.round(v*100)+' %';},function(v){return v*100;});
@@ -414,12 +427,10 @@ function drawScope(pos){
 box(530,92,270,170,'LEVEL','bottom');
 var gMt=grp(),LX=598,STEP=16,NL=12;
 function ledRow(y,label,colFn){txt(label,LX-12,y+4,11,W,'end',800);var a=[];for(var i=0;i<NL;i++)a.push(el('circle',{cx:LX+i*STEP,cy:y,r:3.4,fill:OFFL,stroke:'#000','stroke-width':.6}));return {a:a,col:colFn};}
-function dbCol(i){var d=-60+i*(60/(NL-1));return d>=-1?RED:(d>=-9?YEL:(d>=-18?'#9fe03a':GRN));}
+function dbCol(i){var d=-60+i*(66/(NL-1));return d>=0?RED:(d>=-9?YEL:(d>=-18?'#9fe03a':GRN));}   /* -60..+6 dB, one LED every 6 dB (2026-11-02) */
 var rIL=ledRow(114,'L',dbCol),rIR=ledRow(128,'R',dbCol),rOL=ledRow(156,'L',dbCol),rOR=ledRow(170,'R',dbCol);
 txt('IN',LX-36,124,11,YEL,'middle',800);txt('OUT',LX-36,166,11,YEL,'middle',800);
-[-60,-48,-36,-24,-12,0].forEach(function(d){var idx=Math.round((d+60)/(60/(NL-1)));txt(String(d),LX+idx*STEP,146,9,DIMW,'middle',700);});
-var rDK=ledRow(198,'',function(i){return i>8?RED:AMBL;});txt('DUCK',LX-36,202,11,YEL,'middle',800);
-txt('send level reduction',LX+5*STEP+8,216,9,DIMW,'middle',700);
+[-60,-48,-36,-24,-12,0,6].forEach(function(d){var idx=Math.round((d+60)/(66/(NL-1)));txt(d>0?'+'+d:String(d),LX+idx*STEP,146,9,DIMW,'middle',700);});
 var clipEl=[],clipUntil=[0,0];
 ['IN','OUT'].forEach(function(n,i){var x=LX+4+i*64,g=el('g',{style:'cursor:pointer'});
   var d=el('circle',{cx:x,cy:238,r:3.4,fill:OFFL,stroke:'#000','stroke-width':.6},g);txt(n,x+9,242,10,W,'start',800,g);
@@ -427,9 +438,12 @@ var clipEl=[],clipUntil=[0,0];
   g.addEventListener('click',function(){clipUntil=[0,0];paintClips();});clipEl.push(d);});
 txt('CLIP',LX-36,242,11,YEL,'middle',800);
 function paintClips(){var t=performance.now();clipEl.forEach(function(d,i){d.setAttribute('fill',t<clipUntil[i]?RED:OFFL);});}
-endGrp();reg(gMt,false);
+endGrp();   /* input, output and clips stay lit under the global bypass */
+var gDk=grp();var rDK=ledRow(198,'',function(i){return i>8?RED:AMBL;});txt('DUCK',LX-36,202,11,YEL,'middle',800);
+txt('send level reduction',LX+5*STEP+8,216,9,DIMW,'middle',700);
+endGrp();reg(gDk,false);
 function setLeds(r,n){r.a.forEach(function(c,i){c.setAttribute('fill',i<n?r.col(i):OFFL);});}
-function dbN(d){return Math.max(0,Math.min(NL,Math.round((d+60)/(60/(NL-1))+.5)));}
+function dbN(d){return Math.max(0,Math.min(NL,Math.round((d+60)/(66/(NL-1))+.5)));}
 function toDb(a){return a<=.001?-90:20*Math.log10(a);}
 function drawMeters(pos){
   var i=Math.floor(pos)%NSIM,v=voice[i],o=v*(1-P.mix)+wet[i]*P.mix;
@@ -493,7 +507,7 @@ txt('PILLOW TALK  ·  TAPE ECHO VST3',966,46,13,W,'end',700);
 /* ---- CREDITS tab ---- */
 CUR=PANES.credits;BOXOVR=BOXES.credits;
 box(24,102,952,92,'PILLOW TALK','top');
-txt('Version 1.0.0  ·  Fairy Tapes  ·  github.com/sweetspot-tools',50,132,14,W,'start',700);
+txt('Version 0.1.0  ·  Fairy Tapes  ·  github.com/sweetspot-tools',50,132,14,W,'start',700);
 txt('Free software: released under the GNU General Public License v3.0 (GPL-3.0), full text in the LICENSE file.',50,150,12,DIMW,'start',700);
 txt('The plugin includes GPL-3.0 components, so the combined work is distributed under the same license.',50,166,12,DIMW,'start',700);
 txt('Source code and build instructions are available in the project repository.',50,182,12,DIMW,'start',700);
@@ -516,26 +530,32 @@ function seg(x,y,items,sel,cb,w){var rects=[],labels=[];w=w||70;
 function act(x,y,w,label,cb,off){var g=el('g',{style:off?'':'cursor:pointer',opacity:off?.4:1});var r=el('rect',{x:x,y:y,width:w,height:24,rx:2,fill:'#8e8e91',stroke:'#b8b8bb'},g);txt(label,x+w/2,y+16,11,'#1a1a1c','middle',800,g);if(!off)g.addEventListener('click',cb);}
 function row(label,y,hint,x0){x0=x0||50;txt(label,x0,y+16,13,W,'start',800);if(hint)txt(hint,x0,y+32,10,DIMW,'start',700);}
 var SC=514;
-box(24,102,462,234,'APPEARANCE','top');txt('saved for you, in every project',255,130,10,DIMW,'middle',700);
-row('WEAR',140);seg(200,140,['OFF','LIGHT','HEAVY'],['off','light','heavy'].indexOf(WEAR),function(i){var w=document.getElementById('wear');w.value=['off','light','heavy'][i];w.dispatchEvent(new Event('change'));},84);
-row('NOTES LAYER',180,'tape and pen marks on the values');seg(200,180,['HIDE','SHOW'],1,function(){},84);
+/* six rows in both columns (SIZE; RECALL MARKS and MARK NOW): columns 254 tall, a row every 36 px from 138, NOTES at 364
+   (the editor's ui/back_layout.h); hints short enough to end before the controls */
+box(24,102,462,254,'APPEARANCE','top');txt('saved for you, in every project',255,130,10,DIMW,'middle',700);
+row('WEAR',138);seg(200,138,['OFF','LIGHT','HEAVY'],['off','light','heavy'].indexOf(WEAR),function(i){var w=document.getElementById('wear');w.value=['off','light','heavy'][i];w.dispatchEvent(new Event('change'));},84);
+row('NOTES LAYER',174,'pen marks on the knobs');seg(200,174,['HIDE','SHOW'],NOTES?1:0,function(i){showNotes(i===1);},84);
 /* tape font: stepper, each name drawn in its own font */
-row('TAPE FONT',220,'handwriting on the tape');(function(){var names=Object.keys(TAPEFONTS),x=200,y=220,w=176;
+row('TAPE FONT',210,'handwriting on the tape');(function(){var names=Object.keys(TAPEFONTS),x=200,y=210,w=176;
   function arrow(ax,lab,d){var g=el('g',{style:'cursor:pointer'});el('rect',{x:ax,y:y,width:24,height:24,rx:2,fill:'#8e8e91',stroke:'#b8b8bb'},g);txt(lab,ax+12,y+17,14,'#1a1a1c','middle',800,g);g.addEventListener('click',function(){var i=(names.indexOf(TAPEFONT)+d+names.length)%names.length;TAPEFONT=names[i];lsSet('pt_tapefont',TAPEFONT);upd();redrawWear();applyHW();});}
   el('rect',{x:x+26,y:y,width:w,height:24,rx:2,fill:'none',stroke:W,'stroke-width':1.5});var t=el('text',{x:x+26+w/2,y:y+17,'text-anchor':'middle',fill:W});
   function upd(){t.textContent=TAPEFONT;t.setAttribute('font-family',"'"+TAPEFONT+"',cursive");t.setAttribute('font-size',Math.min(19,(12*TAPEFONTS[TAPEFONT]+3)).toFixed(1));}
   arrow(x,'‹',-1);arrow(x+26+w+2,'›',1);upd();})();
-row('VALUES FONT',260,'values on the panel');seg(200,260,['STANDARD','TAPE FONT'],HW?1:0,function(i){HW=(i===1);lsSet('pt_hw',HW?'1':'0');applyHW();},118);
-row('LOOK',300);act(200,300,120,'RE-ROLL',function(){document.getElementById('reroll').click();});txt('new wear, dirt and screws',332,316,10,DIMW,'start',700);
-box(SC,102,462,234,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10,DIMW,'middle',700);
-row('DISPLAY WINDOW',140,'time shown by the ducking display',SC+26);seg(SC+176,140,['3 S','6 S','12 S'],1,function(){},84);
-row('DISPLAY PEAKS',180,'hold the highest peak',SC+26);seg(SC+176,180,['OFF','1.5 S','3 S'],1,function(){},84);
-row('TEMPO FALLBACK',220,'when the host sends no tempo',SC+26);seg(SC+176,220,['120 BPM'],0,function(){},120);
-box(24,350,952,98,'NOTES','top');
-txt('Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.',50,376,12,DIMW,'start',700);
-txt('Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.',50,394,12,DIMW,'start',700);
-txt('The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.',50,412,12,DIMW,'start',700);
-txt('Double-click on a knob returns it to its neutral default.',50,430,12,DIMW,'start',700);
+row('VALUES FONT',246,'values on the panel');seg(200,246,['STANDARD','TAPE FONT'],HW?1:0,function(i){HW=(i===1);lsSet('pt_hw',HW?'1':'0');applyHW();},118);
+row('LOOK',282);act(200,282,120,'RE-ROLL',function(){document.getElementById('reroll').click();});txt('new wear, dirt and screws',332,298,10,DIMW,'start',700);
+/* SIZE of the editor window (this plugin only, saved for the user, as the editor's back_settings.h); the preview keeps its own zoom */
+row('SIZE',318,'editor size of this plugin');(function(){var Z=['75','90','100','125'],k=Z.indexOf(lsGet('pt_size','100'));seg(200,318,['75 %','90 %','100 %','125 %'],k<0?2:k,function(i){lsSet('pt_size',Z[i]);},63);})();
+box(SC,102,462,254,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10,DIMW,'middle',700);
+row('DISPLAY WINDOW',138,'time on the ducking display',SC+26);seg(SC+176,138,['3 S','6 S','12 S'],1,function(){},84);
+row('DISPLAY PEAKS',174,'hold the highest peak',SC+26);seg(SC+176,174,['OFF','1.5 S','3 S'],1,function(){},84);
+row('TEMPO FALLBACK',210,'BPM if the host sends none',SC+26);seg(SC+176,210,['90','100','120','140'],2,function(){},63);
+row('RECALL MARKS',246,'auto: set at every load',SC+26);seg(SC+176,246,['AUTO','MANUAL'],0,function(){},84);
+row('MARK NOW',282,'marks at the current values',SC+26);act(SC+176,282,120,'MARK NOW',markNow);
+box(24,364,952,88,'NOTES','top');
+txt('Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.',50,390,12,DIMW,'start',700);
+txt('Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.',50,408,12,DIMW,'start',700);
+txt('The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.',50,426,12,DIMW,'start',700);
+txt('Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).',50,444,12,DIMW,'start',700);
 /* ---- ROUTING tab (design system, 2026-10-23): fixed block diagram of the signal path, outboard-manual style; order of the audio engine ---- */
 CUR=PANES.routing;BOXOVR=BOXES.routing;
 var RT=(function(){
@@ -574,9 +594,9 @@ box(24,102,952,250,'SIGNAL FLOW','top');
   /* detector: the input or the sidechain (SIDECHAIN switch, default off), then the gain sent to DUCK */
   L('M150 '+YC+' H247.4');RT.jack(60,YC+14,'SC IN');L('M69 '+(YC+14)+' H247.4');
   RT.ring(250,YC);RT.ring(250,YC+14);RT.ring(266,YC);L('M266 '+YC+' L252.5 '+(YC+1),false,1.8);txt('SIDECHAIN',258,YC-10,9,DIMW,'middle',800);
-  L('M268.6 '+YC+' H300');RT.tap(284,YC,16,'VOICE');
-  RT.block(300,440,YC,40,'AUTO DUCK',['DETECTOR']);
-  L('M440 '+YC+' H484 V242',true);RT.arrowUp(484,236);RT.tap(462,YC,16,'SEND LEVEL');})();
+  L('M268.6 '+YC+' H298');RT.block(298,346,YC,40,'BAND',['VOCAL']);L('M346 '+YC+' H366');RT.tap(356,YC,16,'VOICE');
+  RT.block(366,452,YC,40,'AUTO DUCK',['DETECTOR']);
+  L('M452 '+YC+' H484 V242',true);RT.arrowUp(484,236);RT.tap(468,YC,16,'SEND LEVEL');})();
 box(24,366,952,82,'LEGEND','top');
 (function(){var y=398,L=RT.ln;
   el('rect',{x:50,y:y-12,width:34,height:24,rx:3,fill:'none',stroke:W,'stroke-width':2});txt('module',92,y+4,10,DIMW,'start',700);

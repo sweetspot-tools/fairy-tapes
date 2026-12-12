@@ -98,6 +98,7 @@ constexpr ControlSpec kControls[] = {
     {kCompressMix, Kind::Knob, Module::Comp, knob(170, 520), "MIX", false, false, {}},
     {kCompressorMode, Kind::Choice, Module::Comp, {240, 485, 44, 78}, nullptr, false, false,
      {"VOICE", "DRUMS", "CLASSIC"}},   // stacked beside the knobs, away from the IN
+    {kCompressTransient, Kind::Knob, Module::Comp, knob(262, 520), "TRANSIENT", false, false, {}},
     {kBypassCompression, Kind::Toggle, Module::Comp, button(330, 490), "IN", true, true, {}},
     // Drive, Limiter, Gate
     // Two engines in series, each with its knob and its on/off switch (left of the module IN): NAM, then TAPE.
@@ -126,8 +127,9 @@ constexpr KnobLook kKnobLooks[] = {
     {kEqHMGain, "-20", "+20", 19},       {kEqHMFreq, ".6k", "7k", 19},        {kEqHMQ, ".4", "4", 19},
     {kEqHFGain, "-20", "+20", 19},       {kEqHFFreq, "1.5k", "16k", 19},      {kCompressAmount, "0", "10", 19},
     {kCompressMix, "DRY", "WET", 19},    {kDriveAmount, "0", "10", 21},       {kEqSaturation, "0", "10", 22},
+    {kCompressTransient, "0", "100", 19},
     {kDriveTapeAmount, "0", "10", 19},
-    {kLimiterPound, "0", "10", 19},      {kGateThreshold, "-\xE2\x88\x9E", "0", 19},
+    {kLimiterPound, "0", "10", 19},      {kGateThreshold, "-\xE2\x88\x9E", "-48", 19},   // DeNoise: -inf ... about -48 dBFS (gateThresholdText)
 };
 inline const KnobLook* knobLookOf(Steinberg::Vst::ParamID id) {
   for (const auto& k : kKnobLooks)
@@ -260,12 +262,13 @@ inline bool moduleDimmed(Module m, const ModuleState& s) {
   return s.globalBypass || (inButtonOf(m) && !s.in[static_cast<int>(m)]);
 }
 
-// Controls that exist only in Channel mode (the Mix bus engine ignores the compressor mode).
 // The Bell filter is part of the Black (Channel) EQ only; in Bus mode the DSP ignores it, so the buttons are out of use.
 inline bool controlInUse(Steinberg::Vst::ParamID id, bool channelMode) { return channelMode || !isBellButton(id); }
 
 inline bool visibleInMode(Steinberg::Vst::ParamID id, bool channelMode) {
-  return id != kCompressorMode || channelMode;
+  if (id == kCompressorMode) return channelMode;
+  if (id == kCompressTransient) return !channelMode;
+  return true;
 }
 
 } // namespace FairyTapes::TheStripper::Ui

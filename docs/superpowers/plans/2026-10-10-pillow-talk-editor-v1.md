@@ -80,10 +80,10 @@
 - Produces: manopole e pulsanti con l'aspetto in alluminio nero della preview (corpo `#232427`, anello, indice crema `#d4d1c5`, pulsanti grigi `#9a9ca1`), usabili dai due plugin; usura dei controlli seguita dal livello Wear.
 
 - [x] **Step 1: Verificare cosa c'è già** in `origin/pre-release` (`git log --oneline -- shared/ui`, e leggere `controls.cpp`): se la chat dello Stripper ha già pubblicato l'aspetto in alluminio, riusarlo e chiudere il task annotandolo nel registro; altrimenti continuare.
-- [ ] **Step 2: Test** dei soli calcoli puri (angoli, raggi, colori dall'usura) in `shared/ui/tests`.
-- [ ] **Step 3: Eseguire, verificare il fallimento; implementare** il disegno in alluminio in `AnalogKnob`/`ToggleButton` mantenendo l'API (nessun cambio per The Stripper).
-- [ ] **Step 4: Eseguire i test di `shared/ui` e `pillow_talk_tests`.** Expected: PASS. Controllo visivo con un render offscreen non committato.
-- [ ] **Step 5: Commit** `feat(ui): aluminium look for shared knobs and buttons`.
+- ~~**Step 2: Test** dei soli calcoli puri (angoli, raggi, colori dall'usura) in `shared/ui/tests`.~~ (non eseguito: task chiuso per riuso)
+- ~~**Step 3: Eseguire, verificare il fallimento; implementare** il disegno in alluminio in `AnalogKnob`/`ToggleButton` mantenendo l'API (nessun cambio per The Stripper).~~ (non eseguito: task chiuso per riuso)
+- ~~**Step 4: Eseguire i test di `shared/ui` e `pillow_talk_tests`.** Expected: PASS. Controllo visivo con un render offscreen non committato.~~ (non eseguito: task chiuso per riuso)
+- ~~**Step 5: Commit** `feat(ui): aluminium look for shared knobs and buttons`.~~ (non eseguito: task chiuso per riuso)
 
 ---
 
@@ -216,3 +216,34 @@
 ### Task 11: Editor allineato alla preview 1000 × 470 (2026-10-21)
 
 - [x] **Step 1:** DELAY e AUTO DUCK sulla stessa riga, SYNC nell'angolo di ciascun blocco, griglia delle note al posto di Time / Hold, pannello e retro a 1000 × 470, viti e nastri ricollocati; test aggiornati prima del codice (`test_layout`, `test_decor`, `test_back_settings`, dimensioni dell'editor). Fatto 2026-10-23.
+
+---
+
+### Task 12: SIZE sul retro (75 / 90 / 100 / 125 %, 2026-12-04)
+
+Regola comune (`docs/DESIGN_SYSTEM.md`), modello Deep Throat (commit 3e47e14) e Happy Ending (994b725); spec §10.
+
+- [x] **Step 1: Test che prima falliscono** (visti fallire: non compilavano): `test_prefs.cpp` `test_size_key` (chiave `size=`, valori sbagliati, andata e ritorno); `test_back_settings.cpp` `test_size_row` (sesta riga dopo LOOK, scelta, valori fuori campo, `scaledEditorSize`) e `test_back_layout_fits_six_rows` (geometria propria del retro); nuovo `test_editor.cpp` (`pillow_talk_editor_tests`: finestra da preferenze e fattore dell'host, vista creata dal controller, retro con la geometria propria, ridimensionamento chiesto all'host, host che rifiuta, `open()` che non rilegge SIZE). `test_factory.cpp` usa una cartella di preferenze vuota.
+- [x] **Step 2: Implementare** `Prefs::size`, `kSetSize`, `ui/back_layout.h`, `scaledEditorSize(factor, size)`; editor: SIZE letta alla creazione, `applyWindowSize` / `setSize` / `loadAppearance` / `reloadAppearanceOnOpen` / `createSides`, salvataggio nel file letto, `BackView` con `kBackLayout`.
+- [x] **Step 3:** `pillow_talk_render size=`; preview (righe ogni 34 px, SIZE, NOTES più in basso); README, `UI_ASSETS.md`, spec.
+- [ ] **Step 4:** prova in Reaper e Cubase (ridimensionamento, rifiuto dell'host, fattore di scala, leggibilità delle righe più fitte).
+
+---
+
+### Task 13: Segni di richiamo comuni (2026-12-04)
+
+Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligatori per ogni plugin), modello The Stripper; codice comune in `shared/ui`; spec §10. Adozione negli altri plugin: `docs/superpowers/notes/recall-marks-rollout.md`.
+
+- [x] **Step 1: Test che prima falliscono** (visti fallire: non compilavano; la misura dei suggerimenti fallita su tre testi prima di accorciarli; i test dell'editor e della geometria scritti prima del codice ma girati la prima volta col codice già scritto): `shared/ui/tests/test_recall_marks.cpp` (soglia 2 %, tratto, seme per manopola, modo, valori ripuliti, regola di caricamento, MARK NOW, Alt + doppio clic) e `test_recall_marks_view.cpp`; `test_pillow_talk.cpp` (stato v4, v1-v3 senza segni, valori ripuliti, flag, regola di caricamento, messaggio); `test_back_settings.cpp` (RECALL MARKS, MARK NOW, geometria a sei righe con suggerimenti liberi); `test_editor.cpp` (segni sul fronte, MARK NOW, SYNC, NOTES LAYER, Alt + doppio clic, modo, regola del controller, testi misurati); `test_state_module.cpp` (processor).
+- [x] **Step 2: Implementare** `fairy_ui/recall_marks.h`, `RecallMarksView`; stato v4 (`Decor::recall`, `Behaviour::recallMode`, `applyRecallOnLoad` in processor e controller); editor (vista sopra l'usura, MARK NOW, RECALL MARKS, NOTES LAYER, `altDoubleClickTarget`, manopole nascoste); `ui/back_layout.h` (righe ogni 36 px da 138, colonne 254, NOTES a 364) e suggerimenti accorciati.
+- [x] **Step 3:** `pillow_talk_render recall moved recall-mode= notes=`; preview (segni sulle manopole, MARK NOW, NOTES LAYER, nuova geometria del retro); README, spec.
+- [ ] **Step 4:** prova in Reaper e Cubase (segni dopo il caricamento di un progetto, Alt/Ctrl + doppio clic, MARK NOW che segna il progetto modificato).
+
+---
+
+### Correzioni comuni (2026-12-09 / 10)
+
+- [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `2da2ee3`.
+- [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `36c4a77`.
+- [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
+- [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.

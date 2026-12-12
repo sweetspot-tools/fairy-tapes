@@ -27,6 +27,8 @@ struct PrintedItem {
   std::string lo, hi;                          // Knob: end values at the ends of the scale. Empty = none.
   std::vector<std::string> labels;             // Choice: one label above each face
   bool showValue = true;                       // Knob: print the current value (yellow) under the name
+  int steps = 0;                               // Knob: >= 2 prints one dot per step; otherwise the classic 11-dot scale
+  int defaultStep = -1;                        // Knob, stepped: the default step gets a bigger dot (-1 = none)
 };
 
 // Where the tag of a block is printed (left end of the baseline), keyed by the plug-in's block number.
@@ -63,9 +65,17 @@ inline PrintedParts printedParts(const PrintedItem& item, const std::string& val
   switch (item.kind) {
   case PrintKind::Knob: {
     const double cx = item.cx, cy = item.cy, r = item.capRadius;
-    for (int d = 0; d < Rack::kScaleDots; ++d) {
-      const Rack::Pt q = Rack::scaleDot(cx, cy, r, d);
-      p.dots.push_back({q.x, q.y, Rack::scaleDotRadius(d)});
+    if (item.steps >= 2) {
+      for (int d = 0; d < item.steps; ++d) {
+        const Rack::Pt q = Rack::stepDot(cx, cy, r, d, item.steps);
+        const bool big = d == 0 || d == item.steps - 1 || d == item.defaultStep;
+        p.dots.push_back({q.x, q.y, big ? Rack::kStepDotBigRadius : Rack::kStepDotRadius});
+      }
+    } else {
+      for (int d = 0; d < Rack::kScaleDots; ++d) {
+        const Rack::Pt q = Rack::scaleDot(cx, cy, r, d);
+        p.dots.push_back({q.x, q.y, Rack::scaleDotRadius(d)});
+      }
     }
     if (!item.lo.empty()) {
       const Rack::Pt q = Rack::endLabelLow(cx, cy, r);

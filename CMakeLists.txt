@@ -4,6 +4,18 @@
 cmake_minimum_required(VERSION 3.25)
 project(FairyTapes VERSION 1.0.0 LANGUAGES CXX)
 
+# VSTGUI enables Objective-C++ only inside its own directory; the plugin targets
+# that compile its .mm sources live elsewhere, so enable it for the whole tree.
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
+
+# Sources are UTF-8 (char32_t literals such as U'…', UI strings with '·'):
+# MSVC would otherwise read them in the local code page.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
+
 # VST3 SDK: default path when building from suite root
 set(VST3_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/vendors/vst3sdk" CACHE PATH "Path to Steinberg VST3 SDK")
 
@@ -15,10 +27,17 @@ set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SMTG_ENABLE_VSTGUI_SUPPORT ON CACHE BOOL "" FORCE)
 add_subdirectory(${VST3_SDK_PATH} vst3sdk EXCLUDE_FROM_ALL)
 
+# FUID::generate() in pluginterfaces calls CFUUIDCreate on macOS: test executables
+# that link pluginterfaces without the plugin bundle setup need CoreFoundation too.
+if(APPLE)
+  target_link_libraries(pluginterfaces INTERFACE "-framework CoreFoundation")
+endif()
+
 enable_testing()
 add_subdirectory(src/the-stripper)
 add_subdirectory(src/pillow-talk)
 add_subdirectory(src/hotline)
 add_subdirectory(src/deep-throat)
 add_subdirectory(src/happy-ending)
+add_subdirectory(src/doggystyle)
 add_subdirectory(shared/ui)

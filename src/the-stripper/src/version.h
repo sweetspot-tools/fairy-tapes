@@ -2,5 +2,5 @@
 #pragma once
 
 namespace FairyTapes::TheStripper {
-constexpr const char* kPluginVersion = "1.0.0";
+constexpr const char* kPluginVersion = "0.1.0";
 }

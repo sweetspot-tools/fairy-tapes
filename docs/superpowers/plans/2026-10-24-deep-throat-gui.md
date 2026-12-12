@@ -264,6 +264,43 @@
 
 ---
 
+### Task 14: Correzioni (2026-12-03)
+
+**Files:**
+- Modify: `src/deep-throat/src/ui/editor.{h,cpp}`, `ui/layout.h`, `ui/back_settings.h`, `ui/prefs.{h,cpp}`, `ui/editor_size.h`, `ui/dynamic_text.h`, `src/value_format.h`, `src/controller.{h,cpp}`, `tools/render_editor.cpp`, `tests/test_{ui,editor,factory}.cpp`, `docs/mockups/deep_throat_rack.html`, `docs/images/panel.png`, `README.md`, la spec del GUI (§4, §5, §6, §8, §9, §11, §12)
+
+- [x] **Step 1: Usura e grana dei controlli:** `applyControlWear` (`setWear` su `RackKnob`, `RackToggle`, `RackCycle`, `RackLitChoice`) alla creazione, al cambio del livello e con un seme nuovo; test `test_controls_wear_follows_level_and_seed` (pixel dei controlli). Commit `fix(deep-throat): wear and grain on every knob and button`.
+- [x] **Step 2: IN a 29 px** in ogni modulo, LISTEN di BREATH e DE-ESS nella colonna dell'IN; layout, test e preview insieme. Commit `fix(deep-throat): IN buttons 29 px from the right edge of every module box`.
+- [x] **Step 3: Linea del Rider su 0 dB** con Bypass o RIDER IN spento, nell'editor; test `test_rider_line_at_zero_under_bypass_or_rider_off`. Commit `fix(deep-throat): Rider gain line on 0 dB under Bypass or with RIDER IN off`.
+- [x] **Step 4: Locale:** `printNumber` / `readNumber` in `value_format.h`, usati anche da `dynamic_text.h`; test con `it_IT` (saltato se manca) e senza locale installati. Commit `fix(deep-throat): value texts and parsing independent of the C locale`.
+- [x] **Step 5: SIZE** (75 / 90 / 100 / 125 %, `size=` in `DeepThroat.prefs`): riga del retro, finestra e zoom, host che rifiuta `resizeView`, preview e tool di render (`size=`); test in `test_ui.cpp` e `test_editor.cpp` (cartella delle preferenze di prova). Commit `feat(deep-throat): SIZE row on the back (75 / 90 / 100 / 125 %)`.
+- [x] **Step 6: Visualizzazioni non ferme** quando l'elaborazione si ferma: `Controller::displayBeat`, valori neutri dopo `Editor::kDisplayStaleRuns` giri; test `test_displays_go_neutral_when_processing_stops`. Commit `fix(deep-throat): meters, clips, BREATH lamp and SCOPE no longer freeze when processing stops`.
+- [x] **Step 7: Documenti:** spec (§4, §5, §6, §8, §9, §11, §12), questo piano, README, `docs/images/panel.png` rigenerata dalla preview. Commit `docs(deep-throat): corrections of 2026-12-03 in spec, plan, readme and panel image`.
+
+**Esito (2026-12-03):** `ctest -R deep_throat` 6 su 6 verdi. Non verificati: SIZE e flip in un host reale, compilazione su Windows e macOS (CI).
+
+### Task 15: Segni di richiamo comuni (2026-12-04)
+
+Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligatori per ogni plugin), codice comune in `shared/ui`, modello Pillow Talk (commit c46d96f); spec del GUI §6 e §8. Adozione negli altri plugin: `docs/superpowers/notes/recall-marks-rollout.md`.
+
+**Files:** `src/deep-throat/src/{state.h,messages.h,controller.{h,cpp},processor.{h,cpp}}`, `src/ui/{back_settings.h,editor.{h,cpp},prefs.h}`, `tools/render_editor.cpp`, `tests/test_{deep_throat,ui,editor,state_module}.cpp`, `CMakeLists.txt`, `docs/mockups/deep_throat_rack.html`, `README.md`.
+
+- [x] **Step 1: Test prima, visti fallire** (non compilavano): `test_deep_throat.cpp` (stato v4, v1-v3 senza segni, valori ripuliti, flag, regola di caricamento, messaggio "Decor"; i test esistenti adeguati al blocco dopo LATENCY); `test_ui.cpp` (NOTES LAYER in APPEARANCE, RECALL MARKS e MARK NOW in BEHAVIOUR, righe dentro il template `kTall`); `test_editor.cpp` (segni sul fronte, solo manopole, MARK NOW che non tocca il seme, NOTES LAYER, Alt + doppio clic, modo dal controller senza riavvio di latenza, regola del controller, testi misurati); `test_state_module.cpp` (processor; il blob "stesso in, stesso out" ora ha i segni ai valori caricati).
+- [x] **Step 2: Implementare** stato v4 (`Behaviour::recallMode`, `Decor::recall`, `applyRecallOnLoad(values, decor)` in processor e controller); `back_settings.h` (NOTES LAYER di nuovo in APPEARANCE, ora con un effetto; RECALL MARKS e MARK NOW sotto LATENCY; quarta nota con Alt + doppio clic); editor (`RecallMarksView` sopra l'usura e sotto nastri, viti, SCOPE e controlli, `altDoubleClickTarget` su ogni manopola, NOTES LAYER, RECALL MARKS nel decor). Sei e tre righe stanno nel template `kTall` (sette righe ogni 48 px): nessuna geometria nuova.
+- [x] **Step 3:** `deep_throat_render recall moved recall-mode= notes=`; preview (segni sulle manopole, NOTES LAYER, RECALL MARKS, MARK NOW, quarta nota); README e spec del GUI.
+- [ ] **Step 4:** prova in Reaper e Cubase (segni dopo il caricamento di un progetto, Alt/Ctrl + doppio clic, MARK NOW che segna il progetto modificato).
+
+---
+
+### Correzioni comuni (2026-12-09 / 10)
+
+- [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `6ef8fa6`.
+- [x] Campo di testo del nastro che si ferma a 14 caratteri mentre si scrive: `8230bc7`, plugin `0d075d8`.
+- [x] Tracciati dei font del nastro in file dati separati nel bundle (`Contents/Resources`), con le licenze accanto: fino a `ecd270a`.
+- [ ] Prova in un host vero di rotellina (trackpad di macOS compreso) e campo del nastro; su Windows e macOS anche il caricamento dei font dal bundle.
+
+---
+
 ## Self-review
 
 - **Copertura della spec del GUI:** §2-3 struttura e decisioni → Task 1-12; §4 pannello e controlli → Task 4, 5, 8; §5 dati di visualizzazione → Task 2, 9; §6 stato v2 e preferenze → Task 3, 6, 10, 11; §7 tabella unica → Task 1, 5, 12; §8 retro → Task 11, 12; §9 test e render → in ogni task e Task 7, 13; §10 rischi (VSTGUI pesante, parametri nascosti) → vincoli globali e Task 2, 7; §11 decisioni aperte (finestra scope fissa, confronto manuale) → Task 9 e 13.

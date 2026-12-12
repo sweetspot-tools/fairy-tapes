@@ -1,7 +1,7 @@
 # Doggystyle — Design
 
 **Data:** 2026-10-09 (rivisto lo stesso giorno: motori dedicati al posto di FET+Opto dello Stripper)
-**Stato:** bozza per revisione
+**Stato:** realizzata il 2026-12-10 (senza GUI); ascolto e prova in host da fare
 **Suite:** Fairy Tapes (secondo plugin; sviluppato dopo Pillow Talk e il completamento dello Stripper)
 **Concept originale:** `src/doggystyle/docs/CONCEPT.md` (nome non definitivo; qui si usa Doggystyle)
 
@@ -36,7 +36,7 @@ Questo spec dipende dai §2-3 dello spec dello Stripper.
 1. **Input** (-12..+12 dB).
 2. **Detector HP:** passa-alto a 12 dB/ott (20..250 Hz, default 80 Hz) applicato **solo al segnale di rilevamento** di entrambi i rami, mai all'audio. Impedisce che la cassa o il basso facciano pompare tutto il gruppo.
 3. **Due rami in parallelo**, ciascuno con il segnale di ingresso:
-   - **Slap (FET-style):** il rilevatore è un picco sul segnale filtrato. Input gain in un trasformatore (profilo FET 1176) da 0 a +30 dB secondo Amount. Soglia fissa. Ratio a scelta fra 4, 8, 12, 20, **All**: All = 20:1 con attacco e rilascio dimezzati e uscita del trasformatore più spinta. Attacco 0.02-0.8 ms, rilascio 20-1100 ms (scale logaritmiche).
+   - **Slap (FET-style):** il rilevatore è un picco sul segnale filtrato, con attacco e rilascio sul livello rilevato (così un fronte ripido non scavalca il fondo scala). Input gain in un trasformatore (profilo FET 1176) da 0 a +30 dB secondo Amount. Soglia fissa. Ratio a scelta fra 4, 8, 12, 20, **All**: All = 20:1 con attacco e rilascio dimezzati e uscita del trasformatore più spinta. Attacco 0.02-0.8 ms, rilascio 20-1100 ms (scale logaritmiche).
    - **Thump (VCA pesante):** feedforward, rilevatore RMS+picco, soglia da -6 a -30 dB secondo Amount, ratio 8:1 con ginocchio morbido di 6 dB, attacco 5-60 ms, rilascio 40-800 ms a due stadi (programma-dipendente). Dopo la compressione, stadio a valvola (triodo 12BH7) con drive legato ad Amount.
    - **Compensazione di livello:** ogni ramo compensa il proprio guadagno in modo che un segnale stazionario a -18 dBFS RMS esca entro ±3 dB dal livello d'ingresso per qualunque Amount.
 4. **Blend:** crossfade a potenza costante fra i due rami (0 = solo Slap, 1 = solo Thump). Guadagni `gSlap = cos(blend·π/2)`, `gThump = sin(blend·π/2)`.
@@ -44,7 +44,7 @@ Questo spec dipende dai §2-3 dello spec dello Stripper.
 6. **NAM Drive (opzionale):** `NamDrive` di `shared/nam_drive`, bypassabile.
 7. **Output** (-12..+12 dB).
 
-I rami non introducono latenza, quindi dry e wet restano allineati. Il NAM sta dopo la miscela e la sua latenza su GPU è riportata all'host con `getLatencySamples()`.
+I rami non introducono latenza, quindi dry e wet restano allineati. Il NAM sta dopo la miscela; `shared/nam_drive` fa l'inferenza dentro il blocco e non aggiunge latenza, quindi il plugin ne dichiara 0 (2026-12-10).
 
 ## 5. Parametri (15)
 
@@ -66,7 +66,7 @@ I rami non introducono latenza, quindi dry e wet restano allineati. Il NAM sta d
 | NAM Drive | 0..1 | 0.3 |
 | Output | -12..+12 dB | 0 dB |
 
-Il modello NAM si carica come nello Stripper (spec dello Stripper §3), ma senza editor. Finché la GUI non esiste, il percorso si imposta con un file `doggystyle.json` accanto al plugin (chiave `nam_model`); il percorso scelto si salva comunque nello stato del progetto.
+Il modello NAM si carica come nello Stripper (spec dello Stripper §3), ma senza editor. Finché la GUI non esiste, il percorso si imposta con un file `doggystyle.json` accanto al binario del plugin, dentro il bundle (`Contents/<piattaforma>/`; chiave `nam_model`, percorso relativo risolto da quella cartella); il percorso scelto si salva comunque nello stato del progetto.
 
 ## 6. Stato
 
@@ -101,5 +101,7 @@ Il modello NAM si carica come nello Stripper (spec dello Stripper §3), ma senza
 
 ## 10. Decisioni aperte
 
+- **Pacchetto di release (da decidere, 2026-12-10):** `tools/release/release.py pack` pretende in `Contents/Resources` i font del nastro, che un plugin senza editor non ha: così com'è rifiuta Doggystyle. Da decidere prima del primo tag `doggystyle-v*`.
+- **Livello con tempi non di default (da valutare a orecchio, 2026-12-10):** la compensazione di Slap è statica; entro ±3 dB con attacco e rilascio di default, agli estremi dei tempi lo scarto misurato va da -1,2 a +5,2 dB (Thump: da -1,5 a +3,0 dB).
 - **OVERSAMPLING (proposto 2026-10-24, da decidere):** come in Happy Ending, impostazione OVERSAMPLING in BEHAVIOUR (Off / 2× / 4×, default 2×, filtri a fase lineare, latenza dichiarata e costante durante la riproduzione), applicata solo agli stadi non lineari di questo plugin: il ramo Slap (stile FET, fino a 20:1, attacchi da 0,02 ms); non lo stadio NAM.
 - **SET per la release (proposto 2026-10-24, da decidere):** lo schema comune di `docs/DESIGN_SYSTEM.md` ("Taratura guidata della release") applicato ai due rami: SET fa sentire solo il ramo che si sta tarando (Slap o Thump), lo schiaccia e blocca tutto tranne la sua Release. Da decidere se un SET per ramo o uno solo con la scelta del ramo.
