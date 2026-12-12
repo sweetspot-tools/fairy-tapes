@@ -92,7 +92,7 @@ Servono per vedere a colpo d'occhio dove il segnale si sporca e quanto lavorano 
 ## 6. Stato e preferenze
 
 **Stato del progetto** (nello stato del plugin, per istanza). `kStateVersion` passa da 7 a **8** (oggi **12**: v9 interruttore NAM/4K, poi NAM acceso/spento; v12 interruttore e manopola di TAPE; v10 seme dell'usura e testi dei pezzi di nastro, nello stato del controller). Aggiunte, in coda e tutte opzionali alla lettura (uno stato v7 resta caricabile con i valori di default indicati):
-- percorso del modello NAM (stringa UTF-8 con lunghezza; vuota se assente);
+- percorso del modello NAM (stringa UTF-8 con lunghezza; vuota se assente). Nel processor `modelPath_` (con `requestedPath_`) è protetto da un `modelMutex_` (deciso il 2026-12-12): lo scrivono `requestModel` (messaggio `LoadModel`, `setState`) e lo legge `getState`, che l'host può chiamare da thread diversi, e una stringa letta mentre viene riscritta può uscire spezzata. `process()` non li tocca, quindi il thread audio resta senza lock e senza allocazioni. Test di stress `test_model_path_vs_get_state` (modulo vero, due thread) e prova ThreadSanitizer con un harness fuori dal repo: 3 data race in `getState` prima, 0 dopo;
 - **seme dell'usura** (intero a 32 bit, generato alla creazione dell'istanza; se assente se ne genera uno e si salva);
 - angoli delle 4 viti (4 reali) e testi scritti sul nastro (elenco di stringhe brevi, fino a 14 caratteri);
 - **segni di richiamo**: i valori normalizzati dei parametri all'ultimo caricamento o "Mark now", più un flag di validità;
