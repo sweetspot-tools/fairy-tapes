@@ -152,10 +152,10 @@
 **Interfaces:**
 - Produces: la preview 1000 × 470 con fronte (`#ui`), retro (`#back`, `#card`, `showTab(k)`), come `src/hotline/docs/mockups/hotline_rack.html` (stesso modello di funzioni `box`, `knob`, `btn`, `choice`, `byp`, wear, viti, nastri, segni di richiamo, SIZE). Riquadri e posizioni sono quelli proposti nel §5 della spec: riga 1 INPUT, LEVEL, OUTPUT; riga 2 SLAP, BLEND, THUMP, NAM; Slap Ratio come `RackLitChoice` a cinque facce (4, 8, 12, 20, ALL); due righe di riduzione GR (SLAP e THUMP); striscia del modello nel riquadro NAM; schede SETTINGS, ROUTING, CREDITS.
 
-- [ ] **Step 1: Scrivere la preview** partendo da `hotline_rack.html`; chiavi di `localStorage` proprie del plugin (`dg_*`) tranne `st_wear` come negli altri; coordinate dei moduli: l'IN a `(x+w−29, y+38)`, contenuti dei moduli −12 px in y, regole di `DESIGN_SYSTEM.md`.
-- [ ] **Step 2: Registrarla:** voce `'doggystyle'` in `PREVIEWS` di `render_previews.js` e riga in `MAIN` di `docs/mockups/index.html`.
-- [ ] **Step 3: Controllo a occhio** in un server locale (`python3 -m http.server`) e render (`node docs/mockups/render_previews.js http://localhost:8765/ panel`): niente testo fuori dai riquadri, nessuna sovrapposizione, retro corretto in tutte e tre le schede.
-- [ ] **Step 4: Commit** `docs(doggystyle): rack preview`.
+- [x] **Step 1: Scrivere la preview** partendo da `hotline_rack.html`; chiavi di `localStorage` proprie del plugin (`dg_*`) tranne `st_wear` come negli altri; coordinate dei moduli: l'IN a `(x+w−29, y+38)`, contenuti dei moduli −12 px in y, regole di `DESIGN_SYSTEM.md`.
+- [x] **Step 2: Registrarla:** voce `'doggystyle'` in `PREVIEWS` di `render_previews.js` e riga in `MAIN` di `docs/mockups/index.html`.
+- [x] **Step 3: Controllo a occhio** in un server locale (`python3 -m http.server`) e render (`node docs/mockups/render_previews.js http://localhost:8765/ panel`): niente testo fuori dai riquadri, nessuna sovrapposizione, retro corretto in tutte e tre le schede.
+- [x] **Step 4: Commit** `docs(doggystyle): rack preview`.
 - [ ] **Step 5: STOP.** Mostrare `panel.png` all'utente e chiedere conferma di disposizione e Slap Ratio (facce o ciclo); le correzioni si fanno nella preview prima di passare al Task 7. Registrare la decisione nella spec (§12).
 
 ---
