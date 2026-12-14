@@ -18,6 +18,10 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <objbase.h>
+// The Windows headers define these as macros; this test uses near() and `small` as names.
+#undef near
+#undef far
+#undef small
 #endif
 
 #include <cmath>
