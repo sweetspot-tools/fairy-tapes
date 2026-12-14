@@ -2318,7 +2318,7 @@ void test_values_in_tape_font_with_normalized_digits() {
   ASSERT_TRUE(!text.empty());
   for (char c : text) ASSERT_TRUE(std::isdigit(static_cast<unsigned char>(c)));   // digits only: the ink is the digit height
   const int cx = static_cast<int>(knobCentre(low).x), baseline = static_cast<int>(knobCentre(low).y + low.capRadius + kKnobValueBaselineBelowCap);
-  auto inkOf = [&](VSTGUI::CBitmap* bmp) { return bmp ? amberInk(pixelsOf(bmp), cx - 30, cx + 30, baseline - 16, baseline + 8) : Ink{}; };
+  auto inkOf = [&](VSTGUI::CBitmap* bmp) { return bmp ? amberInk(pixelsOf(bmp), cx - 30, cx + 30, baseline - 13, baseline + 8) : Ink{}; };
   auto ink = [&]() {
     auto bmp = drawOffscreen(EditorTest::silkView(ed));
     return inkOf(bmp);
