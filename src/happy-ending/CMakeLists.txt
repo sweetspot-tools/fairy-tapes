@@ -369,12 +369,9 @@ add_test(NAME happy_ending_render_smoke
 set_tests_properties(happy_ending_render_smoke PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
 
 # Module tests: dlopen the built bundle from dist/ (exit 77 = skipped when the plug-in has not been built).
-if(NOT WIN32)
-  if(APPLE)
-    set(HAPPY_ENDING_MODULE_PATH "${SUITE_DIST_DIR}/HappyEnding.vst3/Contents/MacOS/HappyEnding")
-  else()
-    set(HAPPY_ENDING_MODULE_PATH "${SUITE_DIST_DIR}/HappyEnding.vst3/Contents/x86_64-linux/HappyEnding.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(HAPPY_ENDING_MODULE_PATH "${SUITE_DIST_DIR}/HappyEnding.vst3/Contents/x86_64-linux/HappyEnding.so")
 
   # Factory lifecycle, registered classes, parameter table, accepted bus layouts, the editor view (createView, SIZE).
   add_executable(happy_ending_factory_test tests/test_factory.cpp

@@ -453,29 +453,33 @@ void test_center_offset_ignores_non_finite() {
 }
 } // namespace
 
+// Traced and unbuffered: a crash (seen on the Windows runner) must name the test it happened in.
+#define RUN(test) do { std::fprintf(stderr, "%s\n", #test); test(); } while (0)
+
 int main() {
+  std::fprintf(stderr, "VSTGUI::init\n");
   VSTGUI::init(nullptr);   // platform factory, for the offscreen drawing test
-  test_cycle_steps_and_wraps();
-  test_lit_choice_face_height();
-  test_default_center_offset_is_unchanged();
-  test_custom_center_offset_moves_everything();
-  test_plain_analog_knob_center_offset();
-  test_draw_follows_center_offset();
-  test_center_offset_ignores_non_finite();
+  RUN(test_cycle_steps_and_wraps);
+  RUN(test_lit_choice_face_height);
+  RUN(test_default_center_offset_is_unchanged);
+  RUN(test_custom_center_offset_moves_everything);
+  RUN(test_plain_analog_knob_center_offset);
+  RUN(test_draw_follows_center_offset);
+  RUN(test_center_offset_ignores_non_finite);
   std::puts("knob gesture tests");
-  test_double_click_goes_to_default();
-  test_alt_double_click_goes_to_target();
-  test_alt_double_click_without_target_falls_back_to_default();
-  test_wheel_continuous_step_and_gesture();
-  test_wheel_fine_and_fractional();
-  test_wheel_horizontal_ignored();
-  test_wheel_inverted_flag_not_flipped_again();
-  test_wheel_at_end_consumed_without_gesture();
-  test_wheel_stepped_one_step_per_notch();
-  test_wheel_dimmed_hidden_disabled_dragging();
-  test_wheel_through_container();
-  test_wheel_ignored_while_text_field_has_focus();
-  test_wheel_not_on_buttons();
+  RUN(test_double_click_goes_to_default);
+  RUN(test_alt_double_click_goes_to_target);
+  RUN(test_alt_double_click_without_target_falls_back_to_default);
+  RUN(test_wheel_continuous_step_and_gesture);
+  RUN(test_wheel_fine_and_fractional);
+  RUN(test_wheel_horizontal_ignored);
+  RUN(test_wheel_inverted_flag_not_flipped_again);
+  RUN(test_wheel_at_end_consumed_without_gesture);
+  RUN(test_wheel_stepped_one_step_per_notch);
+  RUN(test_wheel_dimmed_hidden_disabled_dragging);
+  RUN(test_wheel_through_container);
+  RUN(test_wheel_ignored_while_text_field_has_focus);
+  RUN(test_wheel_not_on_buttons);
   if (g_failed) { std::fprintf(stderr, "FAILED (%d)\n", g_failed); return 1; }
   std::puts("All knob gesture tests passed");
   return 0;

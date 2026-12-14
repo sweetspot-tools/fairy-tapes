@@ -187,12 +187,9 @@ target_link_libraries(hotline_render PRIVATE sdk pluginterfaces fairy_ui fairy_u
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
-if(NOT WIN32)
-  if(APPLE)
-    set(HOTLINE_MODULE_PATH "${SUITE_DIST_DIR}/Hotline.vst3/Contents/MacOS/Hotline")
-  else()
-    set(HOTLINE_MODULE_PATH "${SUITE_DIST_DIR}/Hotline.vst3/Contents/x86_64-linux/Hotline.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(HOTLINE_MODULE_PATH "${SUITE_DIST_DIR}/Hotline.vst3/Contents/x86_64-linux/Hotline.so")
   add_executable(hotline_factory_test tests/test_factory.cpp)
   target_include_directories(hotline_factory_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(hotline_factory_test PRIVATE HOTLINE_MODULE="${HOTLINE_MODULE_PATH}")

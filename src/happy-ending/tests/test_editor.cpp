@@ -2346,6 +2346,8 @@ void test_values_in_tape_font_with_normalized_digits() {
     const Ink h = ink();
     const Ink o = oracle(tapeFontIdOf(f));
     ASSERT_TRUE(h.pixels > 10 && o.pixels > 10);
+    if (h.pixels != o.pixels || h.top != o.top || h.bottom != o.bottom)
+      std::fprintf(stderr, "  ink editor %d (%d..%d), kit %d (%d..%d)\n", h.pixels, h.top, h.bottom, o.pixels, o.top, o.bottom);
     ASSERT_TRUE(h.pixels == o.pixels && h.top == o.top && h.bottom == o.bottom);   // the kit at the normalized size
     ASSERT_TRUE(h.height() >= want - 1.5 && h.height() <= want + 2.5);             // and that is the standard digit height x 1.3
     seen.push_back(h.pixels);

@@ -13,6 +13,7 @@
 #include "dsp/slap_comp.h"
 #include "dsp/thump_comp.h"
 #include "dsp/parallel_comp.h"
+#include <iterator>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -1032,19 +1033,6 @@ void test_chain_survives_non_finite_and_absurd_input() {
 // ---- gain reduction readout: must not change the sound ----
 
 /// FNV-1a over the bit patterns of the samples.
-std::uint64_t checksumOf(const std::vector<float>& x) {
-  std::uint64_t h = 1469598103934665603ull;
-  for (float v : x) {
-    std::uint32_t bits;
-    std::memcpy(&bits, &v, sizeof bits);
-    for (int b = 0; b < 4; ++b) {
-      h ^= (bits >> (8 * b)) & 0xffu;
-      h *= 1099511628211ull;
-    }
-  }
-  return h;
-}
-
 /// The signal of the two checks below: noise at -12 dBFS RMS plus clicks, 2 s.
 std::vector<float> readoutSignal() {
   auto in = pinkNoise(-12.0, 2.0);
@@ -1058,18 +1046,20 @@ void fillReadoutParams(double* p) {
   p[kSlapAmount] = p[kThumpAmount] = 0.8;
 }
 
-#if defined(__linux__) && defined(__GNUC__)
-// The golden value was recorded on Linux/GCC before the readout existed: float results may differ by a bit on other
-// compilers and platforms, so the exact hash is only checked here.
-void test_output_matches_recorded_golden_linux_gcc() {
+// Samples of the output recorded before the reduction readout existed. A tolerance, not a hash: compilers and processors
+// (FMA, vectorisation) differ in the last bits.
+void test_output_matches_recorded_golden() {
   double p[kNumParams];
   fillReadoutParams(p);
   Chain c;
   const auto out = run(prepared(c, p), readoutSignal());
-  constexpr std::uint64_t kExpected = 15711433388885466781ull;
-  ASSERT_TRUE(checksumOf(out) == kExpected);
+  constexpr float kExpected[] = {
+      -0.629291713f, 0.228549868f,  0.319887280f,  -0.069946229f, -0.149846524f, -0.132598996f, -0.397533715f,
+      0.059482537f,  0.045664735f,  0.291861564f,  -0.404662043f, 0.022021579f,  0.111072317f,  0.170195609f,
+      0.101987988f,  -0.208639815f, -0.258144766f, -0.238912582f, -0.145516470f, 0.244233489f};
+  ASSERT_TRUE(out.size() == 96000u);
+  for (std::size_t i = 0; i < std::size(kExpected); ++i) ASSERT_TRUE(std::fabs(out[i * 4801 + 100] - kExpected[i]) < 1e-4f);
 }
-#endif
 
 void test_output_unchanged_by_reduction_readout() {
   double p[kNumParams];
@@ -1377,9 +1367,7 @@ int main() {
   RUN_TEST(test_chain_gains_and_bypass);
   RUN_TEST(test_parameter_jumps_do_not_click);
   RUN_TEST(test_chain_survives_non_finite_and_absurd_input);
-#if defined(__linux__) && defined(__GNUC__)
-  RUN_TEST(test_output_matches_recorded_golden_linux_gcc);
-#endif
+  RUN_TEST(test_output_matches_recorded_golden);
   RUN_TEST(test_output_unchanged_by_reduction_readout);
   RUN_TEST(test_reduction_zero_on_silence);
   RUN_TEST(test_reduction_grows_with_amount);

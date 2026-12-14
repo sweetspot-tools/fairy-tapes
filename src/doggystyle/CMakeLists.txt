@@ -238,12 +238,9 @@ target_compile_definitions(doggystyle_render PRIVATE
 target_link_libraries(doggystyle_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
 # The real module (factory, parameters, process, state, doggystyle.json); skipped when it has not been built.
-if(NOT WIN32)
-  if(APPLE)
-    set(DOGGYSTYLE_MODULE_PATH "${SUITE_DIST_DIR}/Doggystyle.vst3/Contents/MacOS/Doggystyle")
-  else()
-    set(DOGGYSTYLE_MODULE_PATH "${SUITE_DIST_DIR}/Doggystyle.vst3/Contents/x86_64-linux/Doggystyle.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(DOGGYSTYLE_MODULE_PATH "${SUITE_DIST_DIR}/Doggystyle.vst3/Contents/x86_64-linux/Doggystyle.so")
   add_executable(doggystyle_module_test tests/test_module.cpp
     $<TARGET_OBJECTS:test_sdk_memorystream>
     $<TARGET_OBJECTS:test_sdk_vstinitiids>

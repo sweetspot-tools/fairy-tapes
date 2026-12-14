@@ -233,12 +233,9 @@ add_test(NAME the_stripper_message_tests COMMAND the_stripper_message_tests)
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
-if(NOT WIN32)
-  if(APPLE)
-    set(THE_STRIPPER_MODULE_PATH "${SUITE_DIST_DIR}/TheStripper.vst3/Contents/MacOS/TheStripper")
-  else()
-    set(THE_STRIPPER_MODULE_PATH "${SUITE_DIST_DIR}/TheStripper.vst3/Contents/x86_64-linux/TheStripper.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(THE_STRIPPER_MODULE_PATH "${SUITE_DIST_DIR}/TheStripper.vst3/Contents/x86_64-linux/TheStripper.so")
   add_executable(the_stripper_factory_test tests/test_factory.cpp)
   target_include_directories(the_stripper_factory_test PRIVATE ${VST3_SDK_PATH})
   target_compile_definitions(the_stripper_factory_test PRIVATE
