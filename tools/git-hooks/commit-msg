@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Conventional Commits with the involved plug-ins in the scope (CLAUDE.md §3): tools/release/release.sh reads them.
+# Enable once per clone: git config core.hooksPath tools/git-hooks
+
+set -euo pipefail
+
+reject() {
+    echo "commit-msg: $*" >&2
+    echo "commit-msg: expected 'type(plugin,...): description', see CLAUDE.md §3" >&2
+    exit 1
+}
+
+subject=$(grep -v '^#' "$1" | sed -n '/[^[:space:]]/{p;q}')
+[[ $subject =~ ^(Merge|Revert|fixup!|squash!) ]] && exit 0
+re='^(feat|fix|perf|docs|build|refactor|test|ci|chore|style|revert)(\(([^)]*)\))?!?: .'
+[[ $subject =~ $re ]] || reject "'$subject' is not a Conventional Commit"
+type=${BASH_REMATCH[1]} scope=",${BASH_REMATCH[3]// /},"
+[[ $scope == *,all,* ]] && exit 0
+
+cd "$(git rev-parse --show-toplevel)"
+# Documents and tests change no binary.
+files=$(git diff --cached --name-only | grep -vE '\.md$|^(src|shared)/[^/]+/(docs|tests)/' || true)
+
+named=0
+for dir in src/*/; do
+    plugin=$(basename "$dir")
+    if [[ $scope == *",$plugin,"* ]]; then
+        named=1
+    elif grep -q "^src/$plugin/" <<<"$files"; then
+        reject "it changes src/$plugin: add '$plugin' to the scope"
+    fi
+done
+if [[ $type =~ ^(feat|fix|perf)$ ]] && (( ! named )) && grep -qE '^(shared|vendors)/|^CMakeLists\.txt$' <<<"$files"; then
+    reject "shared code changes a plug-in's binary: name the plug-ins (or 'all') in the scope"
+fi
