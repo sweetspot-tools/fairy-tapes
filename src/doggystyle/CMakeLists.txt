@@ -137,11 +137,11 @@ add_test(NAME doggystyle_tests COMMAND doggystyle_tests)
 # The controller's decor side on a real Controller (notify, editDecor, decor, setDirty), without the module. Without
 # VSTGUI: the test stubs Controller::createView (src/controller_view.cpp, the editor's tests cover it).
 add_executable(doggystyle_controller_tests tests/test_controller.cpp src/controller.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+  $<TARGET_OBJECTS:test_sdk_vstinitiids>
+  $<TARGET_OBJECTS:test_sdk_hostclasses>
+  $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+  $<TARGET_OBJECTS:test_sdk_stringconvert>
+  $<TARGET_OBJECTS:test_sdk_commonstringconvert>)
 target_include_directories(doggystyle_controller_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
 target_link_libraries(doggystyle_controller_tests PRIVATE sdk pluginterfaces fairy_ui)
 add_test(NAME doggystyle_controller_tests COMMAND doggystyle_controller_tests)
@@ -191,13 +191,13 @@ add_test(NAME doggystyle_ui_tests COMMAND doggystyle_ui_tests)
 if(UNIX AND NOT APPLE)
   add_executable(doggystyle_editor_tests
     tests/test_editor.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp
+    $<TARGET_OBJECTS:test_sdk_memorystream>
+    $<TARGET_OBJECTS:test_sdk_moduleinit>
+    $<TARGET_OBJECTS:test_sdk_pluginfactory>
+    $<TARGET_OBJECTS:test_sdk_hostclasses>
+    $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+    $<TARGET_OBJECTS:test_sdk_stringconvert>
+    $<TARGET_OBJECTS:test_sdk_commonstringconvert>
     src/controller.cpp
     src/controller_view.cpp
     src/ui/decor.cpp
@@ -216,13 +216,13 @@ endif()
 # the approved preview. Not built by default.
 add_executable(doggystyle_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
+  $<TARGET_OBJECTS:test_sdk_moduleinit>
+  $<TARGET_OBJECTS:test_sdk_pluginfactory>
+  $<TARGET_OBJECTS:test_sdk_hostclasses>
+  $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+  $<TARGET_OBJECTS:test_sdk_stringconvert>
+  $<TARGET_OBJECTS:test_sdk_commonstringconvert>
+  $<TARGET_OBJECTS:test_sdk_memorystream>
   src/controller.cpp
   src/controller_view.cpp
   src/ui/decor.cpp
@@ -245,13 +245,13 @@ if(NOT WIN32)
     set(DOGGYSTYLE_MODULE_PATH "${SUITE_DIST_DIR}/Doggystyle.vst3/Contents/x86_64-linux/Doggystyle.so")
   endif()
   add_executable(doggystyle_module_test tests/test_module.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
+    $<TARGET_OBJECTS:test_sdk_memorystream>
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>
     ${VST3_SDK_PATH}/base/source/fstreamer.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+    $<TARGET_OBJECTS:test_sdk_hostclasses>
+    $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+    $<TARGET_OBJECTS:test_sdk_stringconvert>
+    $<TARGET_OBJECTS:test_sdk_commonstringconvert>)
   target_include_directories(doggystyle_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(doggystyle_module_test PRIVATE
     DOGGYSTYLE_MODULE="${DOGGYSTYLE_MODULE_PATH}"
@@ -273,11 +273,11 @@ if(NOT WIN32)
   # State v2 (decor, recall marks) and the Decor messages on the real module, with the SDK's minimal host classes
   # (IHostApplication, IMessage); skipped when the module is absent.
   add_executable(doggystyle_state_module_test tests/test_state_module.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>
+    $<TARGET_OBJECTS:test_sdk_hostclasses>
+    $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+    $<TARGET_OBJECTS:test_sdk_stringconvert>
+    $<TARGET_OBJECTS:test_sdk_commonstringconvert>)
   target_include_directories(doggystyle_state_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(doggystyle_state_module_test PRIVATE DOGGYSTYLE_MODULE="${DOGGYSTYLE_MODULE_PATH}")
   target_link_libraries(doggystyle_state_module_test PRIVATE pluginterfaces fairy_ui ${CMAKE_DL_LIBS})

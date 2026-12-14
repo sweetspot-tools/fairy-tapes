@@ -53,6 +53,16 @@ set(HAPPY_ENDING_EDITOR_SOURCES
 # The shared assets (panel grain tile), for the tools and tests that run outside the bundle.
 set(FAIRY_UI_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/assets")
 
+# The same sources once more for the test executables and the render tool (no plug-in definitions).
+add_library(happy_ending_test_engine OBJECT EXCLUDE_FROM_ALL ${HAPPY_ENDING_ENGINE_SOURCES})
+target_include_directories(happy_ending_test_engine PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/inflator
+  ${VST3_SDK_PATH}
+  ${VST3_SDK_PATH}/pluginterfaces/base
+  ${VST3_SDK_PATH}/pluginterfaces/vst
+)
+
 # ---------------------------------------------------------------------------
 # Plugin
 # ---------------------------------------------------------------------------
@@ -242,14 +252,7 @@ add_test(NAME happy_ending_loudness_macro_tests COMMAND happy_ending_loudness_ma
 
 add_executable(happy_ending_engine_tests
   tests/test_engine.cpp
-  src/engine.cpp
-  src/dsp/fine_eq.cpp
-  src/dsp/vibe_eq.cpp
-  src/dsp/glue.cpp
-  src/dsp/oversampler.cpp
-  src/dsp/limiter.cpp
-  src/dsp/metalhead.cpp
-  src/dsp/loudness_meter.cpp
+  $<TARGET_OBJECTS:happy_ending_test_engine>
 )
 target_include_directories(happy_ending_engine_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -309,7 +312,7 @@ add_executable(happy_ending_ui_tests
   src/ui/screen_model.cpp
   src/ui/prefs.cpp
   src/ui/decor.cpp
-  ${HAPPY_ENDING_ENGINE_SOURCES}
+  $<TARGET_OBJECTS:happy_ending_test_engine>
 )
 target_include_directories(happy_ending_ui_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -328,11 +331,11 @@ if(UNIX AND NOT APPLE)
   # the EditorTest friend, offscreen drawing. Built like the render tool (SDK module init and factory, no plugin entry).
   add_executable(happy_ending_editor_tests
     tests/test_editor.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    $<TARGET_OBJECTS:test_sdk_memorystream>
+    $<TARGET_OBJECTS:test_sdk_moduleinit>
+    $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
-    ${HAPPY_ENDING_ENGINE_SOURCES}
+    $<TARGET_OBJECTS:happy_ending_test_engine>
     ${HAPPY_ENDING_EDITOR_SOURCES}
   )
   target_include_directories(happy_ending_editor_tests PRIVATE
@@ -347,10 +350,10 @@ endif()
 #   cmake --build <build> --target happy_ending_render -j2
 add_executable(happy_ending_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+  $<TARGET_OBJECTS:test_sdk_moduleinit>
+  $<TARGET_OBJECTS:test_sdk_pluginfactory>
   src/controller.cpp
-  ${HAPPY_ENDING_ENGINE_SOURCES}
+  $<TARGET_OBJECTS:happy_ending_test_engine>
   ${HAPPY_ENDING_EDITOR_SOURCES}
 )
 target_include_directories(happy_ending_render PRIVATE
@@ -375,7 +378,7 @@ if(NOT WIN32)
 
   # Factory lifecycle, registered classes, parameter table, accepted bus layouts, the editor view (createView, SIZE).
   add_executable(happy_ending_factory_test tests/test_factory.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp)
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>)
   target_include_directories(happy_ending_factory_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(happy_ending_factory_test PRIVATE
     HAPPY_ENDING_MODULE="${HAPPY_ENDING_MODULE_PATH}")
@@ -387,8 +390,8 @@ if(NOT WIN32)
   # The processor on the real module (mock host queues): display parameters, BYPASS, latency, state, no allocation.
   # The executable exports its symbols: its operator new counts the module's allocations too.
   add_executable(happy_ending_processor_level_test tests/test_processor_levels.cpp
-    ${HAPPY_ENDING_ENGINE_SOURCES}
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp)
+    $<TARGET_OBJECTS:happy_ending_test_engine>
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>)
   target_include_directories(happy_ending_processor_level_test PRIVATE
     ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/inflator)
   target_compile_definitions(happy_ending_processor_level_test PRIVATE
@@ -402,11 +405,11 @@ if(NOT WIN32)
   # classes (IHostApplication, IMessage); skipped when the module is absent. Depends on the plug-in target so that
   # the bundle in dist/ is built (and current) before the test runs.
   add_executable(happy_ending_state_module_test tests/test_state_module.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>
+    $<TARGET_OBJECTS:test_sdk_hostclasses>
+    $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+    $<TARGET_OBJECTS:test_sdk_stringconvert>
+    $<TARGET_OBJECTS:test_sdk_commonstringconvert>)
   target_include_directories(happy_ending_state_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(happy_ending_state_module_test PRIVATE
     HAPPY_ENDING_MODULE="${HAPPY_ENDING_MODULE_PATH}")

@@ -14,6 +14,16 @@ endif()
 # MSVC would otherwise read them in the local code page.
 if(MSVC)
   add_compile_options(/utf-8)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/MP>)   # MSBuild: compile one project's files in parallel
+endif()
+
+# Use ccache when it is installed (before any subdirectory, so the SDK gets it too). CI sets the launcher itself.
+if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+  find_program(CCACHE_PROGRAM ccache)
+  if(CCACHE_PROGRAM)
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+  endif()
 endif()
 
 # VST3 SDK: default path when building from suite root
@@ -34,6 +44,22 @@ if(APPLE)
 endif()
 
 enable_testing()
+
+# SDK sources that many test executables compile in: built once here and reused as $<TARGET_OBJECTS:test_sdk_NAME>.
+# The plug-in modules do not use these.
+foreach(file
+    public.sdk/source/vst/vstinitiids.cpp
+    public.sdk/source/vst/hosting/hostclasses.cpp
+    public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+    public.sdk/source/vst/utility/stringconvert.cpp
+    public.sdk/source/common/commonstringconvert.cpp
+    public.sdk/source/common/memorystream.cpp
+    public.sdk/source/main/moduleinit.cpp
+    public.sdk/source/main/pluginfactory.cpp)
+  get_filename_component(name ${file} NAME_WE)
+  add_library(test_sdk_${name} OBJECT EXCLUDE_FROM_ALL ${VST3_SDK_PATH}/${file})
+  target_include_directories(test_sdk_${name} PRIVATE ${VST3_SDK_PATH})
+endforeach()
 add_subdirectory(src/the-stripper)
 add_subdirectory(src/pillow-talk)
 add_subdirectory(src/hotline)
