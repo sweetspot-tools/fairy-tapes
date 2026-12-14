@@ -488,6 +488,8 @@ int main() {
   test_wheel_through_container();
   test_wheel_ignored_while_text_field_has_focus();
   test_wheel_not_on_buttons();
+  // As a plug-in's module exit does: left to static destructors, Windows releases VSTGUI's bitmap cache after it is gone.
+  VSTGUI::exit();
   if (g_failed) { std::fprintf(stderr, "FAILED (%d)\n", g_failed); return 1; }
   std::puts("All knob gesture tests passed");
   return 0;
