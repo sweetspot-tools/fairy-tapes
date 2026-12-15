@@ -52,8 +52,6 @@ add_library(the_stripper MODULE
   src/controller.cpp
   src/ui/editor.cpp
   src/ui/panel_view.cpp
-  src/ui/browser_widgets.cpp
-  src/ui/model_browser.cpp
   src/ui/model_strip.cpp
   src/ui/tape_piece_view.cpp
   src/ui/buttons_tab.cpp
@@ -181,12 +179,6 @@ target_include_directories(the_stripper_layout_tests PRIVATE ${CMAKE_CURRENT_SOU
 target_link_libraries(the_stripper_layout_tests PRIVATE fairy_ui)   # rack geometry of the choice faces
 add_test(NAME the_stripper_layout_tests COMMAND the_stripper_layout_tests)
 
-# Local model source (folder scan, filter, name helpers): header-only, no VSTGUI.
-add_executable(the_stripper_model_source_tests tests/test_model_source.cpp)
-target_include_directories(the_stripper_model_source_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(the_stripper_model_source_tests PRIVATE fairy_ui fairy_ui_tape_fonts_preload)   # truncateToWidth comes from the common tape kit
-add_test(NAME the_stripper_model_source_tests COMMAND the_stripper_model_source_tests)
-
 # User preferences file (header-only, no SDK).
 add_executable(the_stripper_preferences_tests tests/test_preferences.cpp)
 target_include_directories(the_stripper_preferences_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -230,8 +222,6 @@ add_test(NAME the_stripper_recall_marks_tests COMMAND the_stripper_recall_marks_
 
 # Developer tool: draws the editor offscreen into a PNG (no host needed). Not built by default.
 add_executable(the_stripper_render EXCLUDE_FROM_ALL tools/render_editor.cpp ${VST3_SDK_PUBLIC}/source/main/moduleinit.cpp ${VST3_SDK_PUBLIC}/source/main/pluginfactory.cpp src/controller.cpp src/ui/editor.cpp src/ui/panel_view.cpp
-  src/ui/browser_widgets.cpp
-  src/ui/model_browser.cpp
   src/ui/model_strip.cpp src/ui/tape_piece_view.cpp src/ui/buttons_tab.cpp src/ui/recall_marks_view.cpp)
 target_include_directories(the_stripper_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_BASE}/source ${VST3_SDK_PLUGINTERFACES}/base ${VST3_SDK_PLUGINTERFACES}/vst ${VST3_SDK_PUBLIC}/source ${VST3_SDK_PUBLIC}/source/vst)
 target_link_libraries(the_stripper_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
@@ -243,12 +233,9 @@ add_test(NAME the_stripper_message_tests COMMAND the_stripper_message_tests)
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
-if(NOT WIN32)
-  if(APPLE)
-    set(THE_STRIPPER_MODULE_PATH "${SUITE_DIST_DIR}/TheStripper.vst3/Contents/MacOS/TheStripper")
-  else()
-    set(THE_STRIPPER_MODULE_PATH "${SUITE_DIST_DIR}/TheStripper.vst3/Contents/x86_64-linux/TheStripper.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(THE_STRIPPER_MODULE_PATH "${SUITE_DIST_DIR}/TheStripper.vst3/Contents/x86_64-linux/TheStripper.so")
   add_executable(the_stripper_factory_test tests/test_factory.cpp)
   target_include_directories(the_stripper_factory_test PRIVATE ${VST3_SDK_PATH})
   target_compile_definitions(the_stripper_factory_test PRIVATE
@@ -258,7 +245,7 @@ if(NOT WIN32)
   set_tests_properties(the_stripper_factory_test PROPERTIES SKIP_RETURN_CODE 77)
 
   # Processor metering through the real module (mock host queues); skipped when the module is not built.
-  add_executable(the_stripper_meter_module_test tests/test_processor_meters.cpp ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp)
+  add_executable(the_stripper_meter_module_test tests/test_processor_meters.cpp $<TARGET_OBJECTS:test_sdk_vstinitiids>)
   target_include_directories(the_stripper_meter_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(the_stripper_meter_module_test PRIVATE
     THE_STRIPPER_MODULE="${THE_STRIPPER_MODULE_PATH}")
@@ -267,7 +254,7 @@ if(NOT WIN32)
   set_tests_properties(the_stripper_meter_module_test PROPERTIES SKIP_RETURN_CODE 77)
 
   # Model loading through messages, on the real module (mock host, peer and streams); skipped when the module is not built.
-  add_executable(the_stripper_model_module_test tests/test_processor_model.cpp ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp)
+  add_executable(the_stripper_model_module_test tests/test_processor_model.cpp $<TARGET_OBJECTS:test_sdk_vstinitiids>)
   target_include_directories(the_stripper_model_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(the_stripper_model_module_test PRIVATE
     THE_STRIPPER_MODULE="${THE_STRIPPER_MODULE_PATH}"

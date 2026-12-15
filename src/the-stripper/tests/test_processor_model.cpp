@@ -3,7 +3,8 @@
  * dlopens the bundle and plays the host: a mock IHostApplication that allocates messages, a mock peer that records the
  * "ModelStatus" messages, mock streams for the state. Checks: a "LoadModel" message loads the model and the status
  * comes back (Loaded, name, no error); a missing file reports Failed with an error; an empty path unloads; the model
- * path is saved in the state and a fresh processor restores it. Exits 77 (skipped) when the module is absent.
+ * path is saved in the state and a fresh processor restores it, and getState never saves a torn path while LoadModel
+ * messages change it from another thread. Exits 77 (skipped) when the module is absent.
  */
 
 #include "cids.h"
@@ -341,6 +342,40 @@ void test_controller_gate_threshold_text() {
   auto ex = (bool (*)())dlsym(h, "ModuleExit"); if (ex) ex();
   dlclose(h);
 }
+// The model path is written by LoadModel (the message thread) while a host may save the state from another thread: getState
+// always saves one of the paths that were asked for, whole. Meaningful above all under ThreadSanitizer (a build of the
+// module with -fsanitize=thread reports the race without the processor's lock); without it a torn path or a crash.
+void test_model_path_vs_get_state() {
+  Plugin p; CHECK(p.open());
+  // long enough to live on the heap (no small-string buffer); the files do not exist: the loads fail, the path stays
+  const std::string paths[2] = {"/no/such/folder/first model with a long name " + std::string(80, 'a') + ".nam",
+                                "/no/such/folder/second model with another name " + std::string(120, 'b') + ".nam"};
+  constexpr int kRounds = 2000;
+  std::atomic<bool> go{false};
+  std::atomic<int> torn{0}, unreadable{0};
+  std::thread writer([&] {
+    while (!go.load()) std::this_thread::yield();
+    for (int i = 0; i < kRounds; ++i) p.sendLoad(paths[i & 1]);
+  });
+  std::thread reader([&] {
+    while (!go.load()) std::this_thread::yield();
+    for (int i = 0; i < kRounds; ++i) {
+      MockStream s;
+      if (p.comp->getState(&s) != kResultOk) { ++unreadable; continue; }
+      PluginState st; Reader r{s.data};
+      if (!FairyTapes::TheStripper::readState(r, st)) ++unreadable;
+      else if (!st.modelPath.empty() && st.modelPath != paths[0] && st.modelPath != paths[1]) ++torn;
+    }
+  });
+  go = true;
+  writer.join();
+  reader.join();
+  CHECK(torn.load() == 0 && unreadable.load() == 0);
+  MockStream s; CHECK(p.comp->getState(&s) == kResultOk);
+  PluginState last; Reader r{s.data};
+  CHECK(FairyTapes::TheStripper::readState(r, last) && last.modelPath == paths[(kRounds - 1) & 1]);   // the last one asked for
+  p.close();
+}
 } // namespace
 
 int main() {
@@ -352,6 +387,7 @@ int main() {
   test_controller_state_keeps_seed_and_tape();
   test_controller_gate_threshold_text();
   test_nam_keeps_the_channels_apart();
+  test_model_path_vs_get_state();
   std::printf(g_failed ? "Model message module tests FAILED\n" : "Model message module tests OK\n");
   return g_failed ? 1 : 0;
 }

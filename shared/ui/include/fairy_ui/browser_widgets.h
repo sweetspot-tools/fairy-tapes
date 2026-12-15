@@ -1,4 +1,4 @@
-// The Stripper GUI: small code-drawn widgets of the model popup (push button, scrolling list).
+// Small code-drawn widgets of the model popup (push button, scrolling list).
 #pragma once
 
 #include "vstgui/lib/cview.h"
@@ -7,12 +7,12 @@
 #include <string>
 #include <vector>
 
-namespace FairyTapes::TheStripper::Ui {
+namespace FairyTapes::Ui {
 
-// Grey rack push button with dark lettering.
-class PushButton : public VSTGUI::CView {
+// Grey rack push button with dark lettering (the model popup's own look; not the back panel's PushButton).
+class BrowserButton : public VSTGUI::CView {
 public:
-  PushButton(const VSTGUI::CRect& size, std::string text);
+  BrowserButton(const VSTGUI::CRect& size, std::string text);
   void setText(std::string text);
   void setEnabled(bool enabled);
   bool isEnabled() const { return enabled_; }
@@ -20,7 +20,7 @@ public:
 
   void draw(VSTGUI::CDrawContext* context) override;
   VSTGUI::CMouseEventResult onMouseDown(VSTGUI::CPoint& where, const VSTGUI::CButtonState& buttons) override;
-  CLASS_METHODS_NOCOPY(PushButton, VSTGUI::CView)
+  CLASS_METHODS_NOCOPY(BrowserButton, VSTGUI::CView)
 
 private:
   std::string text_;
@@ -62,4 +62,4 @@ private:
   std::string empty_;
 };
 
-} // namespace FairyTapes::TheStripper::Ui
+} // namespace FairyTapes::Ui

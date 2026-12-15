@@ -1,9 +1,10 @@
-// The Stripper GUI: the model picker popup. Layout from src/the-stripper/docs/mockups/stripper_model_browser.html.
-#include "ui/model_browser.h"
+// Model picker popup. Layout from src/the-stripper/docs/mockups/stripper_model_browser.html.
+#include "fairy_ui/model_browser.h"
 
-#include "ui/browser_widgets.h"
-#include "preferences.h"
+#include "fairy_ui/browser_widgets.h"
 #include "fairy_ui/draw_util.h"
+#include "fairy_ui/model_scan.h"
+#include "fairy_ui/user_dirs.h"
 
 #include "vstgui/lib/cdrawcontext.h"
 #include "vstgui/lib/cfileselector.h"
@@ -12,26 +13,11 @@
 #include "vstgui/lib/controls/ctextedit.h"
 
 #include <cstdlib>
-#include <mutex>
-#include <thread>
 
-namespace FairyTapes::TheStripper::Ui {
+namespace FairyTapes::Ui {
 
-using FairyTapes::Ui::drawTitledBox;
-using FairyTapes::Ui::kAmber;
-using FairyTapes::Ui::kDimWhite;
-using FairyTapes::Ui::kPanelBlack;
-using FairyTapes::Ui::kWhite;
 
 using namespace VSTGUI;
-
-// Shared with the scan thread so the view can go away while a scan is still running.
-struct ScanState {
-  std::mutex mutex;
-  std::vector<ModelEntry> result;
-  bool done = false;
-  bool cancelled = false;
-};
 
 namespace {
 
@@ -40,9 +26,7 @@ constexpr CColor kPopupEdge(0x2c, 0x2c, 0x2f);
 constexpr CColor kFieldBack(0x05, 0x05, 0x05);
 constexpr CColor kFieldLine(0x58, 0x58, 0x5c);
 
-// The model folders are a user preference (spec 6): read from the preferences file on first use, saved on every change.
-// Until the user touches the list, the picker proposes the existing ones of a short list. Shared by every editor
-// instance of the process.
+// Until the user touches the list, the picker proposes the existing ones of a short list.
 std::vector<std::string> defaultFolders() {
   std::vector<std::string> out;
   const std::string home = userHome();
@@ -54,23 +38,6 @@ std::vector<std::string> defaultFolders() {
     }
   }
   return out;
-}
-
-std::vector<std::string>& sharedFolders() {
-  static std::vector<std::string> folders = [] {
-    const Preferences prefs = loadPreferences(preferencesPath("TheStripper"));
-    return prefs.modelFoldersConfigured ? prefs.modelFolders : defaultFolders();
-  }();
-  return folders;
-}
-
-void saveSharedFolders(const std::vector<std::string>& folders) {
-  sharedFolders() = folders;
-  const auto file = preferencesPath("TheStripper");
-  Preferences prefs = loadPreferences(file);   // keep the other preferences as they are
-  prefs.modelFoldersConfigured = true;
-  prefs.modelFolders = folders;
-  savePreferences(file, prefs);
 }
 
 std::string sizeText(std::uint64_t bytes) {
@@ -86,17 +53,17 @@ constexpr double kFoldersX = 20, kFoldersW = 230, kModelsX = 264, kModelsW = 476
 
 } // namespace
 
-ModelBrowser::ModelBrowser(const CRect& frameSize, std::string loadedPath)
-: CViewContainer(frameSize), loadedPath_(std::move(loadedPath)), folders_(sharedFolders()) {
+ModelBrowser::ModelBrowser(const CRect& frameSize, std::string loadedPath, ModelFolderStore store)
+: CViewContainer(frameSize), loadedPath_(std::move(loadedPath)), store_(std::move(store)), scan_(std::make_unique<ModelScan>()) {
+  std::optional<std::vector<std::string>> saved;
+  if (store_.load) saved = store_.load();
+  folders_ = saved ? std::move(*saved) : defaultFolders();
   build();
   rescan();
 }
 
 ModelBrowser::~ModelBrowser() {
-  if (scan_) {
-    std::lock_guard<std::mutex> lock(scan_->mutex);
-    scan_->cancelled = true;
-  }
+  scan_->stop();   // cancels the scan and waits for its thread (it stops at the next directory entry)
 }
 
 CRect ModelBrowser::popup() const {
@@ -105,17 +72,21 @@ CRect ModelBrowser::popup() const {
   return CRect(x, y, x + kPopupWidth, y + kPopupHeight);
 }
 
+void ModelBrowser::saveFolders() {
+  if (store_.save) store_.save(folders_);
+}
+
 void ModelBrowser::build() {
   const CRect p = popup();
   auto at = [&](double x, double y, double w, double h) { return CRect(p.left + x, p.top + y, p.left + x + w, p.top + y + h); };
 
-  auto* noModel = new PushButton(at(kPopupWidth - 20 - 26 - 8 - 96, 20, 96, 24), "NO MODEL");
+  auto* noModel = new BrowserButton(at(kPopupWidth - 20 - 26 - 8 - 96, 20, 96, 24), "NO MODEL");
   noModel->onClick = [this] {
     if (onLoad) onLoad({});
     if (onClose) onClose();
   };
   addView(noModel);
-  auto* close = new PushButton(at(kPopupWidth - 20 - 26, 21, 26, 22), "X");
+  auto* close = new BrowserButton(at(kPopupWidth - 20 - 26, 21, 26, 22), "X");
   close->onClick = [this] { if (onClose) onClose(); };
   addView(close);
 
@@ -128,14 +99,14 @@ void ModelBrowser::build() {
   };
   addView(folderList_);
   const double btnY = kBoxTop + 16 + 218 + 8;
-  auto* add = new PushButton(at(kFoldersX + 10, btnY, 56, 22), "+ ADD");
+  auto* add = new BrowserButton(at(kFoldersX + 10, btnY, 56, 22), "+ ADD");
   add->onClick = [this] { addFolder(); };
   addView(add);
-  removeButton_ = new PushButton(at(kFoldersX + 72, btnY, 74, 22), "REMOVE");
+  removeButton_ = new BrowserButton(at(kFoldersX + 72, btnY, 74, 22), "REMOVE");
   removeButton_->onClick = [this] { removeFolder(); };
   removeButton_->setEnabled(false);
   addView(removeButton_);
-  auto* rescanButton = new PushButton(at(kFoldersX + 152, btnY, 28, 22), "R");
+  auto* rescanButton = new BrowserButton(at(kFoldersX + 152, btnY, 28, 22), "R");
   rescanButton->onClick = [this] { rescan(); };
   addView(rescanButton);
 
@@ -155,10 +126,10 @@ void ModelBrowser::build() {
   addView(modelList_);
 
   // Footer
-  auto* cancel = new PushButton(at(kPopupWidth - 20 - 84 - 10 - 84, kPopupHeight - 46, 84, 28), "CANCEL");
+  auto* cancel = new BrowserButton(at(kPopupWidth - 20 - 84 - 10 - 84, kPopupHeight - 46, 84, 28), "CANCEL");
   cancel->onClick = [this] { if (onClose) onClose(); };
   addView(cancel);
-  loadButton_ = new PushButton(at(kPopupWidth - 20 - 84, kPopupHeight - 46, 84, 28), "LOAD");
+  loadButton_ = new BrowserButton(at(kPopupWidth - 20 - 84, kPopupHeight - 46, 84, 28), "LOAD");
   loadButton_->onClick = [this] { loadSelected(); };
   loadButton_->setEnabled(false);
   addView(loadButton_);
@@ -211,29 +182,17 @@ void ModelBrowser::valueChanged(CControl* control) {
 }
 
 void ModelBrowser::rescan() {
-  if (scan_) {
-    std::lock_guard<std::mutex> lock(scan_->mutex);
-    scan_->cancelled = true;
-  }
-  auto state = std::make_shared<ScanState>();
-  scan_ = state;
   scanning_ = true;
   status_ = "Scanning...";
   invalid();
-  const std::vector<std::string> folders = folders_;
-  std::thread([state, folders] {
-    std::vector<ModelEntry> found = scanFolders(folders);
-    std::lock_guard<std::mutex> lock(state->mutex);
-    if (!state->cancelled) state->result = std::move(found);
-    state->done = true;
-  }).detach();
+  scan_->start(folders_);   // a scan still running is cancelled and waited for first
 }
 
 void ModelBrowser::poll() {
-  if (!scanning_ || !scan_) return;
-  std::lock_guard<std::mutex> lock(scan_->mutex);
-  if (!scan_->done) return;
-  all_ = std::move(scan_->result);
+  if (!scanning_) return;
+  auto found = scan_->take();
+  if (!found) return;
+  all_ = std::move(*found);
   scanning_ = false;
   applyFilter();
 }
@@ -299,7 +258,7 @@ void ModelBrowser::addFolder() {
       const std::string folder = dir;
       if (std::find(folders_.begin(), folders_.end(), folder) == folders_.end()) {
         folders_.push_back(folder);
-        saveSharedFolders(folders_);
+        saveFolders();
         rescan();
       }
     }
@@ -310,9 +269,9 @@ void ModelBrowser::addFolder() {
 void ModelBrowser::removeFolder() {
   if (folderIndex_ <= 0 || folderIndex_ > static_cast<int>(folders_.size())) return;
   folders_.erase(folders_.begin() + (folderIndex_ - 1));
-  saveSharedFolders(folders_);
+  saveFolders();
   folderIndex_ = 0;
   rescan();
 }
 
-} // namespace FairyTapes::TheStripper::Ui
+} // namespace FairyTapes::Ui

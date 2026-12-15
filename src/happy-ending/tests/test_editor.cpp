@@ -2318,7 +2318,7 @@ void test_values_in_tape_font_with_normalized_digits() {
   ASSERT_TRUE(!text.empty());
   for (char c : text) ASSERT_TRUE(std::isdigit(static_cast<unsigned char>(c)));   // digits only: the ink is the digit height
   const int cx = static_cast<int>(knobCentre(low).x), baseline = static_cast<int>(knobCentre(low).y + low.capRadius + kKnobValueBaselineBelowCap);
-  auto inkOf = [&](VSTGUI::CBitmap* bmp) { return bmp ? amberInk(pixelsOf(bmp), cx - 30, cx + 30, baseline - 16, baseline + 8) : Ink{}; };
+  auto inkOf = [&](VSTGUI::CBitmap* bmp) { return bmp ? amberInk(pixelsOf(bmp), cx - 30, cx + 30, baseline - 13, baseline + 8) : Ink{}; };
   auto ink = [&]() {
     auto bmp = drawOffscreen(EditorTest::silkView(ed));
     return inkOf(bmp);
@@ -2346,6 +2346,8 @@ void test_values_in_tape_font_with_normalized_digits() {
     const Ink h = ink();
     const Ink o = oracle(tapeFontIdOf(f));
     ASSERT_TRUE(h.pixels > 10 && o.pixels > 10);
+    if (h.pixels != o.pixels || h.top != o.top || h.bottom != o.bottom)
+      std::fprintf(stderr, "  ink editor %d (%d..%d), kit %d (%d..%d)\n", h.pixels, h.top, h.bottom, o.pixels, o.top, o.bottom);
     ASSERT_TRUE(h.pixels == o.pixels && h.top == o.top && h.bottom == o.bottom);   // the kit at the normalized size
     ASSERT_TRUE(h.height() >= want - 1.5 && h.height() <= want + 2.5);             // and that is the standard digit height x 1.3
     seen.push_back(h.pixels);

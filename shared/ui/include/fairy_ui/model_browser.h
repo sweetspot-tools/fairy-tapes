@@ -1,8 +1,10 @@
-// The Stripper GUI: the model picker popup (spec 3.1, LOCAL tab) as a modal overlay inside the editor frame.
-// The folder scan runs on a worker thread; the editor calls poll() from its UI timer to pick up the result.
+// Model picker popup (LOCAL tab) as a modal overlay inside the editor frame. Shared by the plug-ins that load NAM models.
+// The folder scan runs on a worker thread (ModelScan, fairy_ui/model_scan.h); the editor calls poll() from its UI timer to
+// pick up the result. The browser owns that thread: a rescan and the destructor cancel it and wait for it (it stops at the
+// next directory entry), so no scan outlives the browser and the host may unload the module once the editor is closed.
 #pragma once
 
-#include "ui/model_source.h"
+#include "fairy_ui/model_source.h"
 
 #include "vstgui/lib/controls/cbuttons.h"
 #include "vstgui/lib/controls/icontrollistener.h"
@@ -10,6 +12,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,11 +20,18 @@ namespace VSTGUI {
 class CTextEdit;
 }
 
-namespace FairyTapes::TheStripper::Ui {
+namespace FairyTapes::Ui {
 
-class PushButton;
+// Where the user's model folders live (each plug-in keeps them in its own preferences). `load` returns std::nullopt
+// when the user never touched the list: the browser then proposes the existing ones of a short default list.
+struct ModelFolderStore {
+  std::function<std::optional<std::vector<std::string>>()> load;
+  std::function<void(const std::vector<std::string>&)> save;
+};
+
+class BrowserButton;
 class ListBox;
-struct ScanState;
+class ModelScan;
 
 class ModelBrowser : public VSTGUI::CViewContainer, public VSTGUI::IControlListener {
 public:
@@ -29,7 +39,7 @@ public:
   static constexpr int kPopupHeight = 430;
 
   // `frameSize`: the overlay covers it and centres the popup. `loadedPath`: path of the model now loaded (green dot).
-  ModelBrowser(const VSTGUI::CRect& frameSize, std::string loadedPath);
+  ModelBrowser(const VSTGUI::CRect& frameSize, std::string loadedPath, ModelFolderStore store);
 
   std::function<void(const std::string& path)> onLoad;   // LOAD (path) or NO MODEL (empty path)
   std::function<void()> onClose;                         // CANCEL, X or after a load: the editor removes the view
@@ -50,6 +60,7 @@ private:
   void rescan();
   void applyFilter();
   void refreshFolders();
+  void saveFolders();
   void addFolder();
   void removeFolder();
   void selectModel(int index);
@@ -57,6 +68,7 @@ private:
   VSTGUI::CRect popup() const;   // popup rectangle in view coordinates
 
   std::string loadedPath_;
+  ModelFolderStore store_;
   std::vector<std::string> folders_;
   std::vector<ModelEntry> all_, shown_;
   int folderIndex_ = 0;   // 0 = all folders, i > 0 = folders_[i - 1]
@@ -67,9 +79,9 @@ private:
   ListBox* folderList_ = nullptr;
   ListBox* modelList_ = nullptr;
   VSTGUI::CTextEdit* search_ = nullptr;
-  PushButton* loadButton_ = nullptr;
-  PushButton* removeButton_ = nullptr;
-  std::shared_ptr<ScanState> scan_;
+  BrowserButton* loadButton_ = nullptr;
+  BrowserButton* removeButton_ = nullptr;
+  std::unique_ptr<ModelScan> scan_;
 };
 
-} // namespace FairyTapes::TheStripper::Ui
+} // namespace FairyTapes::Ui

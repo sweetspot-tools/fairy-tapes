@@ -147,9 +147,9 @@ add_test(NAME hotline_ui_tests COMMAND hotline_ui_tests)
 if(UNIX AND NOT APPLE)
   add_executable(hotline_editor_tests
     tests/test_editor.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    $<TARGET_OBJECTS:test_sdk_memorystream>
+    $<TARGET_OBJECTS:test_sdk_moduleinit>
+    $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
     src/devices.cpp
     src/engine.cpp
@@ -168,8 +168,8 @@ endif()
 # Developer tool: draws the editor offscreen into a PNG (no host needed). Not built by default.
 add_executable(hotline_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+  $<TARGET_OBJECTS:test_sdk_moduleinit>
+  $<TARGET_OBJECTS:test_sdk_pluginfactory>
   src/controller.cpp
   src/devices.cpp
   src/engine.cpp
@@ -187,12 +187,9 @@ target_link_libraries(hotline_render PRIVATE sdk pluginterfaces fairy_ui fairy_u
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
-if(NOT WIN32)
-  if(APPLE)
-    set(HOTLINE_MODULE_PATH "${SUITE_DIST_DIR}/Hotline.vst3/Contents/MacOS/Hotline")
-  else()
-    set(HOTLINE_MODULE_PATH "${SUITE_DIST_DIR}/Hotline.vst3/Contents/x86_64-linux/Hotline.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(HOTLINE_MODULE_PATH "${SUITE_DIST_DIR}/Hotline.vst3/Contents/x86_64-linux/Hotline.so")
   add_executable(hotline_factory_test tests/test_factory.cpp)
   target_include_directories(hotline_factory_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(hotline_factory_test PRIVATE HOTLINE_MODULE="${HOTLINE_MODULE_PATH}")
@@ -203,11 +200,11 @@ if(NOT WIN32)
   # State v2 (seed, screw angles, tape texts) and the Decor messages on the real module, with the SDK's minimal host
   # classes (IHostApplication, IMessage); skipped when the module is absent.
   add_executable(hotline_state_module_test tests/test_state_module.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>
+    $<TARGET_OBJECTS:test_sdk_hostclasses>
+    $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+    $<TARGET_OBJECTS:test_sdk_stringconvert>
+    $<TARGET_OBJECTS:test_sdk_commonstringconvert>
     src/devices.cpp src/engine.cpp)
   target_include_directories(hotline_state_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(hotline_state_module_test PRIVATE HOTLINE_MODULE="${HOTLINE_MODULE_PATH}")
@@ -220,7 +217,7 @@ if(NOT WIN32)
   # blocks, mono bus, tail/latency, silence when not prepared, no allocation. Exports operator new so the module binds to
   # the test's allocation counter. Skipped when the module is absent.
   add_executable(hotline_processor_test tests/test_processor.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp)
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>)
   target_include_directories(hotline_processor_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(hotline_processor_test PRIVATE HOTLINE_MODULE="${HOTLINE_MODULE_PATH}")
   target_link_libraries(hotline_processor_test PRIVATE pluginterfaces ${CMAKE_DL_LIBS})

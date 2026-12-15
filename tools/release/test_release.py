@@ -132,3 +132,55 @@ def test_licence_list_points_at_real_files():
         pytest.skip("build submodules not checked out")
     for src in r.LICENCE_FILES.values():
         assert (REPO / src).is_file(), src
+
+
+def doggystyle_bundle(tmp_path, with_fonts=True):
+    """A Doggystyle.vst3 as the build writes it into dist/: module, grain tile, and (unless left out) the tape fonts."""
+    bundle = tmp_path / "Doggystyle.vst3"
+    (bundle / "Contents" / "x86_64-linux").mkdir(parents=True)
+    (bundle / "Contents" / "x86_64-linux" / "Doggystyle.so").write_text("bin")
+    res = bundle / "Contents" / "Resources"
+    res.mkdir()
+    (res / "panel_grain.png").write_text("png")
+    if with_fonts:
+        for name in r.BUNDLE_RESOURCES:
+            (res / name).write_text(name)
+    return bundle
+
+
+def test_doggystyle_resolves_to_its_release_asset():
+    """The real tree: the bundle name, the version of project() and version.h and the asset name the site builds buttons from."""
+    version = r.cmake_version(REPO, "doggystyle")
+    info = r.plugin_info(REPO, "doggystyle", version)
+    assert info["bundle"] == "Doggystyle" and info["title"] == "Doggystyle"
+    assert r.asset_name(info["bundle"], version, "linux") == f"Doggystyle-{version}-linux.zip"
+    assert r.parse_tag(f"doggystyle-v{version}") == ("doggystyle", version)
+
+
+def test_pack_accepts_the_doggystyle_bundle_with_fonts_and_licences(tmp_path):
+    if not (REPO / "vendors" / "vst3sdk" / "LICENSE.txt").exists():
+        pytest.skip("build submodules not checked out")
+    out = tmp_path / "Doggystyle-0.1.0-linux.zip"
+    r.pack(REPO, doggystyle_bundle(tmp_path), out)   # the repo's real licence list
+    with zipfile.ZipFile(out) as z:
+        names = set(z.namelist())
+    assert "Doggystyle.vst3/Contents/x86_64-linux/Doggystyle.so" in names
+    assert {f"Doggystyle.vst3/Contents/Resources/{n}" for n in r.BUNDLE_RESOURCES} <= names
+    assert {"LICENSE", "THIRD_PARTY.md"} <= names
+    # every component Doggystyle credits ships its licence text: VST3 SDK, VSTGUI, NAM core, AudioDSPTools, Eigen, the fonts
+    for lic in ("VST3SDK-MIT", "VSTGUI-BSD-3-Clause", "NeuralAmpModelerCore-MIT", "AudioDSPTools-MIT", "Eigen-MPL-2.0",
+                "Zeyada-OFL-1.1", "RockSalt-Apache-2.0", "HomemadeApple-Apache-2.0"):
+        assert f"LICENSES/{lic}.txt" in names, lic
+
+
+def test_pack_refuses_the_doggystyle_bundle_without_fonts_or_licences(tmp_path):
+    (tmp_path / "LICENSE").write_text("GPL")
+    (tmp_path / "bare").mkdir()
+    (tmp_path / "full").mkdir()
+    with pytest.raises(r.ReleaseError, match="tape_zeyada.glyphs"):
+        r.pack(tmp_path, doggystyle_bundle(tmp_path / "bare", with_fonts=False), tmp_path / "Doggystyle-0.1.0-linux.zip",
+               {"LICENSE": "LICENSE"})
+    # fonts present but the licence list points at texts that are not there
+    with pytest.raises(r.ReleaseError, match="licence texts missing"):
+        r.pack(tmp_path, doggystyle_bundle(tmp_path / "full"), tmp_path / "Doggystyle-0.1.0-linux.zip",
+               {"LICENSE": "LICENSE", "LICENSES/Eigen-MPL-2.0.txt": "nowhere/COPYING.MPL2"})

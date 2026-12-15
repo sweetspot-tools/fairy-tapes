@@ -5,22 +5,41 @@
 
 #include "params.h"
 #include "chain.h"
+#include "display.h"
 #include "model_config.h"
+#include "messages.h"
 #include "state.h"
 #include "dsp/detector_hp.h"
 #include "dsp/slap_comp.h"
 #include "dsp/thump_comp.h"
 #include "dsp/parallel_comp.h"
+#include <iterator>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <map>
+#include <new>
 #include <string>
 #include <tuple>
 #include <vector>
+
+// Counts heap allocations while g_countAllocs is set.
+static std::atomic<bool> g_countAllocs{false};
+static std::atomic<int> g_allocs{0};
+void* operator new(std::size_t n) {
+  if (g_countAllocs) ++g_allocs;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -566,61 +585,348 @@ void test_readModelConfig_missing_file() {
 
 // ---- state ----
 
-struct MemStream {
-  std::vector<unsigned char> buf;
-  std::size_t pos = 0;
-  bool writeInt32(std::int32_t v) { put(&v, sizeof v); return true; }
-  bool writeDouble(double v) { put(&v, sizeof v); return true; }
-  long long writeRaw(const void* p, std::int32_t n) { put(p, static_cast<std::size_t>(n)); return n; }
-  bool readInt32(std::int32_t& v) { return take(&v, sizeof v); }
-  bool readDouble(double& v) { return take(&v, sizeof v); }
-  long long readRaw(void* p, std::int32_t n) { return take(p, static_cast<std::size_t>(n)) ? n : 0; }
-  void put(const void* p, std::size_t n) { const auto* c = static_cast<const unsigned char*>(p); buf.insert(buf.end(), c, c + n); }
-  bool take(void* p, std::size_t n) { if (pos + n > buf.size()) return false; std::memcpy(p, buf.data() + pos, n); pos += n; return true; }
-};
+using Bytes = std::vector<std::uint8_t>;
 
-void test_state_roundtrip() {
-  PluginState in;
-  for (int i = 0; i < kNumParams; ++i) in.params[i] = (i + 1) / 20.0;
-  in.modelPath = "/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC/amp.nam";   // non-ASCII UTF-8
-  MemStream s;
-  ASSERT_TRUE(writeState(s, in));
-  ASSERT_TRUE(s.buf.size() == 4 + kNumParams * 8 + 4 + in.modelPath.size());
+// A v1 blob built by hand (what the plug-in saved before the editor): version, parameters, path length + path.
+Bytes v1Bytes(const double* p, const std::string& path = {}) {
+  Bytes out;
+  detail::putLE(out, 1u, 4);
+  for (int i = 0; i < kNumParams; ++i) {
+    std::uint64_t bits;
+    std::memcpy(&bits, &p[i], sizeof bits);
+    detail::putLE(out, bits, 8);
+  }
+  detail::putLE(out, static_cast<std::uint32_t>(path.size()), 4);
+  out.insert(out.end(), path.begin(), path.end());
+  return out;
+}
+
+PluginState sampleState() {
+  PluginState s;
+  defaultState(s);
+  for (int i = 0; i < kNumParams; ++i) s.params[i] = (i + 1) / 20.0;
+  s.modelPath = "/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC/amp.nam";   // non-ASCII UTF-8
+  s.decor.seed = 0xCAFEBABEu;
+  s.decor.screwAngles[0] = 12.5f;
+  s.decor.screwAngles[3] = 359.f;
+  s.decor.tapeTexts = {"SLAP", "thump 2"};
+  s.decor.behaviour.recallMode = 1;
+  s.decor.recall.valid = true;
+  for (int i = 0; i < kNumParams; ++i) s.decor.recall.values[i] = 1.0 - (i + 1) / 20.0;
+  return s;
+}
+
+void test_state_v1_loads_with_default_decor() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kMix] = 0.3;
+  const Bytes v1 = v1Bytes(p, "amp.nam");
   PluginState out;
-  ASSERT_TRUE(readState(s, out));
+  defaultState(out);
+  ASSERT_TRUE(deserializeState(v1.data(), v1.size(), out));
+  ASSERT_TRUE(out.params[kMix] == 0.3);
+  ASSERT_TRUE(out.modelPath == "amp.nam");
+  ASSERT_TRUE(out.decor.seed == 0);
+  for (float a : out.decor.screwAngles) ASSERT_TRUE(a == 0.f);
+  ASSERT_TRUE(out.decor.tapeTexts.empty());
+  ASSERT_TRUE(out.decor.behaviour.recallMode == 0);
+  ASSERT_TRUE(!out.decor.recall.valid);
+  // v1 without model, and a non-finite parameter that takes its default.
+  p[kInput] = std::nan("");
+  const Bytes v1b = v1Bytes(p);
+  ASSERT_TRUE(deserializeState(v1b.data(), v1b.size(), out));
+  ASSERT_TRUE(out.modelPath.empty() && out.params[kInput] == kDefaultInput);
+}
+
+void test_state_v2_roundtrip() {
+  const PluginState in = sampleState();
+  Bytes b;
+  serializeState(in, b);
+  ASSERT_TRUE(b.size() <= kMaxStateBytes);
+  PluginState out;
+  defaultState(out);
+  ASSERT_TRUE(deserializeState(b.data(), b.size(), out));
   for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(out.params[i] == in.params[i]);
   ASSERT_TRUE(out.modelPath == in.modelPath);
+  ASSERT_TRUE(out.decor.seed == in.decor.seed);
+  for (int i = 0; i < kNumScrews; ++i) ASSERT_TRUE(out.decor.screwAngles[i] == in.decor.screwAngles[i]);
+  ASSERT_TRUE(out.decor.tapeTexts == in.decor.tapeTexts);
+  ASSERT_TRUE(out.decor.behaviour.recallMode == 1);
+  ASSERT_TRUE(out.decor.recall.valid);
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(out.decor.recall.values[i] == in.decor.recall.values[i]);
+  // The prefix is the v1 layout with version 2.
+  ASSERT_TRUE(detail::getLE(b.data(), 4) == 2);
+  ASSERT_TRUE(detail::getLE(b.data() + 4 + 8 * kNumParams, 4) == in.modelPath.size());
 }
 
-void test_state_unknown_version_rejected() {
-  for (std::int32_t version : {0, kStateVersion + 1, -1}) {
-    MemStream s;
-    s.writeInt32(version);
-    for (int i = 0; i < kNumParams; ++i) s.writeDouble(0.5);
-    s.writeInt32(0);
-    PluginState out;
-    ASSERT_TRUE(!readState(s, out));
-  }
-}
-
-void test_state_truncated_or_corrupt_rejected() {
-  PluginState in;
-  fillDefaultParams(in.params);
-  in.modelPath = "amp.nam";
-  MemStream full;
-  ASSERT_TRUE(writeState(full, in));
-  for (std::size_t len : {std::size_t(2), std::size_t(20), full.buf.size() - 1}) {
-    MemStream s;
-    s.buf.assign(full.buf.begin(), full.buf.begin() + static_cast<std::ptrdiff_t>(len));
-    PluginState out;
-    ASSERT_TRUE(!readState(s, out));
-  }
-  MemStream huge;
-  huge.writeInt32(kStateVersion);
-  for (int i = 0; i < kNumParams; ++i) huge.writeDouble(0.5);
-  huge.writeInt32(1 << 30);
+void test_state_rejects_bad_recall_flag() {
+  PluginState in = sampleState();
+  Bytes b;
+  serializeState(in, b);
+  // The flag sits after the model path, the decor head, the texts and the mode.
+  std::size_t pos = 4 + 8 * kNumParams + 4 + in.modelPath.size() + 4 + 16 + 4;
+  for (const auto& t : in.decor.tapeTexts) pos += 4 + t.size();
+  pos += 4;   // mode
+  ASSERT_TRUE(detail::getLE(b.data() + pos, 4) == 1);
   PluginState out;
-  ASSERT_TRUE(!readState(huge, out));
+  defaultState(out);
+  for (std::uint32_t flag : {2u, 0xFFFFFFFFu}) {
+    Bytes bad = b;
+    for (int k = 0; k < 4; ++k) bad[pos + k] = static_cast<std::uint8_t>(flag >> (8 * k));
+    ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out));
+  }
+  Bytes zero = b;
+  for (int k = 0; k < 4; ++k) zero[pos + k] = 0;
+  ASSERT_TRUE(deserializeState(zero.data(), zero.size(), out));
+  ASSERT_TRUE(!out.decor.recall.valid && out.decor.recall.values[0] == 0.0);
+}
+
+void test_state_rejects_truncated() {
+  const PluginState in = sampleState();
+  Bytes full;
+  serializeState(in, full);
+  PluginState out;
+  defaultState(out);
+  out.params[kMix] = 0.123;
+  for (std::size_t len = 0; len < full.size(); ++len) {
+    ASSERT_TRUE(!deserializeState(full.data(), len, out));   // every cut v2 blob is refused
+  }
+  ASSERT_TRUE(out.params[kMix] == 0.123);   // untouched
+  ASSERT_TRUE(!deserializeState(nullptr, 10, out));
+  // Unknown versions and an oversized model path.
+  for (std::uint32_t version : {0u, 3u, 0xFFFFFFFFu}) {
+    Bytes bad = full;
+    for (int k = 0; k < 4; ++k) bad[k] = static_cast<std::uint8_t>(version >> (8 * k));
+    ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out));
+  }
+  double p[kNumParams];
+  fillDefaultParams(p);
+  Bytes huge = v1Bytes(p);
+  huge.resize(huge.size() - 4);
+  detail::putLE(huge, static_cast<std::uint32_t>(kMaxModelPathBytes) + 1, 4);
+  huge.insert(huge.end(), static_cast<std::size_t>(kMaxModelPathBytes) + 1, 'a');
+  ASSERT_TRUE(!deserializeState(huge.data(), huge.size(), out));
+  // A path of exactly the limit is accepted; a longer one is not saved.
+  PluginState longPath = in;
+  longPath.modelPath.assign(static_cast<std::size_t>(kMaxModelPathBytes) + 1, 'a');
+  Bytes lb;
+  serializeState(longPath, lb);
+  ASSERT_TRUE(deserializeState(lb.data(), lb.size(), out) && out.modelPath.empty());
+  longPath.modelPath.assign(static_cast<std::size_t>(kMaxModelPathBytes), 'a');
+  serializeState(longPath, lb);
+  ASSERT_TRUE(lb.size() <= kMaxStateBytes);
+  ASSERT_TRUE(deserializeState(lb.data(), lb.size(), out) && out.modelPath.size() == static_cast<std::size_t>(kMaxModelPathBytes));
+}
+
+void test_state_sanitizes_angles_and_texts() {
+  PluginState in = sampleState();
+  in.decor.screwAngles[0] = 400.f;
+  in.decor.screwAngles[1] = -90.f;
+  in.decor.screwAngles[2] = std::numeric_limits<float>::infinity();
+  in.decor.screwAngles[3] = std::nanf("");
+  in.decor.tapeTexts = {"  a very long tape text indeed  ", "caf\xC3\xA9", "ok", "", "e", "f", "g", "h"};
+  in.decor.behaviour.recallMode = 7;
+  in.decor.recall.values[2] = std::nan("");
+  in.decor.recall.values[3] = 5.0;
+  Bytes b;
+  serializeState(in, b);   // sanitized on write ...
+  PluginState out;
+  defaultState(out);
+  ASSERT_TRUE(deserializeState(b.data(), b.size(), out));
+  ASSERT_TRUE(out.decor.screwAngles[0] == 40.f && out.decor.screwAngles[1] == 270.f);
+  ASSERT_TRUE(out.decor.screwAngles[2] == 0.f && out.decor.screwAngles[3] == 0.f);
+  ASSERT_TRUE(out.decor.tapeTexts.size() == static_cast<std::size_t>(kMaxTapeTexts));
+  for (const auto& t : out.decor.tapeTexts) {
+    ASSERT_TRUE(t.size() <= static_cast<std::size_t>(kMaxTapeChars));
+    for (char c : t) ASSERT_TRUE(c >= 0x20 && c <= 0x7E);
+  }
+  ASSERT_TRUE(out.decor.tapeTexts[0] == "a very long ta");
+  ASSERT_TRUE(out.decor.behaviour.recallMode == 0);
+  ASSERT_TRUE(out.decor.recall.values[2] == out.params[2] && out.decor.recall.values[3] == 1.0);
+  // ... and on read: hand-made bytes with an out-of-range angle and a text of non-ASCII bytes.
+  Decor d;
+  d.screwAngles[0] = 725.f;
+  d.tapeTexts = {"x"};
+  std::vector<std::uint8_t> raw;
+  serializeDecor(d, raw);
+  const float huge = 1e30f;   // the first angle (float32 LE), finite but far out of range
+  std::memcpy(&raw[4], &huge, sizeof huge);
+  Decor back;
+  ASSERT_TRUE(deserializeDecor(raw.data(), raw.size(), back));
+  ASSERT_TRUE(std::isfinite(back.screwAngles[0]) && back.screwAngles[0] >= 0.f && back.screwAngles[0] < 360.f);
+}
+
+void test_ensure_seed_never_zero() {
+  Decor d;
+  ASSERT_TRUE(ensureSeed(d, [] { return 0u; }));
+  ASSERT_TRUE(d.seed != 0);
+  const std::uint32_t kept = d.seed;
+  ASSERT_TRUE(!ensureSeed(d, [] { return 5u; }) && d.seed == kept);
+  for (int i = 0; i < 50; ++i) {
+    Decor f;
+    ASSERT_TRUE(ensureSeed(f) && f.seed != 0);
+    ASSERT_TRUE(newRandomSeed() != 0);
+  }
+}
+
+// A message with the surface the real IMessage has (setMessageID/getMessageID/getAttributes with setBinary/getBinary).
+struct FakeMessage {
+  struct Attrs {
+    std::string name;
+    Bytes blob;
+    bool has = false;
+    int setBinary(const char* id, const void* data, unsigned size) {
+      name = id;
+      blob.assign(static_cast<const std::uint8_t*>(data), static_cast<const std::uint8_t*>(data) + size);
+      has = true;
+      return 0;
+    }
+    int getBinary(const char* id, const void*& data, unsigned& size) {
+      if (!has || name != id) return 1;
+      data = blob.data();
+      size = static_cast<unsigned>(blob.size());
+      return 0;
+    }
+  } attrs;
+  std::string id;
+  void setMessageID(const char* s) { id = s; }
+  const char* getMessageID() { return id.c_str(); }
+  Attrs* getAttributes() { return &attrs; }
+};
+
+// A message with several attributes, as the model messages need (state, name, error, gpu).
+struct MapMessage {
+  struct Attrs {
+    std::map<std::string, Bytes> bins;
+    int setBinary(const char* id, const void* data, unsigned size) {
+      bins[id].assign(static_cast<const std::uint8_t*>(data), static_cast<const std::uint8_t*>(data) + size);
+      return 0;
+    }
+    int getBinary(const char* id, const void*& data, unsigned& size) {
+      const auto it = bins.find(id);
+      if (it == bins.end()) return 1;
+      data = it->second.data();
+      size = static_cast<unsigned>(it->second.size());
+      return 0;
+    }
+  } attrs;
+  std::string id;
+  void setMessageID(const char* s) { id = s; }
+  const char* getMessageID() { return id.c_str(); }
+  Attrs* getAttributes() { return &attrs; }
+};
+
+void test_load_message_roundtrip_non_ascii_and_oversize_rejected() {
+  ASSERT_TRUE(std::string(kMsgLoadModel) == "LoadModel" && kMaxMessageString == 4096);
+  const std::string path = "/home/u/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC \xF0\x9F\x8E\xB8/amp.nam";
+  MapMessage m;
+  encodeLoadMessage(&m, path);
+  ASSERT_TRUE(m.id == kMsgLoadModel);
+  std::string out = "x";
+  ASSERT_TRUE(decodeLoadMessage(&m, out) && out == path);
+  MapMessage empty;
+  encodeLoadMessage(&empty, "");   // empty = unload
+  out = "x";
+  ASSERT_TRUE(decodeLoadMessage(&empty, out) && out.empty());
+  MapMessage max;
+  encodeLoadMessage(&max, std::string(kMaxMessageString, 'a'));
+  ASSERT_TRUE(decodeLoadMessage(&max, out) && out.size() == kMaxMessageString);
+  MapMessage big;
+  encodeLoadMessage(&big, std::string(kMaxMessageString + 1, 'a'));
+  out = "untouched";
+  ASSERT_TRUE(!decodeLoadMessage(&big, out) && out == "untouched");
+  MapMessage other;
+  other.id = "Other";
+  other.attrs.setBinary("path", "a", 1);
+  ASSERT_TRUE(!decodeLoadMessage(&other, out));
+  MapMessage none;
+  none.id = kMsgLoadModel;   // no "path" attribute
+  ASSERT_TRUE(!decodeLoadMessage(&none, out));
+  ASSERT_TRUE(!decodeLoadMessage(static_cast<MapMessage*>(nullptr), out));
+}
+
+void test_status_message_roundtrip() {
+  ASSERT_TRUE(std::string(kMsgModelStatus) == "ModelStatus");
+  ModelStatus out;
+  MapMessage a;
+  encodeStatusMessage(&a, ModelStatus{2, "Amp \xC3\xA8.nam", "", true});
+  ASSERT_TRUE(a.id == kMsgModelStatus && decodeStatusMessage(&a, out));
+  ASSERT_TRUE(out.state == 2 && out.name == "Amp \xC3\xA8.nam" && out.error.empty() && out.gpu);
+  MapMessage f;
+  encodeStatusMessage(&f, ModelStatus{3, "", "File not found", false});
+  out.gpu = true;
+  ASSERT_TRUE(decodeStatusMessage(&f, out));
+  ASSERT_TRUE(out.state == 3 && out.name.empty() && out.error == "File not found" && !out.gpu);
+  MapMessage old;   // a sender without the gpu flag means CPU
+  old.id = kMsgModelStatus;
+  old.attrs.setBinary("state", "1", 1);
+  old.attrs.setBinary("name", "", 0);
+  old.attrs.setBinary("error", "", 0);
+  out.gpu = true;
+  ASSERT_TRUE(decodeStatusMessage(&old, out) && out.state == 1 && !out.gpu);
+  MapMessage bad = old;
+  bad.attrs.setBinary("state", "4", 1);
+  ASSERT_TRUE(!decodeStatusMessage(&bad, out));
+  bad.attrs.setBinary("state", "22", 2);
+  ASSERT_TRUE(!decodeStatusMessage(&bad, out));
+  MapMessage other;
+  other.id = "Nope";
+  ASSERT_TRUE(!decodeStatusMessage(&other, out));
+  MapMessage none;
+  none.id = kMsgModelStatus;
+  ASSERT_TRUE(!decodeStatusMessage(&none, out));
+  MapMessage longErr;
+  encodeStatusMessage(&longErr, ModelStatus{3, "", std::string(kMaxMessageString + 1, 'e'), false});
+  ASSERT_TRUE(decodeStatusMessage(&longErr, out) && out.error.size() == kMaxMessageString);   // cut, not lost
+  MapMessage hugeErr = longErr;   // a hostile sender: over the limit on the wire
+  hugeErr.attrs.setBinary("error", std::string(kMaxMessageString + 1, 'e').data(), kMaxMessageString + 1);
+  out.state = 0;
+  ASSERT_TRUE(!decodeStatusMessage(&hugeErr, out) && out.state == 0);
+}
+
+void test_decor_message_roundtrip_and_oversize_rejected() {
+  const Decor in = sampleState().decor;
+  FakeMessage m;
+  encodeDecorMessage(&m, in);
+  ASSERT_TRUE(m.id == kMsgDecor && std::string(kMsgDecor) == "Decor");
+  Decor out;
+  ASSERT_TRUE(decodeDecorMessage(&m, out));
+  ASSERT_TRUE(out.seed == in.seed && out.tapeTexts == in.tapeTexts && out.recall.valid);
+  ASSERT_TRUE(out.screwAngles[0] == 12.5f && out.behaviour.recallMode == 1);
+  // Another message, a missing attribute, an oversized or a truncated blob.
+  FakeMessage other = m;
+  other.id = "Other";
+  Decor untouched;
+  untouched.seed = 77;
+  ASSERT_TRUE(!decodeDecorMessage(&other, untouched) && untouched.seed == 77);
+  FakeMessage none;
+  none.id = kMsgDecor;
+  ASSERT_TRUE(!decodeDecorMessage(&none, untouched));
+  FakeMessage big = m;
+  big.attrs.blob.assign(kMaxStateBytes + 1, 0);
+  ASSERT_TRUE(!decodeDecorMessage(&big, untouched) && untouched.seed == 77);
+  FakeMessage cut = m;
+  cut.attrs.blob.resize(cut.attrs.blob.size() - 1);
+  ASSERT_TRUE(!decodeDecorMessage(&cut, untouched) && untouched.seed == 77);
+  ASSERT_TRUE(!decodeDecorMessage(static_cast<FakeMessage*>(nullptr), untouched));
+}
+
+void test_apply_recall_on_load_auto_marks_loaded_values() {
+  PluginState s = sampleState();
+  s.decor.behaviour.recallMode = 0;   // Auto: the loaded values become the marks
+  applyRecallOnLoad(s);
+  ASSERT_TRUE(s.decor.recall.valid);
+  for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(s.decor.recall.values[i] == s.params[i]);
+  PluginState m = sampleState();
+  m.decor.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  const auto saved = m.decor.recall.values;
+  applyRecallOnLoad(m);
+  ASSERT_TRUE(m.decor.recall.valid && m.decor.recall.values == saved);
+  PluginState none;   // Manual without marks: still none
+  defaultState(none);
+  none.decor.behaviour.recallMode = 1;
+  applyRecallOnLoad(none);
+  ASSERT_TRUE(!none.decor.recall.valid);
 }
 
 // ---- chain ----
@@ -724,6 +1030,140 @@ void test_chain_survives_non_finite_and_absurd_input() {
   ASSERT_TRUE(rms(run(c, sine(200.0, -12.0, 1.0)), static_cast<std::size_t>(kSr / 2)) > 0.01);
 }
 
+// ---- gain reduction readout: must not change the sound ----
+
+/// FNV-1a over the bit patterns of the samples.
+/// The signal of the two checks below: noise at -12 dBFS RMS plus clicks, 2 s.
+std::vector<float> readoutSignal() {
+  auto in = pinkNoise(-12.0, 2.0);
+  const auto hits = clicks(-6.0, 2.0);
+  for (std::size_t i = 0; i < in.size(); ++i) in[i] += hits[i];
+  return in;
+}
+
+void fillReadoutParams(double* p) {
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 0.8;
+}
+
+// Samples of the output recorded before the reduction readout existed. A tolerance, not a hash: compilers and processors
+// (FMA, vectorisation) differ in the last bits.
+void test_output_matches_recorded_golden() {
+  double p[kNumParams];
+  fillReadoutParams(p);
+  Chain c;
+  const auto out = run(prepared(c, p), readoutSignal());
+  constexpr float kExpected[] = {
+      -0.629291713f, 0.228549868f,  0.319887280f,  -0.069946229f, -0.149846524f, -0.132598996f, -0.397533715f,
+      0.059482537f,  0.045664735f,  0.291861564f,  -0.404662043f, 0.022021579f,  0.111072317f,  0.170195609f,
+      0.101987988f,  -0.208639815f, -0.258144766f, -0.238912582f, -0.145516470f, 0.244233489f};
+  ASSERT_TRUE(out.size() == 96000u);
+  for (std::size_t i = 0; i < std::size(kExpected); ++i) ASSERT_TRUE(std::fabs(out[i * 4801 + 100] - kExpected[i]) < 1e-4f);
+}
+
+void test_output_unchanged_by_reduction_readout() {
+  double p[kNumParams];
+  fillReadoutParams(p);
+  const auto in = readoutSignal();
+  Chain plain, read;
+  prepared(plain, p);
+  prepared(read, p);
+  std::vector<float> a = in, ar = in, b = in, br = in;
+  double readSum = 0.0;   // the readout must have something to read, or the test would be vacuous
+  for (std::size_t off = 0; off < a.size(); off += kBlock) {
+    const int n = static_cast<int>(std::min<std::size_t>(kBlock, a.size() - off));
+    plain.process(a.data() + off, ar.data() + off, n);
+    read.process(b.data() + off, br.data() + off, n);
+    const BranchReduction red = read.takeReductionDb();
+    readSum += static_cast<double>(red.slapDb) + static_cast<double>(red.thumpDb);
+  }
+  ASSERT_TRUE(readSum > 0.0);
+  ASSERT_TRUE(std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+  ASSERT_TRUE(std::memcmp(ar.data(), br.data(), ar.size() * sizeof(float)) == 0);
+}
+
+double reductionOf(double amount, BranchReduction* out = nullptr) {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = amount;
+  Chain c;
+  run(prepared(c, p), pinkNoise(-12.0, 2.0));
+  const BranchReduction r = c.takeReductionDb();
+  if (out) *out = r;
+  return r.slapDb + r.thumpDb;
+}
+
+void test_reduction_zero_on_silence() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  Chain c;
+  run(prepared(c, p), std::vector<float>(static_cast<std::size_t>(kSr), 0.0f));
+  const BranchReduction r = c.takeReductionDb();
+  ASSERT_TRUE(r.slapDb == 0.0f && r.thumpDb == 0.0f);
+}
+
+void test_reduction_grows_with_amount() {
+  BranchReduction low, high;
+  reductionOf(0.2, &low);
+  reductionOf(0.8, &high);
+  ASSERT_TRUE(low.slapDb >= 0.0f && low.thumpDb >= 0.0f);
+  ASSERT_TRUE(high.slapDb > low.slapDb);
+  ASSERT_TRUE(high.thumpDb > low.thumpDb);
+}
+
+void test_reduction_taken_once() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 0.8;
+  Chain c;
+  run(prepared(c, p), pinkNoise(-12.0, 1.0));
+  const BranchReduction first = c.takeReductionDb();
+  ASSERT_TRUE(first.slapDb > 0.0f && first.thumpDb > 0.0f);
+  const BranchReduction second = c.takeReductionDb();
+  ASSERT_TRUE(second.slapDb == 0.0f && second.thumpDb == 0.0f);
+}
+
+void test_reduction_finite_on_nan_input() {
+  const std::vector<float> nan(1024, std::nanf(""));
+  SlapComp slap;
+  slap.prepare(kSr);
+  slap.setParams(0.8f, 2, 0.1f, 80.0f);
+  ThumpComp thump;
+  thump.prepare(kSr);
+  thump.setParams(0.8f, 13.0f, 180.0f);
+  run(slap, nan);
+  run(thump, nan);
+  const float s = slap.takeMaxReductionDb(), t = thump.takeMaxReductionDb();
+  ASSERT_TRUE(std::isfinite(s) && s >= 0.0f);
+  ASSERT_TRUE(std::isfinite(t) && t >= 0.0f);
+  double p[kNumParams];
+  fillDefaultParams(p);
+  Chain c;
+  run(prepared(c, p), nan);
+  const BranchReduction r = c.takeReductionDb();
+  ASSERT_TRUE(std::isfinite(r.slapDb) && r.slapDb >= 0.0f);
+  ASSERT_TRUE(std::isfinite(r.thumpDb) && r.thumpDb >= 0.0f);
+}
+
+void test_reduction_zero_and_one_sample_blocks() {
+  double p[kNumParams];
+  fillDefaultParams(p);
+  p[kSlapAmount] = p[kThumpAmount] = 1.0;
+  Chain c;
+  prepared(c, p);
+  c.process(nullptr, nullptr, 0);
+  BranchReduction r = c.takeReductionDb();
+  ASSERT_TRUE(r.slapDb == 0.0f && r.thumpDb == 0.0f);
+  for (int i = 0; i < 2000; ++i) {
+    float l = 0.5f * static_cast<float>(std::sin(kTwoPi * 100.0 * i / kSr)), rr = l;
+    c.process(&l, &rr, 1);
+  }
+  r = c.takeReductionDb();
+  ASSERT_TRUE(std::isfinite(r.slapDb) && r.slapDb >= 0.0f);
+  ASSERT_TRUE(std::isfinite(r.thumpDb) && r.thumpDb >= 0.0f);
+  ASSERT_TRUE(r.slapDb > 0.0f && r.thumpDb > 0.0f);
+}
+
 /// Largest sample-to-sample step when `param` jumps from `from` to `to` in the middle of a 1 kHz tone, relative to the
 /// largest step of the two settled signals.
 double stepRatio(int param, double from, double to) {
@@ -762,6 +1202,109 @@ void test_parameter_jumps_do_not_click() {
       std::fprintf(stderr, "  param %d %.1f -> %.1f: step ratio %.2f\n", j.param, j.from, j.to, ratio);
     ASSERT_TRUE(ratio < 1.3);
   }
+}
+
+
+// --- Display parameters ---------------------------------------------------------------------------------------------
+
+void test_display_ids_after_params() {
+  ASSERT_TRUE(kMeterBase == 1000);
+  ASSERT_TRUE(kMeterBase > static_cast<Steinberg::Vst::ParamID>(kNumParams));
+  ASSERT_TRUE(kMeterInL == kMeterBase && kClearClips + 1 == kNumDisplayIDs);
+  ASSERT_TRUE(kReductionSlap == kMeterInL + 4 && kClipIn == kReductionThump + 1 && kClipOut == kClipIn + 1);
+  ASSERT_TRUE(kClearClips == kClipOut + 1);
+}
+
+void test_meter_norm_roundtrip() {
+  ASSERT_NEAR(meterNormFromDb(kMeterMinDb), 0.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(kMeterMaxDb), 1.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(-200.0), 0.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(40.0), 1.0, 1e-12);
+  ASSERT_NEAR(meterNormFromDb(std::nan("")), 0.0, 1e-12);
+  ASSERT_NEAR(meterDbFromNorm(std::nan("")), kMeterMinDb, 1e-12);
+  for (double db = -60.0; db <= 6.0; db += 3.0)
+    ASSERT_NEAR(meterDbFromNorm(meterNormFromDb(db)), db, 1e-9);
+}
+
+void test_reduction_norm_endpoints() {
+  ASSERT_NEAR(reductionNormFromDb(0.0), 0.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(24.0), 1.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(12.0), 0.5, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(100.0), 1.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(-3.0), 0.0, 1e-12);
+  ASSERT_NEAR(reductionNormFromDb(std::nan("")), 0.0, 1e-12);
+  ASSERT_NEAR(reductionDbFromNorm(1.0), 24.0, 1e-12);
+  ASSERT_NEAR(reductionDbFromNorm(0.25), 6.0, 1e-12);
+  ASSERT_NEAR(reductionDbFromNorm(std::nan("")), 0.0, 1e-12);
+}
+
+void test_rate_limiter_every_16ms() {
+  DisplayRateLimiter lim;
+  lim.prepare(48000.0);
+  int writes = 0, first = -1;
+  for (int b = 0; b < 120; ++b)
+    if (lim.advance(64)) {
+      if (first < 0) first = b;
+      ++writes;
+    }
+  ASSERT_TRUE(first == 0);
+  ASSERT_TRUE(writes == 10);   // blocks 0, 12, 24 ... 108
+  ASSERT_TRUE(!lim.advance(0));
+  ASSERT_TRUE(!lim.advance(-5));
+}
+
+void test_accumulator_max_and_clear() {
+  DisplayAccumulator acc;
+  const DisplayValues idle = acc.take();
+  ASSERT_TRUE(idle.inPeakDb[0] <= -100.f && idle.outPeakDb[1] <= -100.f);
+  ASSERT_TRUE(idle.slapReductionDb == 0.f && idle.thumpReductionDb == 0.f && !idle.clipIn && !idle.clipOut);
+
+  DisplayValues a{{-20.f, -30.f}, {-10.f, -40.f}, 3.f, 1.f, false, true};
+  DisplayValues b{{-25.f, -6.f}, {-12.f, -2.f}, 2.f, 5.f, true, false};
+  acc.add(a);
+  acc.add(b);
+  DisplayValues r = acc.take();
+  ASSERT_NEAR(r.inPeakDb[0], -20.f, 1e-6);
+  ASSERT_NEAR(r.inPeakDb[1], -6.f, 1e-6);
+  ASSERT_NEAR(r.outPeakDb[0], -10.f, 1e-6);
+  ASSERT_NEAR(r.outPeakDb[1], -2.f, 1e-6);
+  ASSERT_NEAR(r.slapReductionDb, 3.f, 1e-6);
+  ASSERT_NEAR(r.thumpReductionDb, 5.f, 1e-6);
+  ASSERT_TRUE(r.clipIn && r.clipOut);
+  r = acc.take();   // take() starts over for peaks and reductions; the clip flags stay until clearClips()
+  ASSERT_TRUE(r.inPeakDb[0] <= -100.f && r.slapReductionDb == 0.f);
+  ASSERT_TRUE(r.clipIn && r.clipOut);
+  r = acc.take();
+  ASSERT_TRUE(r.clipIn && r.clipOut);   // still, however many writes follow
+  acc.clearClips();
+  r = acc.take();
+  ASSERT_TRUE(!r.clipIn && !r.clipOut);
+  acc.add(b);   // a clip after the clear shows again
+  r = acc.take();
+  ASSERT_TRUE(r.clipIn && !r.clipOut);
+
+  acc.clearClips();
+  acc.add(a);
+  acc.add(b);
+  acc.clearClips();
+  r = acc.take();
+  ASSERT_TRUE(!r.clipIn && !r.clipOut);
+  ASSERT_NEAR(r.inPeakDb[0], -20.f, 1e-6);   // peaks and reductions survive a clip clear
+  ASSERT_NEAR(r.slapReductionDb, 3.f, 1e-6);
+}
+
+void test_accumulator_no_allocation() {
+  DisplayAccumulator acc;
+  const DisplayValues v{{-20.f, -30.f}, {-10.f, -40.f}, 3.f, 1.f, true, true};
+  g_allocs = 0;
+  g_countAllocs = true;
+  for (int i = 0; i < 100; ++i) {
+    acc.add(v);
+    acc.take();
+    acc.clearClips();
+  }
+  g_countAllocs = false;
+  ASSERT_TRUE(g_allocs == 0);
 }
 
 } // namespace
@@ -808,15 +1351,35 @@ int main() {
   RUN_TEST(test_readModelConfig_missing_key);
   RUN_TEST(test_readModelConfig_malformed_json);
   RUN_TEST(test_readModelConfig_missing_file);
-  RUN_TEST(test_state_roundtrip);
-  RUN_TEST(test_state_unknown_version_rejected);
-  RUN_TEST(test_state_truncated_or_corrupt_rejected);
+  RUN_TEST(test_state_v1_loads_with_default_decor);
+  RUN_TEST(test_state_v2_roundtrip);
+  RUN_TEST(test_state_rejects_bad_recall_flag);
+  RUN_TEST(test_state_rejects_truncated);
+  RUN_TEST(test_state_sanitizes_angles_and_texts);
+  RUN_TEST(test_ensure_seed_never_zero);
+  RUN_TEST(test_decor_message_roundtrip_and_oversize_rejected);
+  RUN_TEST(test_load_message_roundtrip_non_ascii_and_oversize_rejected);
+  RUN_TEST(test_status_message_roundtrip);
+  RUN_TEST(test_apply_recall_on_load_auto_marks_loaded_values);
   RUN_TEST(test_params_to_parallel_params_mapping);
   RUN_TEST(test_chain_nam_bypassed_is_transparent);
   RUN_TEST(test_chain_runs_the_loaded_model_only_when_nam_is_on);
   RUN_TEST(test_chain_gains_and_bypass);
   RUN_TEST(test_parameter_jumps_do_not_click);
   RUN_TEST(test_chain_survives_non_finite_and_absurd_input);
+  RUN_TEST(test_output_matches_recorded_golden);
+  RUN_TEST(test_output_unchanged_by_reduction_readout);
+  RUN_TEST(test_reduction_zero_on_silence);
+  RUN_TEST(test_reduction_grows_with_amount);
+  RUN_TEST(test_reduction_taken_once);
+  RUN_TEST(test_reduction_finite_on_nan_input);
+  RUN_TEST(test_reduction_zero_and_one_sample_blocks);
+  RUN_TEST(test_display_ids_after_params);
+  RUN_TEST(test_meter_norm_roundtrip);
+  RUN_TEST(test_reduction_norm_endpoints);
+  RUN_TEST(test_rate_limiter_every_16ms);
+  RUN_TEST(test_accumulator_max_and_clear);
+  RUN_TEST(test_accumulator_no_allocation);
 
   std::printf("%d tests, %d failed\n", g_run, g_failed);
   return g_failed ? 1 : 0;

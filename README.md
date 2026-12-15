@@ -21,11 +21,12 @@ their licences: [THIRD_PARTY.md](THIRD_PARTY.md).
 | <img src="src/hotline/docs/images/panel.png" width="240" alt="Hotline"> | [Hotline](src/hotline/) | vocals, intros, any track | Makes the sound come out of a megaphone, phone, walkie-talkie, AM radio, station PA or cheap speaker. One Morph knob goes from clean to device. | Done; manual check in hosts pending |
 | <img src="src/deep-throat/docs/images/panel.png" width="240" alt="Deep Throat"> | [Deep Throat](src/deep-throat/) | vocals: speech, singing, screams | Vocal channel strip with three modes: level rider, breath reduction, corrective EQ, de-esser, compressor and tone. | DSP and editor done; manual check in hosts pending |
 | <img src="src/happy-ending/docs/images/panel.png" width="240" alt="Happy Ending"> | [Happy Ending](src/happy-ending/) | the master bus | Mastering chain: fine EQ, vibe EQ, glue compressor, clipper, limiter and final loudness, with LUFS metering and a fixed ceiling. | Audio engine and editor done; by-ear tuning and host check pending |
-|  | [Doggystyle](src/doggystyle/) | drum groups, bass and guitar groups | Aggressive parallel compression with two opposite characters. | DSP done, no editor yet; host and by-ear checks pending |
+| <img src="src/doggystyle/docs/images/panel.png" width="240" alt="Doggystyle"> | [Doggystyle](src/doggystyle/) | drum groups, bass and guitar groups | Aggressive parallel compression with two opposite characters, plus an optional NAM stage with the model chosen on the panel. | DSP and editor done; host and by-ear checks pending |
 
-Each README (Doggystyle has no panel yet) has a picture of the panel, the signal flow diagram (the ROUTING page of the panel), the controls and the
+Each README has a picture of the panel, the signal flow diagram (the ROUTING page of the panel), the controls and the
 build commands. The pictures are rendered from the HTML previews by
-[docs/mockups/render_previews.js](docs/mockups/render_previews.js).
+[docs/mockups/render_previews.js](docs/mockups/render_previews.js); Doggystyle's come from the editor itself, drawn offscreen by
+its `doggystyle_render` tool.
 
 ## Download
 
@@ -154,7 +155,8 @@ The naming rule and the packing live in [tools/release/release.py](tools/release
 - **`build/`** and **`dist/`**: build output, not in the repository (gitignored).
 
 The panel and signal flow images in each README are rendered from the HTML previews by
-[docs/mockups/render_previews.js](docs/mockups/render_previews.js).
+[docs/mockups/render_previews.js](docs/mockups/render_previews.js); Doggystyle's come from the editor itself, drawn offscreen by
+its `doggystyle_render` tool.
 
 ## Branches
 

@@ -10,6 +10,11 @@ on:
   pull_request:
     branches: [master]
 
+# A new push to the same branch or pull request cancels the run it replaces.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -24,6 +29,13 @@ jobs:
             runner: macos-latest
 
     runs-on: ${{ matrix.runner }}
+
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      # CMake reads these; the Visual Studio generator on Windows ignores them.
+      CMAKE_C_COMPILER_LAUNCHER: ${{ matrix.os != 'windows-latest' && 'ccache' || '' }}
+      CMAKE_CXX_COMPILER_LAUNCHER: ${{ matrix.os != 'windows-latest' && 'ccache' || '' }}
 
     steps:
       - name: Checkout
@@ -42,25 +54,54 @@ jobs:
             libxcb1-dev libxcb-util-dev libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libx11-xcb-dev libwayland-dev wayland-protocols \
-            libglib2.0-dev libgtkmm-3.0-dev libsqlite3-dev libexpat1-dev
+            libglib2.0-dev libgtkmm-3.0-dev libsqlite3-dev libexpat1-dev \
+            xvfb ccache
+
+      - name: Install ccache (macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install ccache
+
+      - name: Compiler cache
+        if: matrix.os != 'windows-latest'
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
 
       - name: Configure and build (Linux)
         if: matrix.os == 'ubuntu-24.04'
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release
+          cmake --build build --config Release --parallel 3
 
       - name: Configure and build (Windows)
         if: matrix.os == 'windows-latest'
         run: |
           cmake -B build -A x64
-          cmake --build build --config Release
+          cmake --build build --config Release --parallel 3
 
       - name: Configure and build (macOS)
         if: matrix.os == 'macos-latest'
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release
+          cmake --build build --config Release --parallel 3
+
+      # The release workflow publishes only commits of master whose Build run is green: these tests are that gate.
+      # The render smoke tests are left out: their developer tools are not built by default (CTest reports "Not Run").
+      - name: Test (Linux, under a virtual X server for the editor tests)
+        if: matrix.os == 'ubuntu-24.04'
+        run: xvfb-run -a ctest --test-dir build --output-on-failure -E '_render_smoke$'
+
+      - name: Test (Windows, macOS)
+        if: matrix.os != 'ubuntu-24.04'
+        run: ctest --test-dir build -C Release --output-on-failure -E '_render_smoke$'
+
+      - name: Test the release tools
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          pip install --break-system-packages pytest
+          python3 -m pytest -q tools/release
 
       - name: Upload artifacts (Linux)
         if: matrix.os == 'ubuntu-24.04' && success()

@@ -90,6 +90,8 @@ void ThumpComp::process(float* left, float* right, int numSamples) {
     fastDb_ = flushTiny(target + fastCoeff * (fastDb_ - target));
     slowDb_ = flushTiny(target + slowCoeff * (slowDb_ - target));
     const float reductionDb = kFastShare * fastDb_ + (1.0f - kFastShare) * slowDb_;
+    if (std::isfinite(reductionDb))
+      maxReductionDb_ = std::max(maxReductionDb_, reductionDb);
 
     const float gain = dbToGain(makeupDb_ - reductionDb);
     const float l = tube_.processSample(inL * gain, 0) / tubeGain_;

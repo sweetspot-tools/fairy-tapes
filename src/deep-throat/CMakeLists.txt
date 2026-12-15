@@ -163,9 +163,9 @@ if(UNIX AND NOT APPLE)
   # the EditorTest friend, offscreen drawing. Built like the render tool (SDK module init and factory, no plugin entry).
   add_executable(deep_throat_editor_tests
     tests/test_editor.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    $<TARGET_OBJECTS:test_sdk_memorystream>
+    $<TARGET_OBJECTS:test_sdk_moduleinit>
+    $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
     ${DEEP_THROAT_EDITOR_SOURCES}
   )
@@ -179,8 +179,8 @@ endif()
 #   cmake --build <build> --target deep_throat_render -j2
 add_executable(deep_throat_render EXCLUDE_FROM_ALL
   tools/render_editor.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/moduleinit.cpp
-  ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+  $<TARGET_OBJECTS:test_sdk_moduleinit>
+  $<TARGET_OBJECTS:test_sdk_pluginfactory>
   src/controller.cpp
   ${DEEP_THROAT_EDITOR_SOURCES}
 )
@@ -196,12 +196,9 @@ set_tests_properties(deep_throat_render_smoke PROPERTIES SKIP_REGULAR_EXPRESSION
 
 # Module/factory lifecycle smoke test: dlopens the built bundle from dist/ (exit 77 = skipped
 # when the plugin has not been built). Links only the pluginterfaces IIDs, not the plugin.
-if(NOT WIN32)
-  if(APPLE)
-    set(DEEP_THROAT_MODULE_PATH "${SUITE_DIST_DIR}/DeepThroat.vst3/Contents/MacOS/DeepThroat")
-  else()
-    set(DEEP_THROAT_MODULE_PATH "${SUITE_DIST_DIR}/DeepThroat.vst3/Contents/x86_64-linux/DeepThroat.so")
-  endif()
+# Linux only: these load the module through its Linux entry points (ModuleEntry); macOS exports bundleEntry instead.
+if(UNIX AND NOT APPLE)
+  set(DEEP_THROAT_MODULE_PATH "${SUITE_DIST_DIR}/DeepThroat.vst3/Contents/x86_64-linux/DeepThroat.so")
   # Also compiles the pure engine to compare the plugin's mono output with Engine's mono path.
   add_executable(deep_throat_factory_test tests/test_factory.cpp ${DEEP_THROAT_DSP_SOURCES})
   target_include_directories(deep_throat_factory_test PRIVATE ${VST3_SDK_PATH}
@@ -215,11 +212,11 @@ if(NOT WIN32)
   # State v2 (seed, screw angles, tape texts) and the Decor messages on the real module, with the SDK's minimal host
   # classes (IHostApplication, IMessage); skipped when the module is absent.
   add_executable(deep_throat_state_module_test tests/test_state_module.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp)
+    $<TARGET_OBJECTS:test_sdk_vstinitiids>
+    $<TARGET_OBJECTS:test_sdk_hostclasses>
+    $<TARGET_OBJECTS:test_sdk_pluginterfacesupport>
+    $<TARGET_OBJECTS:test_sdk_stringconvert>
+    $<TARGET_OBJECTS:test_sdk_commonstringconvert>)
   target_include_directories(deep_throat_state_module_test PRIVATE ${VST3_SDK_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_definitions(deep_throat_state_module_test PRIVATE
     DEEP_THROAT_MODULE="${DEEP_THROAT_MODULE_PATH}")

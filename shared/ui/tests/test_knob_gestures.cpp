@@ -15,6 +15,15 @@
 #include "vstgui/lib/cviewcontainer.h"
 #include "vstgui/lib/events.h"
 
+#ifdef _WIN32
+#define NOMINMAX
+#include <objbase.h>
+// The Windows headers define these as macros; this test uses near() and `small` as names.
+#undef near
+#undef far
+#undef small
+#endif
+
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -423,6 +432,26 @@ void test_wheel_not_on_buttons() {
   CHECK(!f.consumed && c->selectedIndex() == 0 && log.calls.empty());
 }
 
+// The faces of a lit choice: Rack::kLitFaceHeight (20) unless the plug-in asks for another height; the pitch is the view's
+// (one cell per row), so a 14 px face centred in a 16 px cell. A bad height keeps the default. Clicks still pick by cell.
+void test_lit_choice_face_height() {
+  auto def = owned(new RackLitChoice(CRect(10, 0, 54, 80), nullptr, 1, {"A", "B", "C", "D", "E"}, 1, 44));
+  CHECK(def->faceRect(0).getHeight() == Rack::kLitFaceHeight && def->faceRect(0).getWidth() == 44);
+  CHECK(def->faceRect(1).getCenter().y == 24 && def->faceRect(0).left == 10);
+  auto small = owned(new RackLitChoice(CRect(10, 0, 54, 80), nullptr, 1, {"A", "B", "C", "D", "E"}, 1, 44, nullptr, 14));
+  for (int i = 0; i < 5; ++i) {
+    CHECK(small->faceRect(i).getHeight() == 14 && small->faceRect(i).getWidth() == 44);
+    CHECK(small->faceRect(i).getCenter().y == 8 + 16 * i);
+  }
+  auto bad = owned(new RackLitChoice(CRect(0, 0, 44, 80), nullptr, 1, {"A", "B"}, 1, 44, nullptr, std::nan("")));
+  CHECK(bad->faceRect(0).getHeight() == Rack::kLitFaceHeight);
+  auto tiny = owned(new RackLitChoice(CRect(0, 0, 44, 80), nullptr, 1, {"A", "B"}, 1, 44, nullptr, 2));
+  CHECK(tiny->faceRect(0).getHeight() == Rack::kLitFaceHeight);
+  CPoint p(30, 8 + 16 * 3);
+  small->onMouseDown(p, CButtonState(kLButton));
+  CHECK(small->selectedIndex() == 3);
+}
+
 void test_center_offset_ignores_non_finite() {
   auto k = owned(new RackKnob(CRect(0, 0, 76, 96), nullptr, 1, 34));
   k->setCenterOffsetY(38);
@@ -434,8 +463,12 @@ void test_center_offset_ignores_non_finite() {
 } // namespace
 
 int main() {
+#ifdef _WIN32
+  CoInitialize(nullptr);   // VSTGUI's bitmaps need COM (WIC): a host has it, a frame would call OleInitialize
+#endif
   VSTGUI::init(nullptr);   // platform factory, for the offscreen drawing test
   test_cycle_steps_and_wraps();
+  test_lit_choice_face_height();
   test_default_center_offset_is_unchanged();
   test_custom_center_offset_moves_everything();
   test_plain_analog_knob_center_offset();
@@ -455,6 +488,8 @@ int main() {
   test_wheel_through_container();
   test_wheel_ignored_while_text_field_has_focus();
   test_wheel_not_on_buttons();
+  // As a plug-in's module exit does: left to static destructors, Windows releases VSTGUI's bitmap cache after it is gone.
+  VSTGUI::exit();
   if (g_failed) { std::fprintf(stderr, "FAILED (%d)\n", g_failed); return 1; }
   std::puts("All knob gesture tests passed");
   return 0;

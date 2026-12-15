@@ -407,3 +407,14 @@ Decisione del 2026-10-24 (spec §11, voce "Drive: NAM → TAPE"). Preview approv
 ### Correzione (2026-12-10): crash su campioni non finiti
 
 - [x] Un NaN dall'host (ingresso o sidechain) mandava in segfault i compressori Opto, FET e Bus: `std::clamp` lascia passare il NaN, che diventava un indice fuori dalle tabelle di trasformatore e valvola. Test nel modulo vero (`test_non_finite_input_does_not_crash_or_stick`, visto andare in segfault), poi: tabelle protette in `shared/hardware_emulation`; NaN e infiniti diventano silenzio all'ingresso e sul sidechain, per non restare nei filtri. Sotto Bypass il segnale passa invariato. 20 test CTest di Stripper, `nam_drive` e Doggystyle verdi.
+
+### Nota (2026-12-12): browser dei modelli in `shared/ui`
+
+- [x] Il browser dei modelli NAM (`model_source.h`, `browser_widgets.*`, `model_browser.*`, namespace `FairyTapes::Ui`) è stato spostato in `shared/ui` dietro `ModelFolderStore`, per riusarlo in Doggystyle; The Stripper passa uno store basato sul suo `TheStripper.prefs` (`modelFolders`). Il pulsante del popup si chiama `BrowserButton` (esiste già un `PushButton` nel retro, con un altro disegno). Il test `model_source` è ora `fairy_ui_model_source_tests`; `userHome*` sta in `fairy_ui/user_dirs.h` e `preferences.h` lo riesporta. Nessun cambio di comportamento.
+
+### Note (2026-12-12): thread della scansione, poi `modelPath_`
+
+Due correzioni separate, in due commit (la prima in `shared/ui`, la seconda nel processor):
+
+- [x] Thread della scansione (commit `da62e0f`): il browser dei modelli (`shared/ui`) non stacca più il thread della scansione: `ModelScan` lo annulla a ogni voce e lo aspetta alla chiusura del browser, così nessun thread resta nel modulo dopo la chiusura dell'editor (spec dell'editor di Doggystyle §12). Poi (fix round 1): una scansione che lancia un'eccezione o un thread che non parte danno una scansione vuota.
+- [x] `modelPath_` (commit `7324e5d`): `modelPath_` e `requestedPath_` del processor protetti da `modelMutex_`: `requestModel` (messaggio, `setState`) e `getState` possono arrivare da thread diversi; `process()` non li legge e resta senza lock (spec §6). Test di stress `test_model_path_vs_get_state` (modulo vero, due thread, probabilistico); prova con ThreadSanitizer in un harness fuori dal repo: 3 data race prima, 0 dopo.

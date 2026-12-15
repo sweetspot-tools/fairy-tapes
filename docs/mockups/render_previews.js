@@ -16,6 +16,7 @@ const PREVIEWS = {
   'hotline': 'src/hotline/docs/mockups/hotline_rack.html',
   'deep-throat': 'src/deep-throat/docs/mockups/deep_throat_rack.html',
   'happy-ending': 'src/happy-ending/docs/mockups/happy_ending_rack.html',
+  'doggystyle': 'src/doggystyle/docs/mockups/doggystyle_rack.html',
 };
 const WEAR_KEYS = ['st_wear', 'pt_wear', 'dt_wear', 'he_wear'];
 const WIDTH = 1600;        // routing diagrams

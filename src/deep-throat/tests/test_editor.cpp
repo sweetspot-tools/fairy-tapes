@@ -2147,14 +2147,15 @@ void test_modes_tab_follows_mode() {
     ASSERT_TRUE(bmp != nullptr);
     int counts[3];
     for (int j = 0; j < 3; ++j) counts[j] = modesYellowPixels(bmp, j);
-    if (counts[i] < 200 || counts[(i + 1) % 3] != 0 || counts[(i + 2) % 3] != 0)
-      std::fprintf(stderr, "  mode %d: yellow pixels %d %d %d\n", i, counts[0], counts[1], counts[2]);
-    ASSERT_TRUE(counts[i] >= 200 && counts[(i + 1) % 3] == 0 && counts[(i + 2) % 3] == 0);
+    // Subpixel antialiasing (Ubuntu's default) leaves a few yellowish fringes on the white columns: compare, do not expect 0.
+    const bool only = counts[(i + 1) % 3] * 10 < counts[i] && counts[(i + 2) % 3] * 10 < counts[i];
+    if (counts[i] < 200 || !only) std::fprintf(stderr, "  mode %d: yellow pixels %d %d %d\n", i, counts[0], counts[1], counts[2]);
+    ASSERT_TRUE(counts[i] >= 200 && only);
   }
   // the other tabs have no yellow there
   back->setTab(kTabCredits);
   auto credits = drawOffscreen(back);
-  ASSERT_TRUE(credits != nullptr && modesYellowPixels(credits, 0) == 0);
+  ASSERT_TRUE(credits != nullptr && modesYellowPixels(credits, 0) < 100);   // fringes only, a yellow column is ~1000
   back->setVisible(false);
   EditorTest::destroy(ed, root);
 }

@@ -29,6 +29,43 @@ enum ParamID : Steinberg::Vst::ParamID {
   kNumParams
 };
 
+// Read-only hidden display parameters (processor -> editor), outside the persistent table.
+// Peaks use the dB map below (meterNormFromDb); branch reductions 0..kReductionMaxDb dB map to 0..1; clip flags are 0/1.
+constexpr Steinberg::Vst::ParamID kMeterBase = 1000;
+enum DisplayID : Steinberg::Vst::ParamID {
+  kMeterInL = kMeterBase,
+  kMeterInR,
+  kMeterOutL,
+  kMeterOutR,
+  kReductionSlap,
+  kReductionThump,
+  kClipIn,
+  kClipOut,
+  kClearClips,   // the only writable one: the editor sets it to 1, the processor clears the clip flags and answers 0
+  kNumDisplayIDs
+};
+
+constexpr double kMeterMinDb = -60.0;
+constexpr double kMeterMaxDb = 6.0;
+constexpr double kReductionMaxDb = 24.0;
+
+// Linear maps, clamped. NaN -> 0 in the *NormFromDb functions (the neutral end); +Inf clamps to 1, -Inf to 0.
+// The *FromNorm functions map a non-finite input to 0.
+inline double meterNormFromDb(double db) {
+  if (std::isnan(db)) return 0.0;
+  return std::clamp((db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb), 0.0, 1.0);
+}
+inline double meterDbFromNorm(double n) {
+  return kMeterMinDb + (std::isfinite(n) ? std::clamp(n, 0.0, 1.0) : 0.0) * (kMeterMaxDb - kMeterMinDb);
+}
+inline double reductionNormFromDb(double db) {
+  if (std::isnan(db)) return 0.0;
+  return std::clamp(db / kReductionMaxDb, 0.0, 1.0);
+}
+inline double reductionDbFromNorm(double n) {
+  return (std::isfinite(n) ? std::clamp(n, 0.0, 1.0) : 0.0) * kReductionMaxDb;
+}
+
 // Defaults (normalised)
 constexpr double kDefaultBypass = 0.0;
 constexpr double kDefaultInput = 0.5;          // 0 dB

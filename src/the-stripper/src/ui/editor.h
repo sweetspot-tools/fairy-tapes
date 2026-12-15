@@ -11,6 +11,7 @@
 #include "ui/tape_kit.h"
 
 #include "fairy_ui/flip_view.h"
+#include "fairy_ui/model_browser.h"
 
 #include "fairy_ui/skin.h"
 
@@ -45,7 +46,9 @@ class Controller;
 
 namespace FairyTapes::TheStripper::Ui {
 
-class ModelBrowser;
+// The model folders of The Stripper live in its preferences file (modelFolders), valid for every instance.
+FairyTapes::Ui::ModelFolderStore modelFolderStore();
+
 class ModelStrip;
 class RecallMarksView;
 class TapePieceView;
@@ -138,7 +141,7 @@ private:
   bool modelGpu_ = false;
   std::string stripTip_;                   // the hint on the model strip (setTooltipText keeps the pointer)
   ModelStrip* strip_ = nullptr;            // owned by the frame
-  ModelBrowser* browser_ = nullptr;        // owned by the frame while the popup is open
+  FairyTapes::Ui::ModelBrowser* browser_ = nullptr;        // owned by the frame while the popup is open
   bool browserClosing_ = false;            // set by the popup, handled on the UI timer
   int modelState_ = -1;                    // last controller status shown (0 idle, 1 loading, 2 loaded, 3 failed)
   std::string modelName_, modelError_;

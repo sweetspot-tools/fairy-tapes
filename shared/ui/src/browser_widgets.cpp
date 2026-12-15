@@ -1,8 +1,8 @@
-// The Stripper GUI: small code-drawn widgets of the model popup.
-#include "ui/browser_widgets.h"
+// Small code-drawn widgets of the model popup.
+#include "fairy_ui/browser_widgets.h"
 
 #include "fairy_ui/draw_util.h"
-#include "ui/model_source.h"
+#include "fairy_ui/model_source.h"
 
 #include "vstgui/lib/cdrawcontext.h"
 #include "vstgui/lib/cfont.h"
@@ -12,11 +12,8 @@
 #include <algorithm>
 #include <cmath>
 
-namespace FairyTapes::TheStripper::Ui {
+namespace FairyTapes::Ui {
 
-using FairyTapes::Ui::kAmber;
-using FairyTapes::Ui::kDimWhite;
-using FairyTapes::Ui::kWhite;
 
 using namespace VSTGUI;
 
@@ -45,23 +42,23 @@ void fillDot(CDrawContext* ctx, const CPoint& c, CCoord r, const CColor& color) 
 } // namespace
 
 // ---------------------------------------------------------------------------
-// PushButton
+// BrowserButton
 
-PushButton::PushButton(const CRect& size, std::string text) : CView(size), text_(std::move(text)) {}
+BrowserButton::BrowserButton(const CRect& size, std::string text) : CView(size), text_(std::move(text)) {}
 
-void PushButton::setText(std::string text) {
+void BrowserButton::setText(std::string text) {
   if (text_ == text) return;
   text_ = std::move(text);
   invalid();
 }
 
-void PushButton::setEnabled(bool enabled) {
+void BrowserButton::setEnabled(bool enabled) {
   if (enabled_ == enabled) return;
   enabled_ = enabled;
   invalid();
 }
 
-void PushButton::draw(CDrawContext* ctx) {
+void BrowserButton::draw(CDrawContext* ctx) {
   const CRect r = getViewSize();
   ctx->saveGlobalState();
   ctx->setDrawMode(kAntiAliasing | kNonIntegralMode);
@@ -80,7 +77,7 @@ void PushButton::draw(CDrawContext* ctx) {
   setDirty(false);
 }
 
-CMouseEventResult PushButton::onMouseDown(CPoint&, const CButtonState& buttons) {
+CMouseEventResult BrowserButton::onMouseDown(CPoint&, const CButtonState& buttons) {
   if (!buttons.isLeftButton() || !enabled_) return kMouseEventNotHandled;
   if (onClick) onClick();
   return kMouseEventHandled;
@@ -200,4 +197,4 @@ void ListBox::onMouseWheelEvent(MouseWheelEvent& event) {
   event.consumed = true;
 }
 
-} // namespace FairyTapes::TheStripper::Ui
+} // namespace FairyTapes::Ui

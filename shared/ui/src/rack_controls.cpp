@@ -399,23 +399,24 @@ CMouseEventResult RackChoice::onMouseDown(CPoint& where, const CButtonState& but
 // RackLitChoice
 
 RackLitChoice::RackLitChoice(const CRect& size, IControlListener* listener, int32_t tag, std::vector<std::string> names,
-                             int columns, double faceWidth, const Skin* skin)
+                             int columns, double faceWidth, const Skin* skin, double faceHeight)
     : ChoiceButtons(size, listener, tag, names.empty() ? std::vector<std::string>(1) : names, skin),
       names_(names.empty() ? std::vector<std::string>(1) : std::move(names)),
-      columns_(std::clamp(columns, 1, static_cast<int>(names_.size()))), faceWidth_(faceWidth > 4 ? faceWidth : Rack::kLitFaceWidth) {}
+      columns_(std::clamp(columns, 1, static_cast<int>(names_.size()))), faceWidth_(faceWidth > 4 ? faceWidth : Rack::kLitFaceWidth),
+      faceHeight_(std::isfinite(faceHeight) && faceHeight >= 4 ? faceHeight : Rack::kLitFaceHeight) {}
 
-CRect RackLitChoice::face(int index) const {
+CRect RackLitChoice::faceRect(int index) const {
   const CRect& r = getViewSize();
   const int n = static_cast<int>(names_.size());
   const Rack::Box b = Rack::litFace(Rack::litChoiceCell(r.getWidth(), r.getHeight(), n, columns_, index), faceWidth_,
-                                    Rack::kLitFaceHeight);
+                                    faceHeight_);
   return CRect(r.left + b.left, r.top + b.top, r.left + b.right, r.top + b.bottom);
 }
 
 void RackLitChoice::setWear(std::uint32_t seed, double amount) {
   wear_.clear();
   for (size_t i = 0; i < names_.size(); ++i)
-    wear_.push_back(buttonWear(seed + static_cast<std::uint32_t>(i) * 7919u, amount, faceWidth_, Rack::kLitFaceHeight));
+    wear_.push_back(buttonWear(seed + static_cast<std::uint32_t>(i) * 7919u, amount, faceWidth_, faceHeight_));
   invalid();
 }
 
@@ -425,7 +426,7 @@ void RackLitChoice::draw(CDrawContext* ctx) {
   const int selected = selectedIndex();
   ctx->setFont(font);
   for (int i = 0; i < static_cast<int>(names_.size()); ++i) {
-    const CRect f = face(i);
+    const CRect f = faceRect(i);
     const bool on = i == selected;
     const bool hasWear = static_cast<size_t>(i) < wear_.size();
     const CPoint sunk(f.left, f.top + (on ? Rack::kPressDepth : 0.0));

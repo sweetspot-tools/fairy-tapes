@@ -428,18 +428,18 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
     return Steinberg::kResultFalse;
   for (int i = 0; i < kNumParams; ++i)
     param_value_[i] = static_cast<Steinberg::Vst::ParamValue>(st.params[i]);
-  modelPath_ = st.modelPath;
-  requestModel(modelPath_);   // restore the model the project was saved with
+  requestModel(st.modelPath);   // restore the model the project was saved with (also sets modelPath_)
   return Steinberg::kResultOk;
 }
 
 void Processor::requestModel(const std::string& path) {
+  std::lock_guard<std::mutex> lk(modelMutex_);
+  modelPath_ = path;   // saved by getState
   // A state restored with the model that is already loading or loaded does not reload it.
   const auto st = namDrive_.loadState();
   if (path == requestedPath_ && (st == Shared::DSP::NamDrive::LoadState::Loaded || st == Shared::DSP::NamDrive::LoadState::Loading))
     return;
   requestedPath_ = path;
-  modelPath_ = path;
   const std::u8string u8(reinterpret_cast<const char8_t*>(path.data()), path.size());   // the path travels as UTF-8
   namDrive_.requestLoad(std::filesystem::path(u8));
 }
@@ -493,7 +493,10 @@ Steinberg::tresult PLUGIN_API Processor::getState(Steinberg::IBStream* state) {
   PluginState st;
   for (int i = 0; i < kNumParams; ++i)
     st.params[i] = static_cast<double>(param_value_[i]);
-  st.modelPath = modelPath_;
+  {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    st.modelPath = modelPath_;
+  }
   return writeState(s, st) ? Steinberg::kResultOk : Steinberg::kResultFalse;
 }
 

@@ -1,6 +1,8 @@
 #include "controller.h"
 #include "params.h"
+#include "messages.h"
 #include "state.h"
+#include "state_stream.h"
 #include "base/source/fstreamer.h"
 #include "public.sdk/source/vst/vstparameters.h"
 #include <cstdio>
@@ -105,19 +107,158 @@ Steinberg::tresult PLUGIN_API Controller::initialize(Steinberg::FUnknown* contex
   percent(STR16("NAM Drive"), kNamDrive);
   unit(STR16("Output"), kOutput, STR16("dB"), -kGainRangeDb, kGainRangeDb, false, 1);
 
+  // Display parameters (processor -> editor), outside the persistent table.
+  const auto display = ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden;
+  parameters.addParameter(STR16("Meter In L"), nullptr, 0, 0.0, display, kMeterInL);
+  parameters.addParameter(STR16("Meter In R"), nullptr, 0, 0.0, display, kMeterInR);
+  parameters.addParameter(STR16("Meter Out L"), nullptr, 0, 0.0, display, kMeterOutL);
+  parameters.addParameter(STR16("Meter Out R"), nullptr, 0, 0.0, display, kMeterOutR);
+  parameters.addParameter(STR16("Slap Reduction"), nullptr, 0, 0.0, display, kReductionSlap);
+  parameters.addParameter(STR16("Thump Reduction"), nullptr, 0, 0.0, display, kReductionThump);
+  parameters.addParameter(STR16("Clip In"), nullptr, 1, 0.0, display, kClipIn);
+  parameters.addParameter(STR16("Clip Out"), nullptr, 1, 0.0, display, kClipOut);
+  // Writable (no kIsReadOnly): the editor sets it to 1 to clear the clip LEDs, the processor answers 0.
+  parameters.addParameter(STR16("Clear Clips"), nullptr, 1, 0.0, ParameterInfo::kIsHidden, kClearClips);
+
   return Steinberg::kResultOk;
 }
 
+Steinberg::tresult PLUGIN_API Controller::setParamNormalized(Steinberg::Vst::ParamID id,
+                                                             Steinberg::Vst::ParamValue value) {
+  if (id >= kMeterBase && id < kClearClips)
+    displayBeat_.fetch_add(1, std::memory_order_relaxed);
+  return EditController::setParamNormalized(id, value);
+}
+
 Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream* state) {
-  if (!state)
+  std::vector<uint8_t> bytes;
+  if (!readStateBytes(state, bytes))
     return Steinberg::kResultFalse;
-  Steinberg::IBStreamer streamer(state, kLittleEndian);
   PluginState st;
-  if (!readState(streamer, st))
+  defaultState(st);
+  if (!deserializeState(bytes.data(), bytes.size(), st))
     return Steinberg::kResultFalse;
+  applyRecallOnLoad(st);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
   for (int i = 0; i < kNumParams; ++i)
     setParamNormalized(static_cast<Steinberg::Vst::ParamID>(i), st.params[i]);
+  bool generated = false;
+  Decor copy;
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    // No seed in the state (v1 or 0): keep the one already known (usually the processor's, sent from its setState);
+    // with none, generate one and tell the processor.
+    if (st.decor.seed == 0) st.decor.seed = decor_.seed;
+    generated = ensureSeed(st.decor);
+    decor_ = std::move(st.decor);
+    copy = decor_;
+  }
+  ++decorRevision_;
+  if (generated) sendDecor(copy);
+  {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelPath_ = st.modelPath;
+  }
   return Steinberg::kResultOk;
+}
+
+Steinberg::tresult PLUGIN_API Controller::notify(Steinberg::Vst::IMessage* message) {
+  ModelStatus ms;
+  if (decodeStatusMessage(message, ms)) {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelStatus_ = std::move(ms);
+    return Steinberg::kResultOk;
+  }
+  Decor d;
+  if (!decodeDecorMessage(message, d))
+    return EditController::notify(message);
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    if (d.seed == 0) d.seed = decor_.seed;
+    decor_ = std::move(d);
+  }
+  ++decorRevision_;
+  return Steinberg::kResultOk;
+}
+
+void Controller::requestModelLoad(const std::string& path) {
+  if (path.size() > kMaxMessageString) {   // the processor would refuse it whole: show the error, send nothing
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    // The model loaded just before still plays: remember its name for the strip (a refusal after another refusal keeps
+    // it). After a failure, while loading or with no model nothing is known to play.
+    const bool afterRefusal = modelStatus_.state == 3 && modelStatus_.error == kPathTooLongError;
+    if (modelStatus_.state == 2) keptName_ = modelStatus_.name;
+    else if (!afterRefusal) keptName_.clear();
+    modelStatus_.state = 3;
+    modelStatus_.gpu = false;
+    modelStatus_.name.clear();
+    modelStatus_.error = kPathTooLongError;
+    return;   // modelPath_ stays: the processor still has the previous model
+  }
+  Steinberg::Vst::IMessage* msg = getPeer() ? allocateMessage() : nullptr;
+  {
+    std::lock_guard<std::mutex> lk(modelMutex_);
+    modelPath_ = path;
+    keptName_.clear();   // a new model is asked for: the old one is no longer "kept"
+    // "loading" only when a request really goes out; the processor's status answers it.
+    modelStatus_.state = (msg && !path.empty()) ? 1 : 0;
+    modelStatus_.gpu = false;
+    modelStatus_.error.clear();
+    if (path.empty() || !msg)
+      modelStatus_.name.clear();
+  }
+  if (!msg)
+    return;
+  encodeLoadMessage(msg, path);
+  sendMessage(msg);
+  msg->release();
+}
+
+std::string Controller::modelPath() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelPath_; }
+std::string Controller::modelName() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.name; }
+std::string Controller::modelError() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.error; }
+bool Controller::modelGpu() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.state == 2 && modelStatus_.gpu; }
+int Controller::modelState() const { std::lock_guard<std::mutex> lk(modelMutex_); return modelStatus_.state; }
+std::string Controller::keptModelName() const { std::lock_guard<std::mutex> lk(modelMutex_); return keptName_; }
+
+Decor Controller::decor() {
+  bool generated = false;
+  Decor copy;
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    generated = ensureSeed(decor_);
+    copy = decor_;
+  }
+  if (generated) {
+    ++decorRevision_;
+    sendDecor(copy);
+  }
+  return copy;
+}
+
+void Controller::editDecor(Decor d) {
+  sanitizeDecor(d);
+  {
+    std::lock_guard<std::mutex> lk(decorMutex_);
+    if (d.seed == 0) d.seed = decor_.seed;
+    ensureSeed(d);
+    decor_ = d;
+  }
+  ++decorRevision_;
+  sendDecor(d);
+  // Not a parameter: tell the host the project changed so the new decor gets saved.
+  if (Steinberg::FUnknownPtr<Steinberg::Vst::IComponentHandler2> handler2{componentHandler})
+    handler2->setDirty(true);
+}
+
+void Controller::sendDecor(const Decor& d) {
+  if (!getPeer())
+    return;
+  Steinberg::Vst::IMessage* msg = allocateMessage();
+  if (!msg)
+    return;
+  encodeDecorMessage(msg, d);
+  sendMessage(msg);
+  msg->release();
 }
 
 } // namespace FairyTapes::Doggystyle
