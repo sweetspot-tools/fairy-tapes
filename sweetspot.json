@@ -119,6 +119,30 @@
           "pattern": "HappyEnding-*-macos.zip"
         }
       ]
+    },
+    {
+      "id": "doggystyle",
+      "name": "Doggystyle",
+      "description": "Two-branch parallel compression for drum groups and for bass and guitar groups",
+      "image": "https://raw.githubusercontent.com/sweetspot-tools/fairy-tapes/master/src/doggystyle/docs/images/panel.png",
+      "tagPrefix": "doggystyle-",
+      "assets": [
+        {
+          "platform": "linux",
+          "format": "vst3",
+          "pattern": "Doggystyle-*-linux.zip"
+        },
+        {
+          "platform": "windows",
+          "format": "vst3",
+          "pattern": "Doggystyle-*-windows.zip"
+        },
+        {
+          "platform": "macos",
+          "format": "vst3",
+          "pattern": "Doggystyle-*-macos.zip"
+        }
+      ]
     }
   ]
 }
