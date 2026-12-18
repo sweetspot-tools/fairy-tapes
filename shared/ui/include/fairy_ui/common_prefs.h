@@ -97,9 +97,15 @@ inline bool usableFolder(const std::string& f) {
   return !f.empty() && f.size() <= kMaxFolderBytes && f.find_first_of(std::string("\n\r\0", 3)) == std::string::npos;
 }
 
-inline bool knownKey(const std::string& key) {
-  return key == "wear" || key == "notes" || key == "tapeFont" || key == "valuesFont" || key == "recallMarks" ||
-         key == "modelFolders" || key == "modelFolder";
+/// The CommonKey bit of a key of this version, 0 for a key it does not know.
+inline uint32_t keyBit(const std::string& key) {
+  if (key == "wear") return kCkWear;
+  if (key == "notes") return kCkNotes;
+  if (key == "tapeFont") return kCkTapeFont;
+  if (key == "valuesFont") return kCkValuesFont;
+  if (key == "recallMarks") return kCkRecall;
+  if (key == "modelFolders" || key == "modelFolder") return kCkFolders;
+  return 0;
 }
 
 /// The text of the file, or false when it is missing, not a regular file, unreadable, over the limit or binary.
@@ -229,15 +235,27 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
     if (after.modelFoldersConfigured != before.prefs.modelFoldersConfigured || after.modelFolders != before.prefs.modelFolders)
       changed |= kCkFolders;
 
-    std::string out = serializeCommonPrefs(after, before.present | changed);
-    std::istringstream in(text);   // the lines of keys this version does not know come along
+    const uint32_t emit = before.present | changed;
+    std::string out = serializeCommonPrefs(after, emit);
+    const bool wroteFolders = (emit & kCkFolders) && after.modelFoldersConfigured;
+    // The other lines of the old file come along unless this write already says the same thing: lines of keys this
+    // version does not know, and lines of known keys with a value it cannot use (a newer plug-in's, or damaged) while
+    // that key is not being written.
+    std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
       line = trim(line);
       if (line.empty() || line[0] == '#') continue;
       const auto eq = line.find('=');
       if (eq == std::string::npos || eq == 0) continue;
-      if (!knownKey(trim(line.substr(0, eq)))) out += line + "\n";
+      const std::string key = trim(line.substr(0, eq));
+      const uint32_t bit = keyBit(key);
+      bool keep = true;
+      if (key == "modelFolders") keep = trim(line.substr(eq + 1)) != "set" && !wroteFolders;   // "set" is rewritten (or dropped)
+      else if (key == "modelFolder")                      // usable lines are rewritten, unusable ones stay
+        keep = !usableFolder(trim(line.substr(eq + 1))) || !(wroteFolders || (changed & kCkFolders));
+      else if (bit) keep = !(emit & bit);
+      if (keep) out += line + "\n";
     }
 
     std::error_code ec;

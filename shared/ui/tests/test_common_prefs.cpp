@@ -203,6 +203,53 @@ void test_update_rereads_before_writing() {
   CHECK(contains(text, "wear=Off") && contains(text, "notes=Hide"));
 }
 
+size_t count(const std::string& text, const std::string& what) {
+  size_t n = 0;
+  for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+  return n;
+}
+
+void test_update_keeps_unusable_known_lines() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  // Values a newer plug-in may have written (or that are damaged), and a folder line without "modelFolders=set".
+  write(f, "wear=Rusty\ntapeFont=Future\nrecallMarks=Smart\nmodelFolder=/x\nnotes=Show\n");
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.notesShown = false; }));
+  std::string text = read(f);
+  CHECK(contains(text, "wear=Rusty"));
+  CHECK(contains(text, "tapeFont=Future"));
+  CHECK(contains(text, "recallMarks=Smart"));
+  CHECK(contains(text, "modelFolder=/x"));
+  CHECK(count(text, "notes=") == 1 && contains(text, "notes=Hide"));
+  CHECK(!loadCommonPrefs(f).notesShown);
+  // A second unrelated update leaves them alone and adds nothing twice.
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.handwrittenValues = false; }));
+  text = read(f);
+  CHECK(count(text, "wear=Rusty") == 1 && count(text, "tapeFont=Future") == 1 && count(text, "modelFolder=/x") == 1);
+  CHECK(count(text, "notes=") == 1 && count(text, "valuesFont=") == 1);
+  // The key being changed: its unusable old line is replaced by the new value, not repeated.
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.wear = WearLevel::Heavy; }));
+  text = read(f);
+  CHECK(!contains(text, "wear=Rusty") && count(text, "wear=") == 1 && contains(text, "wear=Heavy"));
+  CHECK(contains(text, "tapeFont=Future"));
+  // An unusable value of a key that is present with a valid one earlier: one line only.
+  write(f, "notes=Hide\nnotes=Perhaps\n");
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.wear = WearLevel::Off; }));
+  text = read(f);
+  CHECK(count(text, "notes=") == 1 && contains(text, "notes=Hide"));
+  // Folder lines over the limit stay; configured lists are written once.
+  const std::string longFolder = "modelFolder=/" + std::string(kMaxFolderBytes, 'x');
+  write(f, "modelFolders=set\nmodelFolders=Future\nmodelFolder=/a\n" + longFolder + "\n");
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.notesShown = false; }));
+  text = read(f);
+  CHECK(count(text, "modelFolders=") == 1 && count(text, "modelFolder=/a") == 1 && contains(text, longFolder));
+  CHECK((loadCommonPrefs(f).modelFolders == std::vector<std::string>{"/a"}));
+  // Un-configuring the list removes its lines.
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.modelFoldersConfigured = false; p.modelFolders.clear(); }));
+  text = read(f);
+  CHECK(!contains(text, "modelFolders=set") && !contains(text, "modelFolder=/a"));
+}
+
 void test_update_repairs_a_corrupt_file() {
   Scratch s;
   const fs::path f = s / "Common.prefs";
@@ -270,6 +317,7 @@ int main() {
   test_update_changes_only_its_key();
   test_update_keeps_unknown_lines();
   test_update_rereads_before_writing();
+  test_update_keeps_unusable_known_lines();
   test_update_repairs_a_corrupt_file();
   test_update_fails_on_unwritable_path();
   test_path_per_os();
