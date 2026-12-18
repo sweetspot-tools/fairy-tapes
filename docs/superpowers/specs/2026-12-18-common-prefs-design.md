@@ -1,0 +1,158 @@
+# Preferenze comuni a tutta la suite — Design
+
+**Data:** 2026-12-18
+**Stato:** bozza in revisione (nessun codice scritto). Approvato dall'utente l'approccio A il 2026-12-18.
+**Suite:** Fairy Tapes (tutti i plugin: The Stripper, Pillow Talk, Deep Throat, Hotline, Happy Ending, Doggystyle)
+**Regole comuni:** `docs/DESIGN_SYSTEM.md`. **Modello da cui si parte:** le preferenze per plugin di Pillow Talk (`src/pillow-talk/src/ui/prefs.{h,cpp}`) e di The Stripper (`src/the-stripper/src/preferences.h`).
+
+## 1. Scopo e successo
+
+L'utente vuole scegliere l'aspetto una volta sola. Oggi wear, notes layer, tape font e values font sono già preferenze dell'utente, valide per tutti i progetti e tutte le istanze, ma ogni plugin ha il suo file (`FairyTapes/<Plugin>.prefs`). Cambiare il wear in Hotline non cambia Pillow Talk, e un editor già aperto legge il file solo quando si apre.
+
+Successo, dal punto di vista dell'utente:
+
+- Una scelta di aspetto fatta nell'editor di un plugin vale per tutti i plugin della suite, per tutte le istanze e per le istanze future.
+- Gli editor già aperti si aggiornano da soli, senza chiuderli e riaprirli.
+- Il modo dei segni di richiamo (AUTO / MANUAL) è una scelta dell'utente, uguale per tutti i progetti e tutti i plugin.
+- Chi ha già scelto un aspetto non lo perde con l'aggiornamento.
+
+## 2. Obiettivi, non obiettivi, anti-obiettivi
+
+**Obiettivi**
+
+- Un file comune `Common.prefs` con le impostazioni uguali in tutti i plugin (§4).
+- Rilettura dal vivo negli editor aperti (§6).
+- Migrazione una tantum dai file per plugin (§5).
+- Il modo dei segni di richiamo letto dal file comune al caricamento di un progetto, con l'editor chiuso (§7).
+
+**Non obiettivi**
+
+- Size resta per plugin: è la finestra di quel plugin e il design system lo dice (`DESIGN_SYSTEM.md`).
+- RE-ROLL e il seme dell'istanza restano nel progetto: sono lo stato di quella copia del plugin, non una preferenza.
+- MARK NOW resta un'azione sull'istanza.
+- Le impostazioni di comportamento specifiche di un plugin (LATENCY di Deep Throat, DISPLAY WINDOW, DISPLAY PEAKS e TEMPO FALLBACK di Pillow Talk, OVERSAMPLING di Happy Ending) restano nel progetto.
+- Le preferenze di The Stripper che non esistono altrove (`meterHoldSeconds`, `meterReleaseDbPerSec`, `backTab`) restano nel suo file.
+- Nessuna sincronizzazione tra computer, nessuna interfaccia nuova per le preferenze: si usa il retro di ogni plugin, com'è.
+- Nessun cambio al formato dello stato dei plugin e nessun cambio ai parametri.
+
+**Anti-obiettivi** (il lavoro è fallito, anche se compila, se succede una di queste)
+
+- Un progetto vecchio non si apre più o carica valori diversi dai parametri salvati.
+- Due plugin che salvano insieme si cancellano le chiavi a vicenda.
+- Un file comune rovinato o scritto da una versione più nuova blocca un plugin o ne rovina le impostazioni specifiche.
+- Il controllo del file tocca il thread audio, o fa lavorare l'editor a ogni frame.
+
+## 3. Vincoli
+
+- C++20, nessun SDK né VSTGUI nel codice delle preferenze: header puro in `shared/ui/include/fairy_ui/`, come `user_dirs.h` e `wear.h`, testato senza interfaccia.
+- Stesse regole di cartella, formato e robustezza dei file attuali: righe `chiave=valore`, `#` commento, chiavi sconosciute e righe sbagliate ignorate, file mancante, illeggibile, troppo grande o binario significa valori predefiniti, ogni valore non valido ricade per conto suo, scrittura atomica (file temporaneo e rename), scrittura fallita segnalata e mai fatale. Limite di dimensione a 256 KiB come The Stripper.
+- Cartella: `<cartella delle preferenze>/FairyTapes/Common.prefs`, con le stesse regole per Linux (`$XDG_CONFIG_HOME` se assoluto, altrimenti `~/.config`), macOS (`~/Library/Application Support`) e Windows (`%APPDATA%`). Se la cartella non è nota i valori restano quelli predefiniti e la scelta vale solo per quell'editor, come oggi.
+- I nomi delle chiavi esistenti non cambiano mai (regola già in vigore). I valori sono gli stessi testi di oggi, così il vecchio parser capisce il nuovo file dove serve.
+- Il caricamento di un progetto non gira sul thread audio, ma può girare senza editor. La lettura del file lì deve essere breve e non deve mai fallire con un'eccezione (§7).
+- Nessun nuovo prodotto di terzi: nessuna voce in `THIRD_PARTY.md`.
+
+## 4. Cosa passa nel file comune
+
+| Chiave | Valori | Oggi |
+|---|---|---|
+| `wear` | `Off`, `Light`, `Heavy` | file di ogni plugin |
+| `notes` | `Show`, `Hide` | file di ogni plugin |
+| `tapeFont` | `Zeyada`, `RockSalt`, `HomemadeApple` | file di ogni plugin |
+| `valuesFont` | `Tape`, `Standard` | file di ogni plugin |
+| `recallMarks` (nuova) | `Auto`, `Manual` | stato del progetto, `Behaviour::recallMode` |
+| `modelFolders`, `modelFolder` | `set` più una riga per cartella, come oggi | file di The Stripper e di Doggystyle |
+
+Predefiniti invariati: wear Light, notes Show, tape font Zeyada, values font Tape, recall marks Auto, nessuna cartella configurata.
+
+Restano nei file dei plugin: `size` (tutti), `meterHoldSeconds`, `meterReleaseDbPerSec`, `backTab` (The Stripper).
+
+## 5. Approcci considerati
+
+- **A. Un file comune e i file per plugin con il resto.** Scelto dall'utente. Ogni chiave ha un solo proprietario logico, un plugin non riscrive le chiavi degli altri, la libreria è un header puro.
+- **B. Un solo file con chiavi prefissate per plugin.** Scartato: due plugin che salvano nello stesso momento rileggono e riscrivono l'intero file e si sovrascrivono, e un file rovinato toglie anche le impostazioni specifiche.
+- **C. Valori condivisi in memoria tra istanze, file solo per salvare.** Scartato: funziona solo nello stesso processo, e alcuni host isolano ogni plugin in un processo a parte. Il file serve comunque.
+
+## 6. Come funziona
+
+### 6.1 Libreria comune
+
+Nuovo header `shared/ui/include/fairy_ui/common_prefs.h`, nello spazio `FairyTapes::Ui`, con test in `shared/ui/tests/` e un target in `shared/ui/CMakeLists.txt` come gli altri. Contiene:
+
+- `struct CommonPrefs` con i campi della tabella del §4. Usa `WearLevel` (`wear.h`), `TapeFontId` (`tape_font.h`) e `RecallMode` (`recall_marks.h`), che esistono già. Gli enum dei plugin (`TapeFont` in ogni plugin, `NotesLevel` e `ValuesFont` in The Stripper) diventano alias o si convertono con lo stesso ordine numerico di oggi, perché i retri leggono `static_cast<int>`.
+- `parseCommonPrefs(text)`, `serializeCommonPrefs(prefs)`, `loadCommonPrefs(file)`, `commonPrefsPathFor(home, configHome, appData)` e `commonPrefsPath()`, con le stesse firme e lo stesso stile delle funzioni attuali.
+- `updateCommonPrefs(file, modifica)`: rilegge il file subito prima di scrivere, applica la sola modifica richiesta, **conserva le righe che non conosce** (anche chiavi di una versione più nuova di un altro plugin) e scrive in modo atomico. Una scelta dell'utente cambia solo la sua chiave. È la risposta all'anti-obiettivo sulle sovrascritture.
+- `CommonPrefsWatcher`: tiene data di modifica, dimensione e contenuto dell'ultimo file visto. `poll()` fa uno `stat`. Rilegge e confronta il contenuto solo se data o dimensione sono cambiate, oppure se la data di modifica è più recente di 2 secondi fa. La seconda regola copre i file system con timestamp grossolani e due scritture ravvicinate con la stessa dimensione, per esempio `Show` e `Hide`. Il file è piccolo e il controllo è al più uno al secondo. Nessun thread, nessun osservatore del sistema operativo: è portabile sulle tre piattaforme. (Scelta mia.)
+- Percorso sostituibile: un gancio di processo, usato solo dai test, imposta il percorso di `Common.prefs` al posto di quello letto dall'ambiente e azzera la cache del §7. Editor, processore e controller non cambiano firma. (Scelta mia.)
+
+### 6.2 Rilettura negli editor aperti
+
+Ogni editor usa `CommonPrefsWatcher` dal suo timer già esistente, al più una volta al secondo. Se il file è cambiato, lo ricarica e applica ciò che differisce da quello che ha (wear, notes layer, tape font, values font, e per The Stripper e Doggystyle la lista delle cartelle al prossimo uso del browser). Se i valori letti sono uguali a quelli correnti, non fa nulla, così la scrittura fatta dallo stesso editor non produce un secondo ridisegno. Le applicazioni usano le stesse funzioni di oggi (`setWearLevel`, `setTapeFont`, `setValuesFont`, `applyNotesLayer`).
+
+### 6.3 Scrittura
+
+Quando l'utente cambia una di queste impostazioni dal retro, l'editor chiama `updateCommonPrefs` e applica subito il valore a sé stesso, anche se la scrittura fallisce (come oggi). Il file del plugin non viene più toccato per queste chiavi.
+
+### 6.4 Migrazione una tantum
+
+Per chiave, non per file. Alla prima lettura delle preferenze comuni, per ogni chiave **assente** in `Common.prefs` si guarda se il file del plugin (`<Plugin>.prefs`) la contiene con un valore da migrare. Se sì, la si copia nel file comune. I file attuali scrivono sempre tutte le chiavi, anche con il valore predefinito, quindi un valore predefinito non è una scelta dell'utente. Valgono queste regole (scelta mia):
+
+- Un valore diverso dal predefinito vale più di uno predefinito, anche se il file è di un altro plugin. Un utente che ha scelto Heavy in Hotline non lo perde perché Pillow Talk è partito per primo con Light di fabbrica.
+- Se due file hanno valori diversi dal predefinito per la stessa chiave, vince quello del file modificato più di recente.
+- Se non c'è niente da migrare, cioè ogni chiave è assente o predefinita in tutti i file, `Common.prefs` non viene creato: un plugin con file vuoto, assente o tutto predefinito non occupa il posto degli altri.
+- Quando la migrazione ha scritto una chiave, quella chiave è decisa: i plugin che partono dopo trovano la chiave presente e ignorano la loro vecchia scelta.
+- Le chiavi vecchie restano nei file dei plugin, ignorate. La migrazione non cancella niente.
+- Le cartelle dei modelli sono un blocco solo, `modelFolders` più le righe `modelFolder`. Una lista configurata, anche vuota, conta come una scelta. Se The Stripper e Doggystyle hanno liste diverse vince il file modificato più di recente, come per le altre chiavi (vedi §10, decisione aperta 2).
+
+## 7. Segni di richiamo
+
+Oggi il modo sta nello stato di ogni istanza (`Behaviour::recallMode`, o `recallMode_` del controller di The Stripper) e `applyRecallOnLoad` lo passa a `RecallMarks::projectLoaded`. Il caricamento del progetto avviene nel `setState` del processore e nel `setComponentState` del controller, anche con l'editor chiuso.
+
+Regola nuova:
+
+- Al caricamento, il modo usato è quello di `Common.prefs`. Il campo salvato nello stato viene letto (il formato non cambia, nessuna versione nuova) ma **ignorato**: dopo la lettura lo si sostituisce con il valore comune, poi si chiama `applyRecallOnLoad`.
+- Lo stato continua a scrivere il campo, così i progetti salvati con la nuova versione si aprono anche con una vecchia. Il valore scritto in `getState` è quello letto dalla cache comune in quel momento, non quello di un messaggio dall'editor: funziona anche con l'editor chiuso e non serve un nuovo percorso di messaggi. (Scelta mia.)
+- Il retro cambia la scelta nel file comune invece che nel progetto. L'istanza non viene più segnata come modificata per questa scelta. Le altre istanze la prendono con la rilettura del §6.2.
+- Conseguenza accettata dall'utente: un progetto salvato in MANUAL, aperto con la preferenza su AUTO, riparte da AUTO e i segni salvati vengono sostituiti dai valori caricati.
+- La lettura al caricamento passa da una cache di processo, ricontrollata con `stat` al più una volta al secondo e protetta da un mutex, e non lancia mai: su qualunque errore restituisce Auto. Non gira sul thread audio. Processore e controller leggono la stessa cache. Se il file cambia proprio fra le due letture dello stesso caricamento, i segni possono differire, e l'effetto è solo su dove stanno i segni, mai sui parametri. Lo accetto. (Scelta mia.)
+- I segni già salvati nello stato restano nello stato come oggi. La regola cambia solo come `projectLoaded` decide, non cosa si salva.
+
+## 8. Plugin per plugin
+
+Per ognuno dei sei: l'editor apre `Common.prefs` (con migrazione dal proprio file), applica i valori, usa `CommonPrefsWatcher`, e le righe del retro per wear, notes layer, tape font, values font e recall marks scrivono il file comune. Il `Prefs` del plugin resta solo con ciò che è suo.
+
+- **The Stripper:** `Preferences` perde wear, notes, tapeFont, valuesFont. Tiene meter, backTab. Il suo controller prende il modo dal file comune (§7). La lista delle cartelle passa al file comune.
+- **Pillow Talk, Deep Throat, Hotline, Happy Ending:** `Prefs` tiene solo `size`. `selectedFor` e `applySetting` dei `back_settings.h` leggono i campi comuni da `CommonPrefs`. Il modo dei segni esce dalle chiavi di comportamento del progetto.
+- **Doggystyle:** `Prefs` tiene `size`. `modelFolderStore()` legge e scrive il file comune. Il codice che oggi rilegge il file prima di salvare per non perdere le cartelle (`editor.cpp`, `applySetting`) non serve più.
+
+Testo del retro: la riga RECALL MARKS cambia suggerimento per dire che vale per tutti i progetti. Il testo resta nella colonna delle etichette (i test che misurano le etichette restano verdi).
+
+## 9. Test
+
+Il test nasce prima del codice e si vede fallire.
+
+- **`shared/ui` (puri):** parse di ogni chiave e di ogni valore non valido; file mancante, cartella al posto del file, binario, troppo grande; serializzazione e rilettura uguali; `updateCommonPrefs` cambia una chiave e tiene le altre, comprese quelle sconosciute; scrittura atomica e scrittura fallita; migrazione per chiave (chiave assente copiata, presente ignorata, niente da migrare non crea il file, il primo vince); `CommonPrefsWatcher` vede una modifica, non vede un file uguale, regge file sparito e riapparso; cap di cartelle e di byte.
+- **Per plugin, in `tests/`:** un cambio di wear, notes, tape font o values font scrive `Common.prefs` e non il file del plugin; l'editor che si apre legge il comune; un secondo editor sullo stesso file si aggiorna dopo il poll; il caricamento di un progetto usa il modo comune e ignora il campo dello stato; un file di stato vecchio si apre uguale. I test che oggi usano `savePrefs(file, p)` per wear e font vanno riscritti.
+- **Non verificabile qui:** la rilettura con due plugin diversi in un host vero, su Reaper e Cubase, e le build Windows e macOS. Il rapporto di ogni compito dichiara cosa non è stato provato.
+
+## 10. Decisioni aperte
+
+1. **Testo del suggerimento di RECALL MARKS:** da scrivere in modo che stia nella colonna e dica "all projects". Scelta della formulazione a chi costruisce, da mostrare all'utente.
+2. **Cartelle dei modelli diverse in The Stripper e in Doggystyle:** la migrazione tiene la lista del file modificato più di recente e scarta l'altra. Se l'utente vuole l'unione delle due liste, va detto. È una scelta mia, non ancora confermata.
+3. **Prova in host:** la rilettura dal vivo tra istanze e tra plugin va provata dall'utente in un host vero.
+
+## 11. Documenti da aggiornare nello stesso commit del codice
+
+- `docs/DESIGN_SYSTEM.md`: nuova sezione sulle preferenze comuni e su cosa resta per plugin.
+- README di ogni plugin, in inglese: dove descrivono le preferenze e il file.
+- Spec e piani di ogni plugin che nominano le preferenze (`pillow-talk-gui`, `hotline`, `deep-throat-gui`, `happy-ending`, `doggystyle-gui`, `the-stripper-completion`), con la decisione e lo stato dei compiti.
+- `docs/superpowers/notes/recall-marks-rollout.md`: il modo dei segni ora è una preferenza.
+- `CLAUDE.md`, §8: puntatore a questa spec.
+- Messaggi di commit: tipo `feat`, scope con tutti i plugin toccati, perché cambia ciò che vede l'utente.
+
+## 12. Lasciato a chi costruisce
+
+- Come e dove si ancora il timer di rilettura in ogni editor, riusando quello che c'è.
+- Il nome esatto degli alias degli enum e come si evitano le conversioni doppie.
+- Dove vive la cache del modo di richiamo (un solo punto, nello stesso header) e come si resetta nei test.
+- L'ordine dei compiti: libreria e test, poi un plugin pilota (consiglio Pillow Talk), poi gli altri.
+- Il piano va scritto con la skill dei piani e va in `docs/superpowers/plans/2026-12-18-common-prefs.md`.
