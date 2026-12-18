@@ -291,6 +291,87 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
   }
 }
 
+/**
+ * One-time migration from the per-plug-in files (spec §6.4). For every key group that is absent in `commonFile`, looks in the
+ * other "*.prefs" files of the same folder (not the temporary "*.tmp" ones; at most kMaxMigrationFiles files actually read,
+ * taken in the order of their names, each within kMaxCommonPrefsBytes and not binary) for a value different from the default;
+ * a configured folder list, even an empty one, counts as a choice. When several files offer a group the one modified last wins
+ * (a tie: the first name). The groups found are added with updateCommonPrefs, so the lines already in `commonFile` stay and
+ * nothing else is written; with nothing to migrate the file is not created. The plug-in files are never touched. Returns what
+ * loadCommonPrefs gives afterwards; defaults when the folder is not known. Never throws.
+ */
+constexpr std::size_t kMaxMigrationFiles = 32;
+
+inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFile) {
+  namespace fs = std::filesystem;
+  using namespace common_prefs_detail;
+  if (commonFile.empty() || !commonFile.has_parent_path()) return {};
+  try {
+    std::string text;
+    readText(commonFile, text);   // empty on any problem: then every key counts as absent
+    const uint32_t missing = (kCkWear | kCkNotes | kCkTapeFont | kCkValuesFont | kCkRecall | kCkFolders) & ~parseCommonPrefsEx(text).present;
+
+    if (missing != 0) {
+      const fs::path dir = commonFile.parent_path();
+      std::error_code ec;
+      std::vector<fs::path> candidates;
+      for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path& f = it->path();
+        std::error_code e2;
+        if (f.extension() != ".prefs" || f.filename() == commonFile.filename() || !it->is_regular_file(e2) || e2) continue;
+        candidates.push_back(f);
+      }
+      std::sort(candidates.begin(), candidates.end(), [](const fs::path& a, const fs::path& b) { return a.filename().native() < b.filename().native(); });
+
+      // Per key group: the best offer so far (strictly newer replaces; the sorted order makes a tie go to the first name).
+      struct Offer {
+        bool found = false;
+        fs::file_time_type when{};
+        CommonPrefs prefs;
+      };
+      constexpr CommonKey kGroups[] = {kCkWear, kCkNotes, kCkTapeFont, kCkValuesFont, kCkRecall, kCkFolders};
+      Offer offers[6];
+      const CommonPrefs defaults;
+      std::size_t read = 0;
+      for (const fs::path& f : candidates) {
+        if (read >= kMaxMigrationFiles) break;
+        std::string t;
+        if (!readText(f, t)) continue;
+        ++read;
+        const CommonPrefs p = parseCommonPrefs(t);
+        const CommonPrefsRead r = parseCommonPrefsEx(t);
+        std::error_code e3;
+        fs::file_time_type when = fs::last_write_time(f, e3);
+        if (e3) when = fs::file_time_type::min();
+        const bool differs[6] = {p.wear != defaults.wear, p.notesShown != defaults.notesShown, p.tapeFont != defaults.tapeFont,
+                                 p.handwrittenValues != defaults.handwrittenValues, p.recallMarks != defaults.recallMarks,
+                                 p.modelFoldersConfigured};
+        for (int g = 0; g < 6; ++g) {
+          if (!(missing & kGroups[g]) || !(r.present & kGroups[g]) || !differs[g]) continue;
+          if (!offers[g].found || when > offers[g].when) offers[g] = Offer{true, when, p};
+        }
+      }
+
+      if (std::any_of(std::begin(offers), std::end(offers), [](const Offer& o) { return o.found; })) {
+        updateCommonPrefs(commonFile, [&](CommonPrefs& c) {
+          if (offers[0].found) c.wear = offers[0].prefs.wear;
+          if (offers[1].found) c.notesShown = offers[1].prefs.notesShown;
+          if (offers[2].found) c.tapeFont = offers[2].prefs.tapeFont;
+          if (offers[3].found) c.handwrittenValues = offers[3].prefs.handwrittenValues;
+          if (offers[4].found) c.recallMarks = offers[4].prefs.recallMarks;
+          if (offers[5].found) {
+            c.modelFoldersConfigured = offers[5].prefs.modelFoldersConfigured;
+            c.modelFolders = offers[5].prefs.modelFolders;
+          }
+        });
+      }
+    }
+  } catch (...) {
+    // a failed migration leaves the file as it was; what is in it is read below
+  }
+  return loadCommonPrefs(commonFile);
+}
+
 /// <preferences folder>/FairyTapes/Common.prefs, from the user's home folder, the Linux config folder ($XDG_CONFIG_HOME) and
 /// %APPDATA%: parameters, so tests do not touch the real ones. Empty when the folder is not known.
 inline std::filesystem::path commonPrefsPathFor(const std::string& home, const std::string& configHome, const std::string& appData) {

@@ -2,6 +2,7 @@
 
 #include "fairy_ui/common_prefs.h"
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -303,6 +304,182 @@ void test_override() {
   setCommonPrefsPathOverride({});
   CHECK(commonPrefsPath() == env);
 }
+// ---- migration from the per-plug-in files (loadCommonPrefsMigrated) ----
+
+void setAge(const fs::path& f, int secondsAgo) {
+  std::error_code ec;
+  fs::last_write_time(f, fs::file_time_type::clock::now() - std::chrono::seconds(secondsAgo), ec);
+}
+
+void test_migrate_copies_a_non_default() {
+  Scratch s;
+  const std::string pillow = "wear=Light\nnotes=Show\ntapeFont=Zeyada\nvaluesFont=Tape\nsize=90\n";
+  const std::string hotline = "wear=Heavy\nnotes=Show\ntapeFont=Zeyada\nvaluesFont=Tape\nsize=100\n";
+  write(s / "PillowTalk.prefs", pillow);
+  write(s / "Hotline.prefs", hotline);
+  const fs::path common = s / "Common.prefs";
+  const CommonPrefs r = loadCommonPrefsMigrated(common);
+  CHECK(fs::exists(common));
+  CHECK(r.wear == WearLevel::Heavy);
+  CHECK(r.notesShown && r.tapeFont == TapeFontId::Zeyada && r.handwrittenValues);
+  CHECK(r.recallMarks == RecallMode::Auto && !r.modelFoldersConfigured && r.modelFolders.empty());
+  const std::string text = read(common);
+  CHECK(contains(text, "wear=Heavy\n"));
+  CHECK(!contains(text, "notes=") && !contains(text, "tapeFont=") && !contains(text, "valuesFont="));
+  CHECK(!contains(text, "recallMarks=") && !contains(text, "modelFolder") && !contains(text, "size="));
+  CHECK(read(s / "PillowTalk.prefs") == pillow);   // the plug-in files are left as they were
+  CHECK(read(s / "Hotline.prefs") == hotline);
+  CHECK(loadCommonPrefs(common) == r);
+}
+
+void test_migrate_creates_nothing_when_all_default() {
+  Scratch s;
+  write(s / "PillowTalk.prefs", "wear=Light\nnotes=Show\ntapeFont=Zeyada\nvaluesFont=Tape\nsize=90\n");
+  write(s / "Hotline.prefs", "wear=Light\nrecallMarks=Auto\n");
+  write(s / "Empty.prefs", "");
+  const fs::path common = s / "Common.prefs";
+  CHECK(loadCommonPrefsMigrated(common) == CommonPrefs{});
+  CHECK(!fs::exists(common));
+  CHECK(loadCommonPrefsMigrated(s.dir / "NoSuchFolder" / "Common.prefs") == CommonPrefs{});
+  CHECK(!fs::exists(s.dir / "NoSuchFolder"));
+}
+
+void test_migrate_newest_wins() {
+  Scratch s;
+  write(s / "A.prefs", "tapeFont=RockSalt\n");
+  write(s / "B.prefs", "tapeFont=HomemadeApple\n");
+  setAge(s / "A.prefs", 3600);
+  setAge(s / "B.prefs", 60);   // B is the newer one
+  CHECK(loadCommonPrefsMigrated(s / "Common.prefs").tapeFont == TapeFontId::HomemadeApple);
+
+  Scratch t;   // the other way round: the name does not decide
+  write(t / "A.prefs", "tapeFont=RockSalt\n");
+  write(t / "B.prefs", "tapeFont=HomemadeApple\n");
+  setAge(t / "A.prefs", 60);
+  setAge(t / "B.prefs", 3600);
+  CHECK(loadCommonPrefsMigrated(t / "Common.prefs").tapeFont == TapeFontId::RockSalt);
+
+  Scratch u;   // same time: the first name in alphabetical order wins
+  write(u / "B.prefs", "tapeFont=HomemadeApple\n");
+  write(u / "A.prefs", "tapeFont=RockSalt\n");
+  const auto when = fs::file_time_type::clock::now() - std::chrono::seconds(600);
+  std::error_code ec;
+  fs::last_write_time(u / "A.prefs", when, ec);
+  fs::last_write_time(u / "B.prefs", when, ec);
+  CHECK(loadCommonPrefsMigrated(u / "Common.prefs").tapeFont == TapeFontId::RockSalt);
+
+  Scratch v;   // each key group is decided on its own: the newest file offering that group wins
+  write(v / "A.prefs", "wear=Heavy\ntapeFont=RockSalt\n");
+  write(v / "B.prefs", "wear=Light\ntapeFont=HomemadeApple\n");   // B offers no wear (Light is the default)
+  setAge(v / "A.prefs", 3600);
+  setAge(v / "B.prefs", 60);
+  const CommonPrefs r = loadCommonPrefsMigrated(v / "Common.prefs");
+  CHECK(r.wear == WearLevel::Heavy);
+  CHECK(r.tapeFont == TapeFontId::HomemadeApple);
+}
+
+void test_migrate_keeps_what_common_already_has() {
+  Scratch s;
+  const fs::path common = s / "Common.prefs";
+  write(common, "futureKey=7\nwear=Off\n");
+  write(s / "Hotline.prefs", "wear=Heavy\nnotes=Hide\n");
+  const CommonPrefs r = loadCommonPrefsMigrated(common);
+  CHECK(r.wear == WearLevel::Off);
+  CHECK(!r.notesShown);
+  const std::string text = read(common);
+  CHECK(contains(text, "wear=Off") && !contains(text, "wear=Heavy"));
+  CHECK(contains(text, "notes=Hide"));
+  CHECK(contains(text, "futureKey=7"));   // the lines already there stay
+  CHECK(!contains(text, "tapeFont=") && !contains(text, "valuesFont=") && !contains(text, "recallMarks="));
+  // A key that is in Common.prefs with its default value is decided too: it is not migrated over.
+  Scratch t;
+  write(t / "Common.prefs", "wear=Light\n");
+  write(t / "Hotline.prefs", "wear=Heavy\n");
+  CHECK(loadCommonPrefsMigrated(t / "Common.prefs").wear == WearLevel::Light);
+  CHECK(read(t / "Common.prefs") == "wear=Light\n");   // nothing to migrate: not even rewritten
+}
+
+void test_migrate_model_folders_as_a_block() {
+  Scratch s;
+  write(s / "A.prefs", "modelFolders=set\nmodelFolder=/a1\nmodelFolder=/a2\n");
+  write(s / "B.prefs", "modelFolders=set\nmodelFolder=/b1\n");
+  setAge(s / "A.prefs", 3600);
+  setAge(s / "B.prefs", 60);
+  CommonPrefs r = loadCommonPrefsMigrated(s / "Common.prefs");
+  CHECK(r.modelFoldersConfigured);
+  CHECK((r.modelFolders == std::vector<std::string>{"/b1"}));   // not merged with A's
+  const std::string text = read(s / "Common.prefs");
+  CHECK(contains(text, "modelFolders=set") && contains(text, "modelFolder=/b1") && !contains(text, "/a1"));
+  CHECK(!contains(text, "wear=") && !contains(text, "notes="));
+
+  Scratch t;   // a configured but empty list is a choice, and the newest one
+  write(t / "A.prefs", "modelFolders=set\nmodelFolder=/a1\n");
+  write(t / "B.prefs", "modelFolders=set\n");
+  setAge(t / "A.prefs", 3600);
+  setAge(t / "B.prefs", 60);
+  r = loadCommonPrefsMigrated(t / "Common.prefs");
+  CHECK(r.modelFoldersConfigured && r.modelFolders.empty());
+  CHECK(contains(read(t / "Common.prefs"), "modelFolders=set"));
+
+  Scratch u;   // an empty configured list alone is migrated too
+  write(u / "A.prefs", "modelFolders=set\n");
+  r = loadCommonPrefsMigrated(u / "Common.prefs");
+  CHECK(fs::exists(u / "Common.prefs") && r.modelFoldersConfigured && r.modelFolders.empty());
+}
+
+void test_migrate_ignores_tmp_and_garbage() {
+  Scratch s;
+  write(s / "X.prefs.tmp", "wear=Heavy\n");
+  write(s / "X.prefs.123.456.tmp", "wear=Heavy\n");
+  write(s / "notes.txt", "wear=Heavy\n");
+  write(s / "Bin.prefs", std::string("wear=Heavy\n\0\0binary", 19));
+  write(s / "Big.prefs", "wear=Heavy\n" + std::string(kMaxCommonPrefsBytes, '#'));
+  fs::create_directories(s / "Dir.prefs");
+  const fs::path common = s / "Common.prefs";
+  CHECK(loadCommonPrefsMigrated(common) == CommonPrefs{});
+  CHECK(!fs::exists(common));
+
+  // At most 32 files are read; the ones that cannot be read do not count.
+  Scratch t;
+  for (int i = 0; i < 5; ++i) write(t.dir / ("a" + std::to_string(i) + ".prefs"), std::string("wear=Heavy\n\0", 12));   // binary
+  for (int i = 0; i < 31; ++i) {
+    char name[32];
+    std::snprintf(name, sizeof name, "f%02d.prefs", i);
+    write(t.dir / name, "wear=Light\n");   // read, offers nothing
+  }
+  write(t / "f31.prefs", "wear=Heavy\n");        // the 32nd file read
+  write(t / "f32.prefs", "tapeFont=RockSalt\n");   // the 33rd: not read
+  const CommonPrefs r = loadCommonPrefsMigrated(t / "Common.prefs");
+  CHECK(r.wear == WearLevel::Heavy);
+  CHECK(r.tapeFont == TapeFontId::Zeyada);
+  CHECK(!contains(read(t / "Common.prefs"), "tapeFont"));
+}
+
+void test_migrate_is_idempotent() {
+  Scratch s;
+  write(s / "Hotline.prefs", "wear=Heavy\nmodelFolders=set\nmodelFolder=/a\n");
+  const fs::path common = s / "Common.prefs";
+  const CommonPrefs first = loadCommonPrefsMigrated(common);
+  CHECK(first.wear == WearLevel::Heavy && first.modelFoldersConfigured);
+  setAge(common, 7200);   // so a rewrite would show in the modification time
+  const auto stamp = fs::last_write_time(common);
+  const std::string text = read(common);
+  const CommonPrefs second = loadCommonPrefsMigrated(common);
+  CHECK(second == first);
+  CHECK(fs::last_write_time(common) == stamp);
+  CHECK(read(common) == text);
+  // and a plug-in file edited afterwards does not override a key that is now decided
+  write(s / "Hotline.prefs", "wear=Off\n");
+  CHECK(loadCommonPrefsMigrated(common).wear == WearLevel::Heavy);
+  CHECK(fs::last_write_time(common) == stamp);
+}
+
+void test_migrate_unknown_folder() {
+  CHECK(loadCommonPrefsMigrated(fs::path{}) == CommonPrefs{});
+  const bool existed = fs::exists("Common.prefs");
+  CHECK(loadCommonPrefsMigrated(fs::path("Common.prefs")) == CommonPrefs{});   // no parent folder
+  CHECK(fs::exists("Common.prefs") == existed);
+}
 } // namespace
 
 int main() {
@@ -322,6 +499,14 @@ int main() {
   test_update_fails_on_unwritable_path();
   test_path_per_os();
   test_override();
+  test_migrate_copies_a_non_default();
+  test_migrate_creates_nothing_when_all_default();
+  test_migrate_newest_wins();
+  test_migrate_keeps_what_common_already_has();
+  test_migrate_model_folders_as_a_block();
+  test_migrate_ignores_tmp_and_garbage();
+  test_migrate_is_idempotent();
+  test_migrate_unknown_folder();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }
   std::puts("fairy_ui_common_prefs_tests: ok");
   return 0;

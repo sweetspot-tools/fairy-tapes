@@ -92,7 +92,7 @@
 - Consumes: Task 1.
 - Produces: `CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFile);` Rilegge `commonFile`; per ogni gruppo di chiavi **assente** in `commonFile` cerca nei file `*.prefs` della stessa cartella (esclusi `commonFile` stesso e i `.tmp`, al più 32 file, ognuno entro `kMaxCommonPrefsBytes`) un valore **diverso dal predefinito** (per le cartelle: `modelFolders=set`, anche con lista vuota, vale come scelta); se più file offrono un valore per lo stesso gruppo vince il file con data di modifica più recente (a parità, il nome in ordine alfabetico); scrive i gruppi trovati con `updateCommonPrefs` e restituisce il risultato di `loadCommonPrefs`. Se non c'è niente da migrare non crea `commonFile`. Non cancella e non tocca i file dei plugin.
 
-- [ ] **Step 1: Test che falliscono**:
+- [x] **Step 1: Test che falliscono**:
   - `test_migrate_copies_a_non_default`: cartella con `PillowTalk.prefs` = `wear=Light\nnotes=Show\ntapeFont=Zeyada\nvaluesFont=Tape\nsize=90\n` e `Hotline.prefs` = `wear=Heavy\n...` (resto predefinito): dopo la chiamata `Common.prefs` esiste, ha `wear=Heavy` e nessuna delle altre chiavi; i due file originali sono identici a prima.
   - `test_migrate_creates_nothing_when_all_default`: solo file con valori predefiniti: `Common.prefs` non esiste e il risultato è `CommonPrefs{}`.
   - `test_migrate_newest_wins`: due file con `tapeFont` diverso e non predefinito; si imposta la data di modifica (`std::filesystem::last_write_time`) del secondo più recente: vince il secondo.
@@ -101,10 +101,10 @@
   - `test_migrate_ignores_tmp_and_garbage`: `X.prefs.tmp`, un `.prefs` binario e uno oltre il limite non contano; più di 32 file: se ne leggono 32.
   - `test_migrate_is_idempotent`: una seconda chiamata non riscrive `Common.prefs` (stessa data di modifica) e dà lo stesso risultato.
   - `test_migrate_unknown_folder`: percorso `commonFile` vuoto dà predefiniti senza lanciare.
-- [ ] **Step 2: Esegui** il target, atteso `FAIL` o errore di compilazione per `loadCommonPrefsMigrated`.
-- [ ] **Step 3: Implementa** `loadCommonPrefsMigrated`. Per ogni file legge il testo con gli stessi limiti di `loadCommonPrefs` e usa `parseCommonPrefsEx` per sapere quali chiavi ha. Un valore è "da migrare" se la chiave è presente e il suo valore differisce da `CommonPrefs{}`.
-- [ ] **Step 4: Esegui** il target. Atteso: nessun `FAIL`.
-- [ ] **Step 5: Spunta questo compito nel piano** (la spec §6.4 dice già che la migrazione legge tutti i file `*.prefs` della cartella). Commit `chore(shared-ui): migrate the per-plug-in preferences into the common file` con i file per nome.
+- [x] **Step 2: Esegui** il target, atteso `FAIL` o errore di compilazione per `loadCommonPrefsMigrated`.
+- [x] **Step 3: Implementa** `loadCommonPrefsMigrated`. Per ogni file legge il testo con gli stessi limiti di `loadCommonPrefs` e usa `parseCommonPrefsEx` per sapere quali chiavi ha. Un valore è "da migrare" se la chiave è presente e il suo valore differisce da `CommonPrefs{}`.
+- [x] **Step 4: Esegui** il target. Atteso: nessun `FAIL`.
+- [x] **Step 5: Spunta questo compito nel piano** (la spec §6.4 dice già che la migrazione legge tutti i file `*.prefs` della cartella). Commit `chore(shared-ui): migrate the per-plug-in preferences into the common file` con i file per nome.
 
 ---
 
