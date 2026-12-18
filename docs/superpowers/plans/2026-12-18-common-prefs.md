@@ -122,7 +122,7 @@
   - `RecallMode commonRecallMode() noexcept;` = `commonPrefsCached().recallMarks`.
   - `void invalidateCommonPrefsCache();` (usata da `updateCommonPrefs` e da `setCommonPrefsPathOverride`).
 
-- [ ] **Step 1: Test che falliscono**:
+- [x] **Step 1: Test che falliscono**:
   - `test_watcher_sees_a_change`: file con `wear=Heavy`; watcher nuovo, `poll()` dà `true` e `prefs().wear == Heavy`; secondo `poll()` senza modifiche dà `false`.
   - `test_watcher_same_size_same_second`: si scrive `notes=Show\n`, `poll`; si riscrive `notes=Hide\n` con la stessa data di modifica (`last_write_time` rimessa uguale) e `now` entro 2 secondi: `poll` dà `true`. Con `now` oltre 2 secondi dalla data e data/dimensione invariate: `false` senza rileggere (verificato cambiando il contenuto con data e dimensione uguali).
   - `test_watcher_file_removed_and_back`: file con `wear=Heavy`, `poll`; si cancella: `poll` dà `true` e `prefs() == CommonPrefs{}`; si riscrive: `poll` dà `true`.
@@ -131,10 +131,10 @@
   - `test_cache_external_change`: si riscrive il file senza `updateCommonPrefs`; entro un secondo la cache può restare com'era, dopo che `setCommonPrefsPathOverride` la azzera dà il nuovo valore.
   - `test_cache_never_throws`: override su cartella al posto del file, su percorso vuoto, su file binario: `commonRecallMode() == Auto` e nessuna eccezione.
   - `test_cache_migrates_once`: con un `Pillow.prefs` con `wear=Heavy` accanto, `commonPrefsCached().wear == Heavy` e `Common.prefs` esiste.
-- [ ] **Step 2: Esegui**, atteso errore o `FAIL`.
-- [ ] **Step 3: Implementa** le firme dell'Interfaces. L'uguaglianza dei contenuti è `CommonPrefs::operator==`.
-- [ ] **Step 4: Esegui**, atteso nessun `FAIL`. Poi tutti i test di `shared/ui` già esistenti che si compilano senza VSTGUI (`fairy_ui_wear_tests`, `fairy_ui_editor_size_tests`) per vedere che nulla si rompe.
-- [ ] **Step 5: Spunta i compiti, commit** `chore(shared-ui): watch and cache the common preferences`.
+- [x] **Step 2: Esegui**, atteso errore o `FAIL`.
+- [x] **Step 3: Implementa** le firme dell'Interfaces. L'uguaglianza dei contenuti è `CommonPrefs::operator==`.
+- [x] **Step 4: Esegui**, atteso nessun `FAIL`. Poi tutti i test di `shared/ui` già esistenti che si compilano senza VSTGUI (`fairy_ui_wear_tests`, `fairy_ui_editor_size_tests`) per vedere che nulla si rompe.
+- [x] **Step 5: Spunta i compiti, commit** `chore(shared-ui): watch and cache the common preferences`.
 
 ---
 

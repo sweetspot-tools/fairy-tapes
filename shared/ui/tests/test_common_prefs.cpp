@@ -2,13 +2,16 @@
 
 #include "fairy_ui/common_prefs.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <random>
 #include <string>
 #include <system_error>
+#include <thread>
 
 using namespace FairyTapes::Ui;
 namespace fs = std::filesystem;
@@ -480,6 +483,255 @@ void test_migrate_unknown_folder() {
   CHECK(loadCommonPrefsMigrated(fs::path("Common.prefs")) == CommonPrefs{});   // no parent folder
   CHECK(fs::exists("Common.prefs") == existed);
 }
+
+// ---- CommonPrefsWatcher -------------------------------------------------------------------------------------------
+
+void test_watcher_sees_a_change() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  write(f, "wear=Heavy\n");
+  CommonPrefsWatcher w(f);
+  CHECK(w.prefs() == CommonPrefs{});   // the constructor does not read the file
+  CHECK(w.poll());
+  CHECK(w.prefs().wear == WearLevel::Heavy);
+  CHECK(!w.poll());                    // nothing changed
+  CHECK(!w.poll());
+
+  // a change of size is seen even when the modification time is old and the same as before
+  setAge(f, 60);
+  CHECK(!w.poll());                    // only the date moved: the content is the same
+  write(f, "wear=Heavy\nnotes=Hide\n");
+  setAge(f, 30);
+  CHECK(w.poll());
+  CHECK(w.prefs().wear == WearLevel::Heavy && !w.prefs().notesShown);
+  CHECK(!w.poll());
+
+  // a new date with the same values is not a change for the caller
+  write(f, "# a comment\nwear=Heavy\nnotes=Hide\n");
+  CHECK(!w.poll());
+
+  w.reset();                           // forgets the values too: the next poll sees everything as new
+  CHECK(w.prefs() == CommonPrefs{});
+  CHECK(w.poll());
+  CHECK(w.prefs().wear == WearLevel::Heavy);
+}
+
+void test_watcher_same_size_same_second() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  const auto now = fs::file_time_type::clock::now();
+  std::error_code ec;
+
+  // Same size, same modification time, and the time is within 2 seconds of `now`: the content is read again.
+  write(f, "notes=Show\n");
+  CommonPrefsWatcher w(f);
+  w.poll(now);
+  const auto when = fs::last_write_time(f, ec);
+  write(f, "notes=Hide\n");
+  fs::last_write_time(f, when, ec);
+  CHECK(!ec && fs::last_write_time(f, ec) == when);
+  CHECK(w.poll(now));
+  CHECK(!w.prefs().notesShown);
+
+  // The time is more than 2 seconds before `now` and the date and size are as before: the file is not read again.
+  const fs::path g = s / "Other.prefs";
+  write(g, "notes=Hide\n");
+  setAge(g, 60);
+  CommonPrefsWatcher v(g);
+  CHECK(v.poll(now));
+  CHECK(!v.prefs().notesShown);
+  const auto old = fs::last_write_time(g, ec);
+  write(g, "notes=Show\n");            // same size
+  fs::last_write_time(g, old, ec);     // same date
+  CHECK(!v.poll(now));
+  CHECK(!v.prefs().notesShown);        // still the old content: it was not read
+  CHECK(v.poll(old + std::chrono::seconds(1)));   // the same file, seen as recent: now it is read
+  CHECK(v.prefs().notesShown);
+}
+
+void test_watcher_file_removed_and_back() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  CommonPrefsWatcher none(f);
+  CHECK(!none.poll());                 // no file and defaults before: no change
+  CHECK(!none.poll());
+
+  write(f, "wear=Heavy\n");
+  CommonPrefsWatcher w(f);
+  CHECK(w.poll());
+  CHECK(w.prefs().wear == WearLevel::Heavy);
+  std::error_code ec;
+  fs::remove(f, ec);
+  CHECK(w.poll());                     // the user deleted it: back to the defaults
+  CHECK(w.prefs() == CommonPrefs{});
+  CHECK(!w.poll());
+  write(f, "wear=Heavy\n");
+  CHECK(w.poll());
+  CHECK(w.prefs().wear == WearLevel::Heavy);
+
+  fs::remove(f, ec);                   // a folder where the file should be counts as no file
+  fs::create_directories(f, ec);
+  CHECK(w.poll());
+  CHECK(w.prefs() == CommonPrefs{});
+}
+
+void test_watcher_corrupt_file() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  write(f, std::string("wear=Heavy\n\0\0binary", 19));
+  CommonPrefsWatcher w(f);
+  bool threw = false;
+  bool changed = true;
+  try {
+    changed = w.poll();
+  } catch (...) {
+    threw = true;
+  }
+  CHECK(!threw);
+  CHECK(!changed);                     // defaults before and defaults now
+  CHECK(w.prefs() == CommonPrefs{});
+
+  write(f, "wear=Heavy\n");
+  CHECK(w.poll());
+  write(f, std::string(kMaxCommonPrefsBytes + 1, 'x'));   // oversized
+  threw = false;
+  try {
+    changed = w.poll();
+  } catch (...) {
+    threw = true;
+  }
+  CHECK(!threw);
+  CHECK(changed);
+  CHECK(w.prefs() == CommonPrefs{});
+
+  CommonPrefsWatcher empty{fs::path{}};   // no path at all
+  CHECK(!empty.poll());
+  CHECK(empty.prefs() == CommonPrefs{});
+}
+
+// ---- Process-wide cache -------------------------------------------------------------------------------------------
+
+void test_cache_follows_the_file() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  setCommonPrefsPathOverride(f);
+  CHECK(commonRecallMode() == RecallMode::Auto);
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.recallMarks = RecallMode::Manual; }));
+  CHECK(commonRecallMode() == RecallMode::Manual);   // the write invalidated the cache
+  CHECK(commonPrefsCached().recallMarks == RecallMode::Manual);
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.recallMarks = RecallMode::Auto; }));
+  CHECK(commonRecallMode() == RecallMode::Auto);
+  setCommonPrefsPathOverride({});
+}
+
+void test_cache_external_change() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  setCommonPrefsPathOverride(f);
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.recallMarks = RecallMode::Manual; }));
+  CHECK(commonRecallMode() == RecallMode::Manual);
+  write(f, "recallMarks=Auto\n");      // not through updateCommonPrefs: within a second the cache may still say Manual
+  setCommonPrefsPathOverride(f);       // resetting the override empties the cache
+  CHECK(commonRecallMode() == RecallMode::Auto);
+
+  // With the re-check interval at zero the cache looks at the file on every call, as it does once a second.
+  common_prefs_detail::cacheRecheckMillis() = 0;
+  write(f, "recallMarks=Manual\n");
+  CHECK(commonRecallMode() == RecallMode::Manual);   // size changed
+  write(f, "recallMarks=Auto\n\n\n");
+  CHECK(commonRecallMode() == RecallMode::Auto);
+  const fs::path g = s / "Other.prefs";   // same size and same date, but recent: the content is still read again
+  write(g, "recallMarks=Auto\n\n\n");
+  setCommonPrefsPathOverride(g);
+  CHECK(commonRecallMode() == RecallMode::Auto);
+  std::error_code ec;
+  const auto when = fs::last_write_time(g, ec);
+  write(g, "recallMarks=Manual\n");
+  fs::last_write_time(g, when, ec);
+  CHECK(commonRecallMode() == RecallMode::Manual);
+  common_prefs_detail::cacheRecheckMillis() = 1000;
+  setCommonPrefsPathOverride({});
+}
+
+void test_cache_never_throws() {
+  Scratch s;
+  bool threw = false;
+  const auto probe = [&](const fs::path& file) {
+    setCommonPrefsPathOverride(file);
+    try {
+      CHECK(commonRecallMode() == RecallMode::Auto);
+      CHECK(commonPrefsCached() == CommonPrefs{});
+    } catch (...) {
+      threw = true;
+    }
+  };
+  fs::create_directories(s / "folder.prefs");
+  probe(s / "folder.prefs");           // a folder where the file should be
+  write(s / "Binary.prefs", std::string("recallMarks=Manual\n\0\0binary", 26));
+  probe(s / "Binary.prefs");
+  write(s / "Big.prefs", "recallMarks=Manual\n" + std::string(kMaxCommonPrefsBytes, '#'));
+  probe(s / "Big.prefs");
+  probe(s / "missing" / "Common.prefs");   // a folder that does not exist
+  CHECK(!fs::exists(s / "missing"));       // reading does not create it
+#ifndef _WIN32
+  // No override and no home folder: the path is empty.
+  const char* home = std::getenv("HOME");
+  const char* xdg = std::getenv("XDG_CONFIG_HOME");
+  const std::string oldHome = home ? home : "", oldXdg = xdg ? xdg : "";
+  setenv("HOME", "", 1);
+  unsetenv("XDG_CONFIG_HOME");
+  probe(fs::path{});
+  CHECK(commonPrefsPath().empty());
+  if (home) setenv("HOME", oldHome.c_str(), 1); else unsetenv("HOME");
+  if (xdg) setenv("XDG_CONFIG_HOME", oldXdg.c_str(), 1);
+#endif
+  CHECK(!threw);
+  setCommonPrefsPathOverride({});
+}
+
+void test_cache_migrates_once() {
+  Scratch s;
+  write(s / "Pillow.prefs", "wear=Heavy\nsize=90\n");
+  const fs::path common = s / "Common.prefs";
+  setCommonPrefsPathOverride(common);
+  CHECK(commonPrefsCached().wear == WearLevel::Heavy);
+  CHECK(fs::exists(common));
+  CHECK(read(common).find("wear=Heavy") != std::string::npos);
+
+  // Later reads of the same file do not look at the plug-in files again.
+  write(s / "Pillow.prefs", "wear=Heavy\ntapeFont=RockSalt\n");
+  CHECK(updateCommonPrefs(common, [](CommonPrefs& p) { p.notesShown = false; }));
+  const CommonPrefs c = commonPrefsCached();
+  CHECK(c.wear == WearLevel::Heavy && !c.notesShown);
+  CHECK(c.tapeFont == TapeFontId::Zeyada);
+  CHECK(read(common).find("tapeFont") == std::string::npos);
+  setCommonPrefsPathOverride({});
+}
+
+void test_cache_threads() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  setCommonPrefsPathOverride(f);
+  std::atomic<bool> stop{false};
+  std::atomic<int> bad{0};
+  std::vector<std::thread> readers;
+  for (int i = 0; i < 4; ++i)
+    readers.emplace_back([&] {
+      while (!stop) {
+        const CommonPrefs p = commonPrefsCached();
+        if (p.recallMarks != RecallMode::Auto && p.recallMarks != RecallMode::Manual) ++bad;
+        (void)commonRecallMode();
+      }
+    });
+  for (int i = 0; i < 100; ++i)
+    updateCommonPrefs(f, [i](CommonPrefs& p) { p.recallMarks = i % 2 ? RecallMode::Manual : RecallMode::Auto; });
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.recallMarks = RecallMode::Manual; }));
+  stop = true;
+  for (auto& t : readers) t.join();
+  CHECK(bad == 0);
+  CHECK(commonRecallMode() == RecallMode::Manual);
+  setCommonPrefsPathOverride({});
+}
 } // namespace
 
 int main() {
@@ -507,6 +759,15 @@ int main() {
   test_migrate_ignores_tmp_and_garbage();
   test_migrate_is_idempotent();
   test_migrate_unknown_folder();
+  test_watcher_sees_a_change();
+  test_watcher_same_size_same_second();
+  test_watcher_file_removed_and_back();
+  test_watcher_corrupt_file();
+  test_cache_follows_the_file();
+  test_cache_external_change();
+  test_cache_never_throws();
+  test_cache_migrates_once();
+  test_cache_threads();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }
   std::puts("fairy_ui_common_prefs_tests: ok");
   return 0;

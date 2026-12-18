@@ -16,7 +16,8 @@
  * Reading never throws. Writing (updateCommonPrefs) reads the file again right before it writes, changes only the keys
  * the caller changed, keeps the keys it does not know (a newer plug-in's) and replaces the file atomically, so two
  * plug-ins changing different keys at about the same time do not undo each other. A failed write is reported, never fatal.
- * Nothing here is meant for the audio thread.
+ * CommonPrefsWatcher follows the file for an open editor; commonPrefsCached() / commonRecallMode() give the process-wide
+ * view for code with no editor (a project being loaded). Nothing here is meant for the audio thread.
  */
 
 #pragma once
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -75,9 +77,18 @@ struct CommonPrefsRead {
   uint32_t present = 0;   // the keys found with a valid value
 };
 
-/// Called after every successful write of the file and when the test path changes, so a process-wide cache of the file
-/// (added with the file watcher) is read again.
-inline void invalidateCommonPrefsCache() {}
+namespace common_prefs_detail {
+/// Bumped by invalidateCommonPrefsCache(); the process-wide cache remembers the value it was loaded under. An atomic, not
+/// a lock, because the cache itself calls updateCommonPrefs (the migration) while it holds its own mutex.
+inline std::atomic<unsigned>& cacheGeneration() {
+  static std::atomic<unsigned> generation{0};
+  return generation;
+}
+} // namespace common_prefs_detail
+
+/// Called after every successful write of the file and when the test path changes: the next commonPrefsCached() reads the
+/// file again. Cheap and lock-free.
+inline void invalidateCommonPrefsCache() { common_prefs_detail::cacheGeneration().fetch_add(1); }
 
 namespace common_prefs_detail {
 
@@ -441,6 +452,182 @@ inline std::filesystem::path commonPrefsPath() {
 #endif
   } catch (...) {
     return {};
+  }
+}
+
+namespace common_prefs_detail {
+
+/// What one stat of the file says. `exists` is false for a missing file, a folder, or anything that cannot be stat'ed.
+struct FileStamp {
+  bool exists = false;
+  std::filesystem::file_time_type time{};
+  std::uintmax_t size = 0;
+};
+
+inline FileStamp readStamp(const std::filesystem::path& file) {
+  namespace fs = std::filesystem;
+  FileStamp s;
+  try {
+    if (file.empty()) return s;
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec) || ec) return s;
+    const auto size = fs::file_size(file, ec);
+    if (ec) return s;
+    const auto time = fs::last_write_time(file, ec);
+    if (ec) return s;
+    s.exists = true;
+    s.time = time;
+    s.size = size;
+  } catch (...) {
+    s = FileStamp{};
+  }
+  return s;
+}
+
+/// A file modified less than 2 seconds before `now` may still change without its date or size showing it (coarse
+/// timestamps, two writes of the same size such as Show and Hide): its content is read again each time.
+inline bool recentlyModified(const FileStamp& s, std::filesystem::file_time_type now) {
+  try {
+    return s.time > now - std::chrono::seconds(2);
+  } catch (...) {
+    return true;
+  }
+}
+
+/// True when the content has to be read: the file is new to the caller, or its date or size changed, or its date is recent.
+inline bool contentMayHaveChanged(bool seenBefore, const FileStamp& before, const FileStamp& now, std::filesystem::file_time_type clockNow) {
+  return !seenBefore || !before.exists || now.time != before.time || now.size != before.size || recentlyModified(now, clockNow);
+}
+
+} // namespace common_prefs_detail
+
+/**
+ * Follows the file for an open editor, from the editor's own timer (about once a second; no thread, no operating system
+ * watcher). poll() does one stat and reads the content only when the date or size changed or the date is recent (see
+ * common_prefs_detail::recentlyModified); it returns true only when the preferences read differ from prefs() as they were.
+ * A missing, unreadable, binary or oversized file reads as the defaults, so a file the user deletes is a change when the
+ * values were not the defaults. The constructor reads nothing: prefs() starts as the defaults and the first poll compares
+ * the file with them. Never throws.
+ */
+class CommonPrefsWatcher {
+public:
+  explicit CommonPrefsWatcher(std::filesystem::path file) : file_(std::move(file)) {}
+
+  bool poll(std::filesystem::file_time_type now = std::filesystem::file_time_type::clock::now()) {
+    using namespace common_prefs_detail;
+    try {
+      const FileStamp stamp = readStamp(file_);
+      if (!stamp.exists) {
+        stamp_ = stamp;
+        seen_ = true;
+        return assign(CommonPrefs{});
+      }
+      if (!contentMayHaveChanged(seen_, stamp_, stamp, now)) return false;
+      stamp_ = stamp;
+      seen_ = true;
+      return assign(loadCommonPrefs(file_));
+    } catch (...) {
+      return false;
+    }
+  }
+
+  const CommonPrefs& prefs() const { return prefs_; }
+
+  /// Forgets the date, the size and the values: the next poll reads the file as if it had never been seen.
+  void reset() {
+    stamp_ = common_prefs_detail::FileStamp{};
+    seen_ = false;
+    prefs_ = CommonPrefs{};
+  }
+
+private:
+  bool assign(CommonPrefs fresh) {
+    const bool changed = !(fresh == prefs_);
+    prefs_ = std::move(fresh);
+    return changed;
+  }
+
+  std::filesystem::path file_;
+  common_prefs_detail::FileStamp stamp_;
+  bool seen_ = false;
+  CommonPrefs prefs_;
+};
+
+namespace common_prefs_detail {
+
+/// How often commonPrefsCached() looks at the file (milliseconds). A variable only so a test can make the look happen on every call.
+inline std::atomic<long long>& cacheRecheckMillis() {
+  static std::atomic<long long> millis{1000};
+  return millis;
+}
+
+struct CacheState {
+  std::mutex mutex;
+  bool loaded = false;
+  unsigned generation = 0;                  // the value of cacheGeneration() the content was read under
+  std::filesystem::path path;               // the file the content comes from
+  std::filesystem::path migratedFor;        // the file the plug-in files were last looked at for
+  FileStamp stamp;
+  std::chrono::steady_clock::time_point checked{};
+  CommonPrefs value;
+};
+
+inline CacheState& cacheState() {
+  static CacheState state;
+  return state;
+}
+
+} // namespace common_prefs_detail
+
+/**
+ * The preferences as the process last saw them, for code that has no editor to poll from (a project being loaded in the
+ * processor or the controller). The mutex makes it safe from any thread but the audio one: it may read the disk. The first
+ * call for a file, and the first one after the test path changes, reads it with loadCommonPrefsMigrated; the following ones
+ * look at the file again (a stat) at most once a second and read it only when it changed, and a write made here through
+ * updateCommonPrefs is seen at once. On any error: the defaults. Never throws.
+ */
+inline CommonPrefs commonPrefsCached() noexcept {
+  using namespace common_prefs_detail;
+  try {
+    CacheState& c = cacheState();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    const auto steadyNow = std::chrono::steady_clock::now();
+    const unsigned generation = cacheGeneration().load();
+    const bool current = c.loaded && c.generation == generation;
+    if (current && steadyNow - c.checked < std::chrono::milliseconds(cacheRecheckMillis().load())) return c.value;
+
+    const std::filesystem::path path = commonPrefsPath();
+    const FileStamp stamp = readStamp(path);   // before the read: a change during it is seen at the next look
+    if (current && path == c.path) {
+      c.checked = steadyNow;
+      if (contentMayHaveChanged(true, c.stamp, stamp, std::filesystem::file_time_type::clock::now())) {
+        c.value = loadCommonPrefs(path);
+        c.stamp = stamp;
+      }
+      return c.value;
+    }
+
+    c.loaded = false;   // stays false when the read below fails: the next call tries again
+    const bool migrate = path != c.migratedFor;
+    c.value = migrate ? loadCommonPrefsMigrated(path) : loadCommonPrefs(path);
+    if (migrate) c.migratedFor = path;
+    c.path = path;
+    c.stamp = stamp;
+    c.generation = generation;
+    c.checked = steadyNow;
+    c.loaded = true;
+    return c.value;
+  } catch (...) {
+    return CommonPrefs{};
+  }
+}
+
+/// How the recall marks are set when a project is loaded: the user's choice in Common.prefs, Auto on any error.
+inline RecallMode commonRecallMode() noexcept {
+  try {
+    return commonPrefsCached().recallMarks;
+  } catch (...) {
+    return RecallMode::Auto;
   }
 }
 
