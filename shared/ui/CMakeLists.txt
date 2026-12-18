@@ -40,6 +40,11 @@ add_executable(fairy_ui_wear_tests tests/test_wear.cpp)
 target_link_libraries(fairy_ui_wear_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_wear_tests COMMAND fairy_ui_wear_tests)
 
+# Common preferences file (Common.prefs): parsing and limits, update that keeps other plug-ins' lines, atomic write, path.
+add_executable(fairy_ui_common_prefs_tests tests/test_common_prefs.cpp)
+target_link_libraries(fairy_ui_common_prefs_tests PRIVATE fairy_ui)
+add_test(NAME fairy_ui_common_prefs_tests COMMAND fairy_ui_common_prefs_tests)
+
 add_executable(fairy_ui_silkscreen_tests tests/test_silkscreen.cpp)
 target_link_libraries(fairy_ui_silkscreen_tests PRIVATE fairy_ui)
 add_test(NAME fairy_ui_silkscreen_tests COMMAND fairy_ui_silkscreen_tests)

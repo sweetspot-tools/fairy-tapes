@@ -60,7 +60,7 @@
   - `std::filesystem::path commonPrefsPathFor(const std::string& home, const std::string& configHome, const std::string& appData);` `std::filesystem::path commonPrefsPath();` `void setCommonPrefsPathOverride(const std::filesystem::path& file);` (solo test; vuoto toglie l'override; `commonPrefsPath()` lo restituisce se impostato).
   - `constexpr std::uintmax_t kMaxCommonPrefsBytes = 256 * 1024; constexpr std::size_t kMaxModelFolders = 64, kMaxFolderBytes = 4096;`
 
-- [ ] **Step 1: Scrivi i test che falliscono** in `shared/ui/tests/test_common_prefs.cpp`, con il macro `CHECK` di `test_wear.cpp`. Nomi e asserzioni:
+- [x] **Step 1: Scrivi i test che falliscono** in `shared/ui/tests/test_common_prefs.cpp`, con il macro `CHECK` di `test_wear.cpp`. Nomi e asserzioni:
   - `test_defaults`: `CommonPrefs{}` ha Light, `notesShown`, Zeyada, `handwrittenValues`, Auto, nessuna cartella.
   - `test_parse_every_key`: `parseCommonPrefs("wear=Heavy\nnotes=Hide\ntapeFont=RockSalt\nvaluesFont=Standard\nrecallMarks=Manual\nmodelFolders=set\nmodelFolder=/a\nmodelFolder=/b\n")` dà i valori e `modelFolders == {"/a","/b"}`; `parseCommonPrefsEx(...).present == 63`.
   - `test_bad_values_fall_back_one_by_one`: `wear=Rusty`, `notes=Hide`, `tapeFont=Comic`, `recallMarks=Sometimes` danno Light, `!notesShown`, Zeyada, Auto, e `present` contiene solo `kCkNotes`.
@@ -75,10 +75,10 @@
   - `test_update_fails_on_unwritable_path`: percorso vuoto, cartella al posto del file, genitore che è un file: `false`, nessuna eccezione.
   - `test_path_per_os`: `commonPrefsPathFor` sul sistema in prova: Linux `XDG_CONFIG_HOME` assoluto vince, relativo ignorato, altrimenti `home/.config`, tutto vuoto dà percorso vuoto; il nome finale è `FairyTapes/Common.prefs`.
   - `test_override`: dopo `setCommonPrefsPathOverride(x)`, `commonPrefsPath() == x`; dopo `setCommonPrefsPathOverride({})` torna quello dell'ambiente.
-- [ ] **Step 2: Aggiungi il target** in `shared/ui/CMakeLists.txt` come gli altri: `add_executable(fairy_ui_common_prefs_tests tests/test_common_prefs.cpp)`, `target_link_libraries(... PRIVATE fairy_ui)`, `add_test(NAME fairy_ui_common_prefs_tests COMMAND fairy_ui_common_prefs_tests)`. Esegui `cmake --build <scratch>/build -j2 --target fairy_ui_common_prefs_tests`. Atteso: errore di compilazione (header assente).
-- [ ] **Step 3: Implementa** `common_prefs.h` con le firme dell'Interfaces. Il parser riusa lo stile di `src/the-stripper/src/preferences.h` (`trim`, righe, chiavi). `updateCommonPrefs` legge il testo grezzo (vuoto se mancante, binario o troppo grande), tiene le righe con chiave non nota, e calcola le chiavi cambiate confrontando `CommonPrefs` prima e dopo `mutate`.
-- [ ] **Step 4: Esegui** `<scratch>/build/shared/ui/fairy_ui_common_prefs_tests` (percorso del target come lo mette CMake). Atteso: nessun `FAIL`, uscita 0.
-- [ ] **Step 5: Commit** `chore(shared-ui): add the common preferences library` con `git add -- shared/ui/include/fairy_ui/common_prefs.h shared/ui/tests/test_common_prefs.cpp shared/ui/CMakeLists.txt`.
+- [x] **Step 2: Aggiungi il target** in `shared/ui/CMakeLists.txt` come gli altri: `add_executable(fairy_ui_common_prefs_tests tests/test_common_prefs.cpp)`, `target_link_libraries(... PRIVATE fairy_ui)`, `add_test(NAME fairy_ui_common_prefs_tests COMMAND fairy_ui_common_prefs_tests)`. Esegui `cmake --build <scratch>/build -j2 --target fairy_ui_common_prefs_tests`. Atteso: errore di compilazione (header assente).
+- [x] **Step 3: Implementa** `common_prefs.h` con le firme dell'Interfaces. Il parser riusa lo stile di `src/the-stripper/src/preferences.h` (`trim`, righe, chiavi). `updateCommonPrefs` legge il testo grezzo (vuoto se mancante, binario o troppo grande), tiene le righe con chiave non nota, e calcola le chiavi cambiate confrontando `CommonPrefs` prima e dopo `mutate`.
+- [x] **Step 4: Esegui** `<scratch>/build/shared/ui/fairy_ui_common_prefs_tests` (percorso del target come lo mette CMake). Atteso: nessun `FAIL`, uscita 0.
+- [x] **Step 5: Commit** `chore(shared-ui): add the common preferences library` con `git add -- shared/ui/include/fairy_ui/common_prefs.h shared/ui/tests/test_common_prefs.cpp shared/ui/CMakeLists.txt`.
 
 ---
 
