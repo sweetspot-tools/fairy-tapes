@@ -94,12 +94,13 @@ Quando l'utente cambia una di queste impostazioni dal retro, l'editor chiama `up
 
 ### 6.4 Migrazione una tantum
 
-Per chiave, non per file. Alla prima lettura delle preferenze comuni, per ogni chiave **assente** in `Common.prefs` si guarda se il file del plugin (`<Plugin>.prefs`) la contiene con un valore da migrare. Se sì, la si copia nel file comune. I file attuali scrivono sempre tutte le chiavi, anche con il valore predefinito, quindi un valore predefinito non è una scelta dell'utente. Valgono queste regole (scelta mia):
+Per chiave, non per file. Alla prima lettura delle preferenze comuni, per ogni chiave **assente** in `Common.prefs` si leggono tutti gli altri file `*.prefs` della stessa cartella (al più 32) e si cerca un valore da migrare. Se c'è, lo si copia nel file comune. Così il risultato non dipende da quale plugin parte per primo. I file attuali scrivono sempre tutte le chiavi, anche con il valore predefinito, quindi un valore predefinito non è una scelta dell'utente. Valgono queste regole (scelta mia):
 
 - Un valore diverso dal predefinito vale più di uno predefinito, anche se il file è di un altro plugin. Un utente che ha scelto Heavy in Hotline non lo perde perché Pillow Talk è partito per primo con Light di fabbrica.
 - Se due file hanno valori diversi dal predefinito per la stessa chiave, vince quello del file modificato più di recente.
 - Se non c'è niente da migrare, cioè ogni chiave è assente o predefinita in tutti i file, `Common.prefs` non viene creato: un plugin con file vuoto, assente o tutto predefinito non occupa il posto degli altri.
-- Quando la migrazione ha scritto una chiave, quella chiave è decisa: i plugin che partono dopo trovano la chiave presente e ignorano la loro vecchia scelta.
+- Quando la migrazione ha scritto una chiave, quella chiave è decisa: da quel momento le scelte vecchie nei file dei plugin sono ignorate.
+- Il file comune contiene solo le chiavi migrate o cambiate dall'utente. Una chiave mai scelta non viene scritta, così non blocca la migrazione di un altro plugin.
 - Le chiavi vecchie restano nei file dei plugin, ignorate. La migrazione non cancella niente.
 - Le cartelle dei modelli sono un blocco solo, `modelFolders` più le righe `modelFolder`. Una lista configurata, anche vuota, conta come una scelta. Se The Stripper e Doggystyle hanno liste diverse vince il file modificato più di recente, come per le altre chiavi (vedi §10, decisione aperta 2).
 
