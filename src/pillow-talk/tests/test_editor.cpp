@@ -647,6 +647,35 @@ void test_editor_follows_the_file() {
   resetCommon();
 }
 
+// Two plug-ins change different keys almost together: B writes, A has not polled since (its view of the file is stale)
+// and writes another key. A's write changes only its own key, so B's choice stays in the file, and A picks it up at its
+// next poll. Two variants: two appearance keys, then the tape font and the RECALL MARKS mode.
+void test_stale_editor_does_not_overwrite_another_plugin_change() {
+  using FairyTapes::Ui::loadCommonPrefs;
+  resetCommon();
+  {
+    Editor a(g_ctl), b(g_ctl);
+    EditorTest::changeSetting(b, kSetWear, 2);    // B: HEAVY
+    EditorTest::changeSetting(a, kSetNotes, 0);   // A, not polled: still sees LIGHT
+    const FairyTapes::Ui::CommonPrefs c = loadCommonPrefs(commonFile());
+    ASSERT_TRUE(c.wear == FairyTapes::Ui::WearLevel::Heavy && !c.notesShown);
+    EditorTest::pollCommon(a);
+    ASSERT_TRUE(a.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && !EditorTest::common(a).notesShown);
+  }
+  resetCommon();
+  {
+    Editor a(g_ctl), b(g_ctl);
+    EditorTest::changeSetting(b, kSetTapeFont, 1);     // B: Rock Salt
+    EditorTest::changeSetting(a, kSetRecallMode, 1);   // A, not polled: still sees Zeyada
+    const FairyTapes::Ui::CommonPrefs c = loadCommonPrefs(commonFile());
+    ASSERT_TRUE(c.tapeFont == FairyTapes::Ui::TapeFontId::RockSalt && c.recallMarks == FairyTapes::Ui::RecallMode::Manual);
+    EditorTest::pollCommon(a);
+    ASSERT_TRUE(a.tapeFont() == FairyTapes::Ui::TapeFontId::RockSalt &&
+                EditorTest::common(a).recallMarks == FairyTapes::Ui::RecallMode::Manual);
+  }
+  resetCommon();
+}
+
 // The user deletes Common.prefs while an editor is open: the next poll gives the defaults.
 void test_poll_applies_removal() {
   writeCommon("wear=Heavy\nnotes=Hide\n");
@@ -849,6 +878,7 @@ int main() {
   RUN_TEST(test_wear_change_writes_common_file);
   RUN_TEST(test_editor_opens_with_common_values);
   RUN_TEST(test_editor_follows_the_file);
+  RUN_TEST(test_stale_editor_does_not_overwrite_another_plugin_change);
   RUN_TEST(test_poll_applies_removal);
   RUN_TEST(test_recall_row_reads_common);
   RUN_TEST(test_unknown_folder_still_applies);
