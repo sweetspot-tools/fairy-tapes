@@ -188,11 +188,11 @@
 
 **Interfaces:** come il Task 4. `isBehaviourSetting(int)` e `applyBehaviourSetting` perdono `kSetRecallMode` (restano senza chiavi di comportamento, o vengono tolti se nessuno le usa più: verifica con una ricerca nel plugin). `applyRecallOnLoad(PluginState&, RecallMode)`.
 
-- [ ] **Step 1: Test che falliscono**: stessi nomi del Task 4 sui test di Hotline (`test_back.cpp`, `test_decor.cpp`, `test_editor.cpp`, `test_hotline.cpp`).
-- [ ] **Step 2: Esegui** `hotline_back_tests`, `hotline_decor_tests`, `hotline_editor_tests`, `hotline_tests`. Atteso: falliscono.
-- [ ] **Step 3: Implementa** come il Task 4.
-- [ ] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
-- [ ] **Step 5: Documenti e commit** `feat(hotline): share appearance and recall marks settings across all plug-ins`.
+- [x] **Step 1: Test che falliscono**: stessi nomi del Task 4 sui test di Hotline (`test_back.cpp`, `test_decor.cpp`, `test_editor.cpp`, `test_hotline.cpp`).
+- [x] **Step 2: Esegui** `hotline_back_tests`, `hotline_decor_tests`, `hotline_editor_tests`, `hotline_tests`. Atteso: falliscono.
+- [x] **Step 3: Implementa** come il Task 4.
+- [x] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
+- [x] **Step 5: Documenti e commit** `feat(hotline): share appearance and recall marks settings across all plug-ins`.
 
 ---
 

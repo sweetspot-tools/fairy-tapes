@@ -142,8 +142,10 @@ target_link_libraries(hotline_ui_tests PRIVATE sdk fairy_ui_widgets)
 add_test(NAME hotline_ui_tests COMMAND hotline_ui_tests)
 
 # Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
-# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
-# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+# request to the host, the common preferences (Common.prefs) and the RECALL MARKS mode at a project load. A real Controller
+# as host (and a real Processor for its setState / getState), the views built in a container; built like the render tool
+# (SDK module init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor
+# tests).
 if(UNIX AND NOT APPLE)
   add_executable(hotline_editor_tests
     tests/test_editor.cpp
@@ -151,6 +153,7 @@ if(UNIX AND NOT APPLE)
     $<TARGET_OBJECTS:test_sdk_moduleinit>
     $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
+    src/processor.cpp
     src/devices.cpp
     src/engine.cpp
     src/ui/decor.cpp

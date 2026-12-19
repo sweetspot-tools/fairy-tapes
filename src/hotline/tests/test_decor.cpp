@@ -1,8 +1,9 @@
 /**
  * Fairy Tapes · Hotline — tests for the front panel decor (pure, no VSTGUI): paper tapes and corner screws from the
  * instance seed (ui/decor.h), the screws' stored rotations (ui/screw_angles.h), the writing on the tapes (ui/tapes.h),
- * the panel and control wear seeds, and the user preferences file (ui/prefs.h). The wear marks themselves come from
- * shared/ui (fairy_ui/wear.h) and are tested there. Build target: hotline_decor_tests.
+ * the panel and control wear seeds, and the plug-in's own preferences file (ui/prefs.h): only SIZE lives there, the
+ * appearance and RECALL MARKS are in the suite's Common.prefs (fairy_ui/common_prefs.h, tested in shared/ui/tests). The
+ * wear marks themselves come from shared/ui (fairy_ui/wear.h) and are tested there. Build target: hotline_decor_tests.
  */
 #include "ui/decor.h"
 #include "ui/prefs.h"
@@ -317,16 +318,10 @@ fs::path tempDir() {
   return dir;
 }
 void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; }
-bool isDefault(const Prefs& p) {
-  const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
-         p.size == d.size;
-}
+bool isDefault(const Prefs& p) { return p.size == Prefs{}.size; }
 
 void prefsDefaults() {
   const Prefs p;
-  ASSERT_TRUE(p.wear == WearLevel::Light);   // the preview's default
-  ASSERT_TRUE(p.notes && p.tapeFont == TapeFont::Zeyada && p.handwrittenValues);
   ASSERT_TRUE(p.size == FairyTapes::Ui::EditorSize::S100);   // SIZE 100 %
 }
 
@@ -337,64 +332,52 @@ void prefsMissingEmptyOrCorruptFileGivesDefaults() {
   const fs::path f = tempDir() / "bad.prefs";
   writeFile(f, "");
   ASSERT_TRUE(isDefault(loadPrefs(f)));
-  writeFile(f, "{\"wear\": \"Heavy\"}\n=Heavy\nwear\n\x01\x02garbage=\n");
+  writeFile(f, "{\"size\": \"90\"}\n=90\nsize\n\x01\x02garbage=\n");
   ASSERT_TRUE(isDefault(loadPrefs(f)));
-  writeFile(f, std::string("wear=Off\n\0\0\0binary", 18));   // binary content: the whole file is ignored
+  writeFile(f, std::string("size=90\n\0\0\0binary", 17));   // binary content: the whole file is ignored
   ASSERT_TRUE(isDefault(loadPrefs(f)));
   writeFile(f, std::string(300 * 1024, 'x'));                 // oversized
   ASSERT_TRUE(isDefault(loadPrefs(f)));
 }
 
-void prefsBadValuesFallBackOneByOne() {
-  const Prefs p = parsePrefs("wear=Rusty\nnotes=Hide\ntapeFont=Comic\nvaluesFont=Standard\n");
-  ASSERT_TRUE(p.wear == WearLevel::Light && !p.notes && p.tapeFont == TapeFont::Zeyada && !p.handwrittenValues);
-  const Prefs q = parsePrefs("# only the wear\n  wear = Heavy  \r\nunknownKey=1\n");
-  ASSERT_TRUE(q.wear == WearLevel::Heavy && q.notes && q.tapeFont == TapeFont::Zeyada && q.handwrittenValues);
-  ASSERT_TRUE(parsePrefs("wear=Off\n").wear == WearLevel::Off);
-}
-
-void prefsRoundTrip() {
+// The keys that moved to Common.prefs (wear, notes, tapeFont, valuesFont) are ignored when read and never written: the
+// file keeps SIZE only, and no temporary file is left behind.
+void prefsOnlySizeIsKept() {
+  using FairyTapes::Ui::EditorSize;
+  ASSERT_TRUE(parsePrefs("wear=Heavy\nsize=90\n").size == EditorSize::S90);
+  ASSERT_TRUE(parsePrefs("wear=Heavy\nnotes=Hide\ntapeFont=RockSalt\nvaluesFont=Standard\n").size == EditorSize::S100);
+  Prefs p;
+  p.size = EditorSize::S125;
+  const std::string text = serializePrefs(p);
+  ASSERT_TRUE(text == "# Fairy Tapes - Hotline user preferences (safe to delete: defaults are used)\nsize=125\n");
+  for (const char* gone : {"wear=", "notes=", "tapeFont=", "valuesFont=", "recallMarks="})
+    ASSERT_TRUE(text.find(gone) == std::string::npos);
   const fs::path f = tempDir() / "sub" / "dir" / "Hotline.prefs";   // folders are created
-  for (WearLevel w : {WearLevel::Off, WearLevel::Light, WearLevel::Heavy})
-    for (TapeFont t : {TapeFont::Zeyada, TapeFont::RockSalt, TapeFont::HomemadeApple})
-      for (int b = 0; b < 4; ++b) {
-        Prefs p;
-        p.wear = w;
-        p.tapeFont = t;
-        p.notes = (b & 1) != 0;
-        p.handwrittenValues = (b & 2) != 0;
-        ASSERT_TRUE(savePrefs(f, p));
-        const Prefs q = loadPrefs(f);
-        ASSERT_TRUE(q.wear == w && q.tapeFont == t && q.notes == p.notes && q.handwrittenValues == p.handwrittenValues);
-      }
+  ASSERT_TRUE(savePrefs(f, p) && loadPrefs(f).size == EditorSize::S125);
   std::error_code ec;
   ASSERT_TRUE(!fs::exists(fs::path(f) += ".tmp", ec));   // no temporary file left behind
   std::ifstream in(f);
-  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  ASSERT_TRUE(text.find("Hotline") != std::string::npos && text.find("wear=") != std::string::npos);
+  const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  ASSERT_TRUE(saved == text && saved.find("Hotline") != std::string::npos);
 }
 
 // size= (SIZE of the editor window, this plug-in only): 75 / 90 / 100 / 125 or the label ("90 %"); anything else is the
-// default 100 on its own; every size is written back and read again with the rest unchanged.
+// default 100 on its own; every size is written back and read again.
 void prefsSizeKey() {
   using FairyTapes::Ui::EditorSize;
   ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90 && parsePrefs("size=125 %\n").size == EditorSize::S125);
   ASSERT_TRUE(parsePrefs("size=75\n").size == EditorSize::S75 && parsePrefs("size=100\n").size == EditorSize::S100);
   for (const char* bad : {"size=80\n", "size=\n", "size=big\n", "size=-90\n", "size=1250\n"})
     ASSERT_TRUE(parsePrefs(bad).size == EditorSize::S100);
-  const Prefs mixed = parsePrefs("wear=Heavy\nsize=huge\ntapeFont=RockSalt\n");   // a bad size leaves the other keys alone
-  ASSERT_TRUE(mixed.wear == WearLevel::Heavy && mixed.tapeFont == TapeFont::RockSalt && mixed.size == EditorSize::S100);
+  ASSERT_TRUE(parsePrefs("size=huge\nsize=75\n").size == EditorSize::S75);   // a bad line is skipped, the next one counts
   const fs::path f = tempDir() / "size" / "Hotline.prefs";
   for (EditorSize z : {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125}) {
     Prefs p;
     p.size = z;
-    p.wear = WearLevel::Off;
-    p.handwrittenValues = false;
     const std::string text = serializePrefs(p);
     ASSERT_TRUE(text.find(std::string("size=") + FairyTapes::Ui::sizeKey(z) + "\n") != std::string::npos);
     ASSERT_TRUE(savePrefs(f, p));
-    const Prefs q = loadPrefs(f);
-    ASSERT_TRUE(q.size == z && q.wear == WearLevel::Off && !q.handwrittenValues);
+    ASSERT_TRUE(loadPrefs(f).size == z);
   }
 }
 
@@ -444,8 +427,7 @@ int main() {
   RUN_TEST(tapeInkStaysOnTheTape);
   RUN_TEST(prefsDefaults);
   RUN_TEST(prefsMissingEmptyOrCorruptFileGivesDefaults);
-  RUN_TEST(prefsBadValuesFallBackOneByOne);
-  RUN_TEST(prefsRoundTrip);
+  RUN_TEST(prefsOnlySizeIsKept);
   RUN_TEST(prefsSizeKey);
   RUN_TEST(prefsSaveFailsOnUnwritablePath);
   RUN_TEST(prefsOwnFilePerOs);

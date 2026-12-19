@@ -124,29 +124,40 @@ LED dims. Dimmed controls still respond (on purpose).
 
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
-- **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy, NOTES LAYER Hide /
-  Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values
-  under the knobs, handwritten or plain) and SIZE 75 / 90 / 100 / 125 % (the editor window, for Hotline only: the other
-  plug-ins keep their own size).
-- **SETTINGS, Behaviour** (saved in the project): RECALL MARKS Auto / Manual (Auto: the marks are set at every project
-  load; Manual: only with MARK NOW, and kept with the project); **MARK NOW** (the marks at the current values).
+- **SETTINGS, Appearance** (saved in your preferences, for every project and every Fairy Tapes plug-in, except SIZE): WEAR
+  Off / Light / Heavy, NOTES LAYER Hide / Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES
+  FONT Standard / Tape font (the values under the knobs, handwritten or plain) and SIZE 75 / 90 / 100 / 125 % (the editor
+  window, for Hotline only: the other plug-ins keep their own size).
+- **SETTINGS, Behaviour:** RECALL MARKS Auto / Manual (Auto: the marks are set at every project load; Manual: only with
+  MARK NOW, and the marks saved with the project are kept). It sits in this column but is one of your preferences, the
+  same for every project and every Fairy Tapes plug-in. A project saved in Manual and opened while your choice is Auto
+  starts from Auto: its saved marks are replaced by the values just loaded. **MARK NOW** (the marks at the current values,
+  saved with the project).
 - **DEVICES:** the block values of the six devices (the table above).
 - **ROUTING:** the signal flow diagram.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
 
 ### Where preferences live
 
-The Appearance settings are kept in `FairyTapes/Hotline.prefs` (lines `key=value`), a file of its own, separate from the
-other plug-ins. Hotline uses the keys `wear`, `notes` (NOTES LAYER), `tapeFont`, `valuesFont` and `size=75|90|100|125`.
+Two small text files (lines `key=value`) in the `FairyTapes` folder of your preferences folder:
 
-| System | Path |
+- `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide` (NOTES LAYER),
+  `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard` and `recallMarks=Auto|Manual` (and the model folders
+  of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and to the ones
+  opened later; an editor that is already open follows the file within about a second. Only the keys you changed are
+  written, and keys Hotline does not know (from a newer version) are kept.
+- `Hotline.prefs`, Hotline's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are taken
+  over into `Common.prefs` once (when that file has no value of its own for them) and are otherwise ignored.
+
+| System | Folder |
 |---|---|
-| Linux | `$XDG_CONFIG_HOME/FairyTapes/Hotline.prefs` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/Hotline.prefs` |
-| macOS | `~/Library/Application Support/FairyTapes/Hotline.prefs` |
-| Windows | `%APPDATA%\FairyTapes\Hotline.prefs` |
+| Linux | `$XDG_CONFIG_HOME/FairyTapes/` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/` |
+| macOS | `~/Library/Application Support/FairyTapes/` |
+| Windows | `%APPDATA%\FairyTapes\` |
 
-A missing, unreadable, binary or oversized (over 64 KB) file, or an invalid value, falls back to the defaults, one
-setting at a time. Writes are atomic; a failed write is never fatal. You can delete the file safely.
+A missing, unreadable, binary or oversized file (over 256 KB for `Common.prefs`, 64 KB for `Hotline.prefs`), or an invalid
+value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice
+still applies to the open editor). You can delete either file safely.
 
 ## Install and build
 
@@ -194,13 +205,14 @@ log scale, levels in dB. At Morph 0 every block lands exactly on its pass-throug
 The project stores `kStateVersion = 3`: the 11 normalized parameter values, then the instance **decor** (the wear seed,
 the angles of the four screws as the user's rotation added to the seeded angle, the tape texts), then the **recall
 marks** (mode Auto / Manual, whether marks exist, one value per parameter; shared code in
-`shared/ui/include/fairy_ui/recall_marks.h`, the same block as Pillow Talk's v4). v1 (parameters only) and v2 (no marks)
+`shared/ui/include/fairy_ui/recall_marks.h`, the same block as Pillow Talk's v4). The stored mode is written with your
+RECALL MARKS preference, so an older version reads it; at a load it is ignored and the preference decides. v1 (parameters only) and v2 (no marks)
 still load, with defaults for what they lack (no stored marks, mode Auto: the load itself sets the marks at the loaded
 values); a missing or 0 seed generates a new one, saved with the next `getState`. An unknown version, short data or a
 non-finite parameter refuses the state. Parameters are clamped to [0, 1], angles wrap to [0, 360), tape texts keep
 printable ASCII only (at most 14 characters, 6 texts); a non-finite mark takes the parameter's loaded value, a mark flag
-other than 0 or 1 refuses the state. Editing the decor (screws, texts, RECALL MARKS, Mark now) marks the project as
-changed.
+other than 0 or 1 refuses the state. Editing the decor (screws, texts, Mark now) marks the project as changed; RECALL
+MARKS, a preference, does not.
 
 ### Hidden display parameters
 
@@ -241,11 +253,13 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `cmake --build <build> --target hotline_render`. Options: `bypass`, `characterin=off`, `device=<0..5>`, `mono`,
 `meters`, `clips`, `no-grain`, `wear=off|light|heavy`, `seed=<n>`, `tape<slot>=<text>`, `screw<i>=<degrees>`,
 `tapefont=<0..2>`, `back=settings|devices|routing|credits`, `flip=<0..1>`, `set=<key>:<index>`, `size=75|90|100|125`
-(the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %, the preferences file is never read), `recall` (MARK NOW
-at the current values) then `moved` (four knobs turned away, so their recall marks show), `recall-mode=auto|manual`,
-`notes=hide|show`. `set=` writes the
-user's preferences file, as a click on the back would: point `XDG_CONFIG_HOME` at a scratch folder when you use it. The
-full list is at the top of `tools/render_editor.cpp`.
+(the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %), `recall` (MARK NOW at the current values) then `moved`
+(four knobs turned away, so their recall marks show), `recall-mode=auto|manual`, `notes=hide|show`. `wear=`, `tapefont=`,
+`notes=` and `recall-mode=` are in-memory overrides of the common preferences (the front and the SETTINGS tab both show
+them); without them the defaults are drawn, the preferences files are never read and the options never write them.
+`set=` is the exception: it writes your preferences (`Common.prefs`, `Hotline.prefs` for SIZE), as a click on the back
+would, so point `XDG_CONFIG_HOME` at a scratch folder when you use it. The full list is at the top of
+`tools/render_editor.cpp`.
 
 The back of the HTML preview (`docs/mockups/hotline_rack.html`) matches the editor since 2026-11-02: 470 px tall, tabs
 SETTINGS, DEVICES, ROUTING and CREDITS, with the editor's texts and diagram.
@@ -262,6 +276,9 @@ SETTINGS, DEVICES, ROUTING and CREDITS, with the editor's texts and diagram.
 - [ ] SIZE on the back (75 / 90 / 100 / 125 %): the window resizes at once and stays sharp; SIZE times the host factor
       (for example 125 % at 150 %); closing and opening the editor keeps the choice. Tried so far only against a simulated
       host (tests/test_editor.cpp), including one that refuses the resize.
+- [ ] Common preferences: two instances, and Hotline next to another Fairy Tapes plug-in, with both editors open: a WEAR,
+      TAPE FONT or RECALL MARKS choice in one reaches the other within about a second; a project saved in Manual and
+      reopened with Auto starts from Auto. Tried so far only in the unit tests, not in a real host.
 - [ ] Linux: X11 embedding only; with native Wayland the editor is refused.
 
 ## Third-party code and licences

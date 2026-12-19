@@ -1,29 +1,26 @@
 /**
- * Fairy Tapes · Hotline — user preferences: a small text file in the user's preferences folder, valid for every
- * project and instance, never part of the plug-in state. Pure C++ (no SDK, no VSTGUI), unit tested
+ * Fairy Tapes · Hotline — the plug-in's own user preferences: a small text file in the user's preferences folder, valid for
+ * every project and instance, never part of the plug-in state. Pure C++ (no SDK, no VSTGUI), unit tested
  * (tests/test_decor.cpp).
  *
- * Same format and rules as The Stripper's and Pillow Talk's preferences (copied from src/pillow-talk/src/ui/prefs.h), in
- * its own file (never another plug-in's):
+ * Only what belongs to Hotline alone lives here: the SIZE of the editor window. The appearance (wear, notes layer, tape
+ * font, values font) and the RECALL MARKS mode are common to the whole suite, in Common.prefs (fairy_ui/common_prefs.h,
+ * spec 2026-12-18-common-prefs-design.md).
  *   <preferences folder>/FairyTapes/Hotline.prefs
  *   Linux:   $XDG_CONFIG_HOME (if absolute) or ~/.config
  *   macOS:   ~/Library/Application Support
  *   Windows: %APPDATA%
  * UTF-8 lines "key=value"; '#' starts a comment; unknown keys and bad lines are ignored; a missing, unreadable,
- * oversized or binary file means defaults (each invalid value falls back on its own). Keys (stable, never renamed;
- * the same names as The Stripper's): wear=Off|Light|Heavy, notes=Show|Hide, tapeFont=Zeyada|RockSalt|HomemadeApple,
- * valuesFont=Tape|Standard, size=75|90|100|125 (the SIZE of the editor window, this plug-in only: not shared with the
- * other plug-ins). Writes are atomic (temporary file, then rename); a failed write is reported, never fatal.
- * The editor applies Wear (panel and control wear, tapes) and the tape font when it opens and live through
- * Editor::setWearLevel / setTapeFont; the SETTINGS tab (ui/back_settings.h) offers all five: Wear, NOTES LAYER (the recall
- * marks, since 2026-12-04), the tape font, VALUES FONT and SIZE.
+ * oversized or binary file means defaults. Key (stable, never renamed): size=75|90|100|125. The keys older versions wrote
+ * here (wear, notes, tapeFont, valuesFont) are ignored when read and no longer written; Common.prefs takes them over once
+ * (loadCommonPrefsMigrated). Writes are atomic (temporary file, then rename); a failed write is reported, never fatal.
  */
 
 #pragma once
 
 #include "ui/editor_size.h"
 
-#include "fairy_ui/wear.h"
+#include "fairy_ui/tape_font.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -31,17 +28,12 @@
 
 namespace FairyTapes::Hotline::Ui {
 
-using FairyTapes::Ui::WearLevel;
-
-enum class TapeFont { Zeyada, RockSalt, HomemadeApple };
+// The tape fonts are the suite's (same order as before: Zeyada, Rock Salt, Homemade Apple).
+using TapeFont = FairyTapes::Ui::TapeFontId;
 
 constexpr std::uintmax_t kMaxPrefsBytes = 64 * 1024;
 
 struct Prefs {
-  WearLevel wear = WearLevel::Light;
-  bool notes = true;               // NOTES LAYER: shows (true) or hides the recall marks
-  TapeFont tapeFont = TapeFont::Zeyada;
-  bool handwrittenValues = true;   // yellow values in the tape font (valuesFont=Tape) or plain (Standard)
   EditorSize size = EditorSize::S100;   // SIZE of the editor window (this plug-in only), key size=75|90|100|125
 };
 

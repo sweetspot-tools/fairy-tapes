@@ -1,7 +1,9 @@
 /**
  * Fairy Tapes · Hotline — the back of the panel without a window: the content for the shared template (ui/back_settings.h),
  * the ROUTING diagram of the spec (ui/routing_diagram.h), the CREDITS (ui/credits.h) and the DEVICES cards generated from
- * the engine's device table (ui/devices_tab.h). Build target: hotline_back_tests.
+ * the engine's device table (ui/devices_tab.h). The SETTINGS rows read the preferences common to the suite (Common.prefs,
+ * fairy_ui/common_prefs.h: wear, notes layer, fonts, RECALL MARKS) and the plug-in's own (SIZE); a choice changes one field
+ * of one of them. Build target: hotline_back_tests.
  */
 #include "devices.h"
 #include "ui/back_layout.h"
@@ -10,6 +12,8 @@
 #include "ui/devices_tab.h"
 #include "ui/editor_size.h"
 #include "ui/routing_diagram.h"
+
+#include "fairy_ui/common_prefs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,8 +27,11 @@ using namespace FairyTapes::Hotline::Ui;
 using FairyTapes::Ui::BackBox;
 using FairyTapes::Ui::BackColumn;
 using FairyTapes::Ui::BackItemKind;
+using FairyTapes::Ui::CommonPrefs;
 using FairyTapes::Ui::BackTabKind;
+using FairyTapes::Ui::RecallMode;
 using FairyTapes::Ui::RoutingPrim;
+using FairyTapes::Ui::TapeFontId;
 using FairyTapes::Ui::WearLevel;
 
 namespace {
@@ -167,7 +174,7 @@ void test_routing_legend_explains_character() {
 }
 
 void test_back_content_passes_the_shared_validation() {
-  const auto c = backContent(Prefs{}, Behaviour{});
+  const auto c = backContent(CommonPrefs{}, Prefs{});
   const auto problems = FairyTapes::Ui::backContentProblems(c, kBackLayout);
   for (const std::string& p : problems) std::fprintf(stderr, "  problem: %s\n", p.c_str());
   ASSERT_TRUE(problems.empty());
@@ -188,7 +195,7 @@ void test_back_layout_fits_the_settings() {
   const auto& L = kBackLayout;
   ASSERT_TRUE(L.rowStep >= FairyTapes::Ui::Back::kRowHeight + 12 && L.rowStep - 32 >= 4);
   ASSERT_TRUE(L.firstRowY >= L.subtitleBaseline + 8);
-  const auto c = backContent(Prefs{}, Behaviour{});
+  const auto c = backContent(CommonPrefs{}, Prefs{});
   int rows[2] = {0, 0};
   for (std::size_t i = 0; i < c.items.size(); ++i) {
     const int col = c.items[i].column == BackColumn::Appearance ? 0 : 1;
@@ -207,7 +214,7 @@ void test_back_layout_fits_the_settings() {
 }
 
 void test_back_tabs_in_spec_order() {
-  const auto c = backContent(Prefs{}, Behaviour{});
+  const auto c = backContent(CommonPrefs{}, Prefs{});
   ASSERT_TRUE(c.tabs.size() == 4 && static_cast<int>(c.tabs.size()) <= FairyTapes::Ui::Back::kMaxTabs);
   ASSERT_TRUE(c.tabs[0].label == "SETTINGS" && c.tabs[0].kind == BackTabKind::Settings);
   ASSERT_TRUE(c.tabs[1].label == "DEVICES" && c.tabs[1].kind == BackTabKind::Custom);
@@ -218,15 +225,16 @@ void test_back_tabs_in_spec_order() {
 }
 
 void test_settings_map_to_prefs() {
-  const auto c = backContent(Prefs{}, Behaviour{});
+  const auto c = backContent(CommonPrefs{}, Prefs{});
   ASSERT_TRUE(c.items.size() == 7);   // WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, SIZE; RECALL MARKS, MARK NOW
   const auto* values = item(c, kSetValuesFont);
   ASSERT_TRUE(values && values->label == "VALUES FONT" && values->selected == 1);   // handwritten by default
   ASSERT_TRUE((values->options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
-  Prefs v;
-  ASSERT_TRUE(applySetting(kSetValuesFont, 0, v) && !v.handwrittenValues && selectedFor(kSetValuesFont, v) == 0);
-  ASSERT_TRUE(applySetting(kSetValuesFont, 1, v) && v.handwrittenValues);
-  ASSERT_TRUE(!applySetting(kSetValuesFont, 2, v) && v.handwrittenValues);
+  CommonPrefs v;
+  Prefs own;
+  ASSERT_TRUE(applySetting(kSetValuesFont, 0, v, own) && !v.handwrittenValues && selectedFor(kSetValuesFont, v, own) == 0);
+  ASSERT_TRUE(applySetting(kSetValuesFont, 1, v, own) && v.handwrittenValues);
+  ASSERT_TRUE(!applySetting(kSetValuesFont, 2, v, own) && v.handwrittenValues);
   const auto* wear = item(c, kSetWear);
   const auto* font = item(c, kSetTapeFont);
   ASSERT_TRUE(wear && font);
@@ -236,32 +244,70 @@ void test_settings_map_to_prefs() {
   ASSERT_TRUE((font->options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
   // the shown choice is the preference (defaults: Light, Zeyada)
   ASSERT_TRUE(wear->selected == 1 && font->selected == 0);
-  Prefs p;
+  CommonPrefs p;
   p.wear = WearLevel::Heavy;
-  p.tapeFont = TapeFont::HomemadeApple;
-  const auto d = backContent(p, Behaviour{});
+  p.tapeFont = TapeFontId::HomemadeApple;
+  const auto d = backContent(p, Prefs{});
   ASSERT_TRUE(item(d, kSetWear)->selected == 2 && item(d, kSetTapeFont)->selected == 2);
-  ASSERT_TRUE(selectedFor(kSetWear, p) == 2 && selectedFor(kSetTapeFont, p) == 2 && selectedFor(999, p) == 0);
+  ASSERT_TRUE(selectedFor(kSetWear, p, own) == 2 && selectedFor(kSetTapeFont, p, own) == 2 && selectedFor(999, p, own) == 0);
   // a choice goes to the preference it belongs to
-  Prefs q;
-  ASSERT_TRUE(applySetting(kSetWear, 0, q) && q.wear == WearLevel::Off);
-  ASSERT_TRUE(applySetting(kSetWear, 2, q) && q.wear == WearLevel::Heavy);
-  ASSERT_TRUE(applySetting(kSetTapeFont, 1, q) && q.tapeFont == TapeFont::RockSalt);
-  ASSERT_TRUE(applySetting(kSetTapeFont, 2, q) && q.tapeFont == TapeFont::HomemadeApple);
+  CommonPrefs q;
+  ASSERT_TRUE(applySetting(kSetWear, 0, q, own) && q.wear == WearLevel::Off);
+  ASSERT_TRUE(applySetting(kSetWear, 2, q, own) && q.wear == WearLevel::Heavy);
+  ASSERT_TRUE(applySetting(kSetTapeFont, 1, q, own) && q.tapeFont == TapeFontId::RockSalt);
+  ASSERT_TRUE(applySetting(kSetTapeFont, 2, q, own) && q.tapeFont == TapeFontId::HomemadeApple);
   // out of range or unknown key: nothing changes
-  const Prefs before = q;
-  ASSERT_TRUE(!applySetting(kSetWear, 3, q) && !applySetting(kSetWear, -1, q) && !applySetting(kSetTapeFont, 3, q));
-  ASSERT_TRUE(!applySetting(12345, 0, q));
-  ASSERT_TRUE(q.wear == before.wear && q.tapeFont == before.tapeFont);
-  // the other stored preferences are untouched
-  ASSERT_TRUE(q.notes == before.notes && q.handwrittenValues == before.handwrittenValues);
+  const CommonPrefs before = q;
+  ASSERT_TRUE(!applySetting(kSetWear, 3, q, own) && !applySetting(kSetWear, -1, q, own) && !applySetting(kSetTapeFont, 3, q, own));
+  ASSERT_TRUE(!applySetting(kSetTapeFont, -1, q, own) && !applySetting(12345, 0, q, own));
+  ASSERT_TRUE(q == before && own.size == Prefs{}.size);
+}
+
+// Each common key changes exactly one field of CommonPrefs and leaves the plug-in's own preferences alone; SIZE changes the
+// plug-in's own preferences and leaves the common ones alone; an index out of range, a button or an unknown key change nothing.
+void test_common_keys_target_common() {
+  struct Case { int key; int index; int options; };   // a valid choice, and how many options the row has
+  const Case cases[] = {{kSetWear, 2, 3}, {kSetNotes, 0, 2}, {kSetTapeFont, 2, 3}, {kSetValuesFont, 0, 2}, {kSetRecallMode, 1, 2}};
+  for (const Case& k : cases) {
+    CommonPrefs c;
+    Prefs p;
+    ASSERT_TRUE(applySetting(k.key, k.index, c, p));
+    const CommonPrefs defaults;
+    int changed = 0;
+    changed += c.wear != defaults.wear;
+    changed += c.notesShown != defaults.notesShown;
+    changed += c.tapeFont != defaults.tapeFont;
+    changed += c.handwrittenValues != defaults.handwrittenValues;
+    changed += c.recallMarks != defaults.recallMarks;
+    ASSERT_TRUE(changed == 1 && p.size == Prefs{}.size && c.modelFolders.empty() && !c.modelFoldersConfigured);
+    for (int bad : {-1, k.options, 99}) {
+      CommonPrefs e;
+      Prefs q;
+      ASSERT_TRUE(!applySetting(k.key, bad, e, q) && e == CommonPrefs{} && q.size == Prefs{}.size);
+    }
+  }
+  // RECALL MARKS is the user's choice: it is CommonPrefs::recallMarks, an index outside AUTO / MANUAL changes nothing
+  CommonPrefs c;
+  Prefs p;
+  ASSERT_TRUE(applySetting(kSetRecallMode, 1, c, p) && c.recallMarks == RecallMode::Manual);
+  ASSERT_TRUE(selectedFor(kSetRecallMode, c, p) == 1 && item(backContent(c, p), kSetRecallMode)->selected == 1);
+  ASSERT_TRUE(applySetting(kSetRecallMode, 0, c, p) && c.recallMarks == RecallMode::Auto);
+  ASSERT_TRUE(!applySetting(kSetRecallMode, 2, c, p) && !applySetting(kSetRecallMode, -1, c, p) && c.recallMarks == RecallMode::Auto);
+  // SIZE is this plug-in's own
+  CommonPrefs untouched;
+  Prefs own;
+  ASSERT_TRUE(applySetting(kSetSize, 3, untouched, own) && own.size == FairyTapes::Ui::EditorSize::S125 && untouched == CommonPrefs{});
+  // a button and an unknown key change nothing
+  ASSERT_TRUE(!applySetting(kSetMarkNow, 0, untouched, own) && !applySetting(12345, 0, untouched, own));
+  ASSERT_TRUE(untouched == CommonPrefs{} && own.size == FairyTapes::Ui::EditorSize::S125);
 }
 
 // SETTINGS in the order of the preview (hotline_rack.html): APPEARANCE WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, SIZE;
 // BEHAVIOUR the recall marks (The Stripper's, mandatory for every plug-in since 2026-12-04): RECALL MARKS AUTO / MANUAL and
-// MARK NOW. NOTES LAYER shows or hides the marks (a preference); RECALL MARKS goes to the instance (saved with the project).
+// MARK NOW. NOTES LAYER shows or hides the marks and RECALL MARKS sets how they are set at a project load: both are the
+// user's preferences, common to the suite (the hint says "same for all projects").
 void test_settings_rows_and_recall_marks() {
-  const auto c = backContent(Prefs{}, Behaviour{});
+  const auto c = backContent(CommonPrefs{}, Prefs{});
   struct Row { int key; BackColumn col; BackItemKind kind; const char* label; std::vector<std::string> options; };
   const std::vector<Row> rows = {
       {kSetWear, BackColumn::Appearance, BackItemKind::Choice, "WEAR", {"OFF", "LIGHT", "HEAVY"}},
@@ -279,27 +325,15 @@ void test_settings_rows_and_recall_marks() {
     ASSERT_TRUE(it.options == rows[i].options);
   }
   ASSERT_TRUE(item(c, kSetNotes)->hint == "pen marks on the knobs" && item(c, kSetNotes)->selected == 1);   // SHOW
-  ASSERT_TRUE(item(c, kSetRecallMode)->hint == "auto: set at every load" && item(c, kSetRecallMode)->cellWidth == 84);
+  ASSERT_TRUE(item(c, kSetRecallMode)->hint == "same for all projects" && item(c, kSetRecallMode)->cellWidth == 84);
   ASSERT_TRUE(item(c, kSetMarkNow)->hint == "marks at the current values" && item(c, kSetMarkNow)->cellWidth == 120);
   ASSERT_TRUE(item(c, kSetRecallMode)->selected == 0);   // Auto by default
-  // NOTES LAYER: a preference
-  Prefs p;
-  ASSERT_TRUE(applySetting(kSetNotes, 0, p) && !p.notes && selectedFor(kSetNotes, p, Behaviour{}) == 0);
-  ASSERT_TRUE(item(backContent(p, Behaviour{}), kSetNotes)->selected == 0);
-  ASSERT_TRUE(!applySetting(kSetNotes, 2, p) && !p.notes);
-  // RECALL MARKS: the instance behaviour; an unknown index reads as Auto
-  Behaviour b;
-  ASSERT_TRUE(applyBehaviourSetting(kSetRecallMode, 1, b) && b.recallMode == 1);
-  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, b) == 1 && item(backContent(Prefs{}, b), kSetRecallMode)->selected == 1);
-  ASSERT_TRUE(!applyBehaviourSetting(kSetRecallMode, 2, b) && b.recallMode == 1);
-  b.recallMode = 7;
-  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, b) == 0);
-  // the behaviour items do not touch the preferences and the preference items do not touch the behaviour
-  Prefs q;
-  ASSERT_TRUE(!applySetting(kSetRecallMode, 1, q) && !applySetting(kSetMarkNow, 0, q));
-  Behaviour e;
-  ASSERT_TRUE(!applyBehaviourSetting(kSetWear, 0, e) && !applyBehaviourSetting(kSetMarkNow, 0, e) && e.recallMode == 0);
-  ASSERT_TRUE(isBehaviourSetting(kSetRecallMode) && !isBehaviourSetting(kSetNotes) && !isBehaviourSetting(kSetMarkNow));
+  // NOTES LAYER: a common preference
+  CommonPrefs p;
+  Prefs own;
+  ASSERT_TRUE(applySetting(kSetNotes, 0, p, own) && !p.notesShown && selectedFor(kSetNotes, p, own) == 0);
+  ASSERT_TRUE(item(backContent(p, own), kSetNotes)->selected == 0);
+  ASSERT_TRUE(!applySetting(kSetNotes, 2, p, own) && !p.notesShown);
 }
 
 // SIZE (DESIGN_SYSTEM, every plug-in its own): the fourth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
@@ -309,30 +343,33 @@ void test_settings_size_row() {
   using FairyTapes::Ui::EditorSize;
   const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
   ASSERT_TRUE(Prefs{}.size == EditorSize::S100);
-  ASSERT_TRUE(item(backContent(Prefs{}, Behaviour{}), kSetSize)->selected == 2);
+  ASSERT_TRUE(item(backContent(CommonPrefs{}, Prefs{}), kSetSize)->selected == 2);
   for (int i = 0; i < 4; ++i) {
     Prefs p;
     p.size = sizes[i];
-    const auto c = backContent(p, Behaviour{});
+    const auto c = backContent(CommonPrefs{}, p);
     ASSERT_TRUE(c.items[4].key == kSetSize);   // the last APPEARANCE row
     const auto* it = item(c, kSetSize);
     ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::Appearance);
     ASSERT_TRUE((it->options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
     ASSERT_TRUE(it->hint == "editor size of this plugin" && it->cellWidth == 63);
-    ASSERT_TRUE(it->selected == i && selectedFor(kSetSize, p) == i);
+    ASSERT_TRUE(it->selected == i && selectedFor(kSetSize, CommonPrefs{}, p) == i);
     const auto problems = FairyTapes::Ui::backContentProblems(c, kBackLayout);
     for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
     ASSERT_TRUE(problems.empty());
     // the row and its hint (32 px under the row top) inside the APPEARANCE box
     const auto& L = kBackLayout;
     ASSERT_TRUE(FairyTapes::Ui::itemRowY(4, L) + 32 + 6 <= L.appearance.y + L.appearance.h);
+    CommonPrefs common;
+    common.wear = WearLevel::Heavy;
+    common.tapeFont = TapeFontId::RockSalt;
     Prefs q;
-    q.wear = WearLevel::Heavy;
-    q.tapeFont = TapeFont::RockSalt;
-    ASSERT_TRUE(applySetting(kSetSize, i, q) && q.size == sizes[i] && q.wear == WearLevel::Heavy && q.tapeFont == TapeFont::RockSalt);
+    ASSERT_TRUE(applySetting(kSetSize, i, common, q) && q.size == sizes[i]);
+    ASSERT_TRUE(common.wear == WearLevel::Heavy && common.tapeFont == TapeFontId::RockSalt);   // the common ones are untouched
   }
   Prefs p;
-  for (int bad : {-1, 4, 99}) ASSERT_TRUE(!applySetting(kSetSize, bad, p) && p.size == EditorSize::S100);
+  CommonPrefs common;
+  for (int bad : {-1, 4, 99}) ASSERT_TRUE(!applySetting(kSetSize, bad, common, p) && p.size == EditorSize::S100);
   // the window: logical 1000 x 470 x host factor x SIZE (470 x 0.75 = 352.5 and 470 x 1.25 = 587.5 round up)
   ASSERT_TRUE(scaledEditorSize(1.0).width == 1000 && scaledEditorSize(1.0).height == 470);
   ASSERT_TRUE(scaledEditorSize(1.0, EditorSize::S90).width == 900 && scaledEditorSize(1.0, EditorSize::S90).height == 423);
@@ -343,11 +380,14 @@ void test_settings_size_row() {
 }
 
 void test_settings_notes_in_english() {
-  const auto c = backContent(Prefs{}, Behaviour{});
+  const auto c = backContent(CommonPrefs{}, Prefs{});
   ASSERT_TRUE(c.notes.size() >= 3 && static_cast<int>(c.notes.size()) <= FairyTapes::Ui::Back::kMaxNotes);
   std::string all;
   for (const auto& n : c.notes) all += n + "\n";
-  ASSERT_TRUE(contains(all, "preferences") && contains(all, "saved in the project"));
+  // nothing on SETTINGS is stored in the project any more except the marks MARK NOW makes
+  ASSERT_TRUE(c.notes[1] == "MARK NOW saves the recall marks in the project, together with the parameters.");
+  ASSERT_TRUE(!contains(all, "Behaviour settings"));
+  ASSERT_TRUE(c.notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
   ASSERT_TRUE(c.notes.size() == 4 && contains(c.notes[3], "Alt + double-click returns it to the recalled value"));
 }
 
@@ -468,6 +508,7 @@ int main() {
   RUN_TEST(test_back_tabs_in_spec_order);
   RUN_TEST(test_back_layout_fits_the_settings);
   RUN_TEST(test_settings_map_to_prefs);
+  RUN_TEST(test_common_keys_target_common);
   RUN_TEST(test_settings_rows_and_recall_marks);
   RUN_TEST(test_settings_size_row);
   RUN_TEST(test_settings_notes_in_english);

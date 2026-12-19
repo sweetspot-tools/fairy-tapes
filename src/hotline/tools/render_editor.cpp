@@ -4,17 +4,18 @@
 //                  [back=settings|devices|routing|credits] [flip=<0..1>] [set=<key>:<index>] [size=75|90|100|125]
 //                  [recall] [moved] [recall-mode=auto|manual] [notes=hide|show]
 // set= applies a SETTINGS choice (1 = WEAR 0..2, 2 = TAPE FONT 0..2, 3 = VALUES FONT 0..1, 4 = SIZE 0..3, 5 = NOTES LAYER
-// 0..1, 6 = RECALL MARKS 0..1) as a click on the back would, which also WRITES the user's preferences file: point
-// XDG_CONFIG_HOME at a scratch folder when using it.
+// 0..1, 6 = RECALL MARKS 0..1) as a click on the back would, which also WRITES the user's preferences (Common.prefs; the
+// plug-in's own Hotline.prefs for SIZE): point XDG_CONFIG_HOME at a scratch folder when using it.
 // recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns DRIVE, TONE, MORPH
-// and MIX away from them, so their blue pen marks show (use after recall). recall-mode= is the RECALL MARKS setting of the
-// instance; notes= the NOTES LAYER preference (HIDE hides the marks). The tool prints the marks shown.
+// and MIX away from them, so their blue pen marks show (use after recall). recall-mode= and notes= are the RECALL MARKS
+// and NOTES LAYER common preferences (HIDE hides the marks): in-memory overrides, the file is not written, and the SETTINGS
+// tab shows them as well as the front. The tool prints the marks shown.
 // size= picks the SIZE of the window (default 100 %): the PNG is drawn through the editor's frame zoom (1000 x 470 times
 // SIZE), as the window shows it.
 // back= draws the back of the panel on that tab instead of the front; flip=<p> draws the turn from the front to the back
 // (on the tab given by back=, SETTINGS by default) at progress p.
-// The wear level and tape font come from the options (default Light, Zeyada), never from the user's preferences file; the
-// seed, screw rotations and tape texts go through the controller's decor, as an editor edit would.
+// The wear level, tape font, notes layer and recall mode come from the options (default Light, Zeyada, show, auto), never from
+// the user's preferences files; the seed, screw rotations and tape texts go through the controller's decor, as an editor edit would.
 // Used to check the look of the code-drawn GUI against docs/mockups/hotline_rack.html on a machine without a host.
 #include "controller.h"
 #include "state.h"
@@ -60,6 +61,7 @@ struct EditorPreview {
     int setKey = 0, setIndex = 0;   // set=<key>:<index>: a choice made on the SETTINGS tab (writes the preferences file!)
     int size = -1;                  // -1: 100 %, else EditorSize
     int notes = -1;                 // -1: the default (show), 0 = hide, 1 = show
+    int recallMode = -1;            // -1: the default (auto), 0 = auto, 1 = manual
   };
 
   static VSTGUI::SharedPointer<VSTGUI::CBitmap> snap(VSTGUI::CView* v) {
@@ -76,16 +78,21 @@ struct EditorPreview {
     Editor ed(&ctl);
     ed.loadAppearance({});          // the defaults, never the user's file (the constructor read it for SIZE)
     try {
-      ed.prefsFile_ = prefsPath();  // where set= writes, as a click on the back
+      ed.prefsFile_ = prefsPath();  // where set= writes SIZE, as a click on the back
     } catch (...) {
     }
-    ed.wearLevel_ = wear;
-    ed.tapeFont_ = font;
-    ed.prefs_.wear = wear;   // what the SETTINGS tab shows
-    ed.prefs_.tapeFont = font == FairyTapes::Ui::TapeFontId::RockSalt        ? TapeFont::RockSalt
-                         : font == FairyTapes::Ui::TapeFontId::HomemadeApple ? TapeFont::HomemadeApple
-                                                                             : TapeFont::Zeyada;
-    if (opt.notes >= 0) ed.prefs_.notes = opt.notes == 1;
+    // The common preferences: the defaults with the options on top, never the user's Common.prefs (the constructor read
+    // it; commonFile_ stays where set= writes). The front reads wearLevel_, tapeFont_ and common_, the back is built from
+    // common_, so every override reaches both.
+    FairyTapes::Ui::CommonPrefs common;
+    common.wear = wear;
+    common.tapeFont = font;
+    if (opt.notes >= 0) common.notesShown = opt.notes == 1;
+    if (opt.recallMode >= 0) common.recallMarks = FairyTapes::Ui::recallModeFromIndex(opt.recallMode);
+    ed.common_ = common;
+    ed.wearLevel_ = common.wear;
+    ed.tapeFont_ = common.tapeFont;
+    ed.handwrittenValues_ = common.handwrittenValues;
     ed.refreshDecor();   // seed, screws and tape texts of the controller's decor (open() does the same)
     auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
     auto* front = new VSTGUI::CViewContainer(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
@@ -97,7 +104,8 @@ struct EditorPreview {
     if (opt.setKey) {   // the same call as a click on the back: stored in the preferences, applied live
       ed.changeSetting(opt.setKey, opt.setIndex);
       std::printf("set %d:%d -> wear %d, tape font %d, prefs file %s\n", opt.setKey, opt.setIndex,
-                  static_cast<int>(ed.wearLevel()), static_cast<int>(ed.tapeFont()), prefsPath().string().c_str());
+                  static_cast<int>(ed.wearLevel()), static_cast<int>(ed.tapeFont()),
+                  (opt.setKey == kSetSize ? ed.prefsFile_ : ed.commonFile_).string().c_str());
     }
     if (ed.back_) ed.back_->setTab(opt.back < 0 ? 0 : opt.back);
     if (ed.recallView_) {
@@ -207,6 +215,7 @@ int main(int argc, char** argv) {
       Ui::EditorSize z = Ui::EditorSize::S100;
       if (FairyTapes::Ui::parseSizeLabel(a + 5, z)) opt.size = static_cast<int>(z);
     } else if (!std::strncmp(a, "notes=", 6)) opt.notes = !std::strcmp(a + 6, "hide") ? 0 : 1;
+    else if (!std::strncmp(a, "recall-mode=", 12)) opt.recallMode = !std::strcmp(a + 12, "manual") ? 1 : 0;
   }
   ctl.editDecor(decor);
   for (int i = 2; i < argc; ++i) {
@@ -224,10 +233,6 @@ int main(int argc, char** argv) {
         const double v = ctl.getParamNormalized(id) + m[1];
         ctl.setParamNormalized(id, v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v);
       }
-    } else if (!std::strncmp(a, "recall-mode=", 12)) {
-      Decor d = ctl.decor();
-      d.behaviour.recallMode = !std::strcmp(a + 12, "manual") ? 1u : 0u;
-      ctl.editDecor(d);
     }
   }
   const bool ok = Ui::EditorPreview::render(ctl, argv[1], wear, font, opt);
