@@ -195,6 +195,64 @@ void test_folders_are_deduplicated_on_write() {
   CHECK(r.modelFolders.front() == "/d0" && r.modelFolders.back() == "/d63");
 }
 
+// Unusable folder entries never reach the file: a newline or a carriage return would inject a line of its own (here a
+// "wear=Heavy"), a NUL would cut the path, an empty or oversized path is not a folder. Only the usable ones are written, and
+// reading the file back gives the same list with the other keys untouched.
+void test_hostile_folder_entries_never_reach_the_file() {
+  const std::string tooLong = "/" + std::string(kMaxFolderBytes, 'x');   // kMaxFolderBytes + 1 bytes
+  const std::vector<std::string> hostile = {"/ok",
+                                            "/bad\nwear=Heavy",
+                                            std::string("/n\0b", 4),
+                                            "/cr\rwear=Heavy",
+                                            "",
+                                            tooLong,
+                                            "/also ok"};
+  const std::vector<std::string> usable = {"/ok", "/also ok"};
+
+  // serializeCommonPrefs
+  CommonPrefs c;
+  c.modelFoldersConfigured = true;
+  c.modelFolders = hostile;
+  const std::string text = serializeCommonPrefs(c);   // all keys: "wear=Light" is the default, never "wear=Heavy"
+  CHECK(!contains(text, "wear=Heavy"));
+  CHECK(parseCommonPrefsEx(text).prefs.wear == WearLevel::Light);
+  CHECK(text.find('\0') == std::string::npos);
+  CHECK(!contains(text, "\r"));
+  CHECK(!contains(text, "xxxx"));
+  CHECK(parseCommonPrefsEx(text).prefs.modelFolders == usable);
+
+  // updateCommonPrefs, and the file read back
+  Scratch s;
+  CHECK(updateCommonPrefs(s / "Common.prefs", [&](CommonPrefs& x) {
+    x.modelFoldersConfigured = true;
+    x.modelFolders = hostile;
+  }));
+  const std::string file = read(s / "Common.prefs");
+  CHECK(!contains(file, "wear="));   // only the changed key (the folders) is written
+  CHECK(file.find('\0') == std::string::npos);
+  CHECK(!contains(file, "\r"));
+  CHECK(!contains(file, "xxxx"));
+  const CommonPrefsRead r = parseCommonPrefsEx(file);
+  CHECK(r.prefs.modelFoldersConfigured);
+  CHECK(r.prefs.modelFolders == usable);
+  CHECK(!(r.present & kCkWear));
+  const CommonPrefs loaded = loadCommonPrefs(s / "Common.prefs");
+  CHECK(loaded.modelFolders == usable);
+  CHECK(loaded.wear == WearLevel::Light);   // the default: nothing was injected
+
+  // A list that is only hostile still counts as configured (the user's choice), with no folder lines.
+  Scratch t;
+  CHECK(updateCommonPrefs(t / "Common.prefs", [&](CommonPrefs& x) {
+    x.modelFoldersConfigured = true;
+    x.modelFolders = {"/bad\nwear=Heavy", "", std::string("\0", 1)};
+  }));
+  const std::string only = read(t / "Common.prefs");
+  CHECK(!contains(only, "wear=") && !contains(only, "modelFolder="));
+  CHECK(loadCommonPrefs(t / "Common.prefs").modelFoldersConfigured);
+  CHECK(loadCommonPrefs(t / "Common.prefs").modelFolders.empty());
+  CHECK(loadCommonPrefs(t / "Common.prefs").wear == WearLevel::Light);
+}
+
 // The largest list the writer accepts (64 folders of 4096 bytes) is far past the old 256 KiB and must read back whole.
 void test_largest_folder_list_round_trips() {
   Scratch s;
@@ -853,6 +911,7 @@ int main() {
   test_bom_keeps_the_first_key();
   test_bom_in_a_migrated_file();
   test_folders_are_deduplicated_on_write();
+  test_hostile_folder_entries_never_reach_the_file();
   test_largest_folder_list_round_trips();
   test_round_trip();
   test_serialize_only_present_keys();
