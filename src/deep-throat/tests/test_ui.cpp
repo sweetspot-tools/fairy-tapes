@@ -1253,7 +1253,15 @@ void test_settings_latency_row() {
   for (int key : {(int)kSetWear, (int)kSetTapeFont, (int)kSetValuesFont, (int)kSetLook, (int)kSetSize, (int)kSetRecallMode, 0})
     ASSERT_TRUE(!applyBehaviourSetting(key, 1, b));   // RECALL MARKS is not an instance setting any more
   ASSERT_TRUE(!applySetting(kSetLatency, 1, c, p));   // not a preference
-  // The second note says LATENCY is saved in the project (the scheme of every plug-in, 2026-12-19); the hint says LIVE.
+  // The trade-off of LATENCY (2026-12-19, review): the second note follows the scheme of every plug-in, so the hint carries
+  // LIVE's cost (no delay, breaths reduced late); MIX's look-ahead is on the ROUTING tab (LOOKAHEAD, MIX ONLY). The NOTES box
+  // is full (Back::kMaxNotes). The hint fits the label column: test_settings_text_fits_the_label_column (editor tests).
+  {
+    const auto rows = settingsItems(c, p, b);
+    const auto at = std::find_if(rows.begin(), rows.end(), [](const FairyTapes::Ui::BackItem& it) { return it.key == kSetLatency; });
+    ASSERT_TRUE(at != rows.end() && at->hint == "LIVE: no delay, breaths late");
+  }
+  ASSERT_TRUE(static_cast<int>(settingsNotes().size()) == FairyTapes::Ui::Back::kMaxNotes);
   ASSERT_TRUE(settingsNotes()[1] == "LATENCY, RE-ROLL, the tape writing and MARK NOW are saved in the project, with the parameters.");
   ASSERT_TRUE(settingsNotes()[0] == FairyTapes::Ui::Back::kOwnershipNote);
 }

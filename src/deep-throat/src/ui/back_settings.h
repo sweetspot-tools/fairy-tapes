@@ -133,7 +133,7 @@ inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const FairyTapes::Ui:
   items.push_back(buttonItem(kSetLook, A, "LOOK", "RE-ROLL", "new wear, dirt and screws"));
   items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
                              selectedFor(kSetRecallMode, cp, p, b)));
-  items.push_back(choiceItem(kSetLatency, B, "LATENCY", "LIVE: no delay", {"MIX", "LIVE"},
+  items.push_back(choiceItem(kSetLatency, B, "LATENCY", "LIVE: no delay, breaths late", {"MIX", "LIVE"},
                              selectedFor(kSetLatency, cp, p, b)));
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";
