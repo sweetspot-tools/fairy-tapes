@@ -14,7 +14,7 @@
 
 - File: `<cartella preferenze>/FairyTapes/Common.prefs`; Linux `$XDG_CONFIG_HOME` se assoluto, altrimenti `~/.config`; macOS `~/Library/Application Support`; Windows `%APPDATA%`.
 - Chiavi e valori, invariati o nuovi: `wear=Off|Light|Heavy`, `notes=Show|Hide`, `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual` (nuova), `modelFolders=set` più righe `modelFolder=<percorso>`. Predefiniti: Light, Show, Zeyada, Tape, Auto, nessuna cartella configurata.
-- Righe `chiave=valore`, `#` commento, chiavi sconosciute e righe sbagliate ignorate, file mancante, illeggibile, binario o oltre 256 KiB (`kMaxCommonPrefsBytes`) significa predefiniti, ogni valore non valido ricade per conto suo, scrittura atomica (file temporaneo e rename), scrittura fallita segnalata e mai fatale. Massimo 64 cartelle (`kMaxModelFolders`) di al più 4096 byte (`kMaxFolderBytes`), senza righe vuote o con a capo.
+- Righe `chiave=valore`, `#` commento, chiavi sconosciute e righe sbagliate ignorate, file mancante, illeggibile, binario o oltre 512 KiB (`kMaxCommonPrefsBytes`, alzato da 256 KiB il 2026-12-19: 64 cartelle di 4096 byte devono poter essere riscritte e rilette) significa predefiniti, ogni valore non valido ricade per conto suo, scrittura atomica (file temporaneo e rename), scrittura fallita segnalata e mai fatale. Massimo 64 cartelle (`kMaxModelFolders`) di al più 4096 byte (`kMaxFolderBytes`), senza righe vuote o con a capo.
 - Restano nei file dei plugin: `size` (tutti), `meterHoldSeconds`, `meterReleaseDbPerSec`, `backTab` (The Stripper). RE-ROLL, MARK NOW e le altre impostazioni di comportamento restano nel progetto.
 - Il formato dello stato dei plugin non cambia e nessuna versione di stato sale. Il campo `recallMode` si legge e si ignora, si scrive col valore comune.
 - Nessuna lettura o scrittura del file sul thread audio. La lettura al caricamento non lancia mai: su ogni errore dà Auto.
@@ -58,7 +58,7 @@
   - `CommonPrefs loadCommonPrefs(const std::filesystem::path& file);` (predefiniti su ogni problema, mai eccezioni.)
   - `bool updateCommonPrefs(const std::filesystem::path& file, const std::function<void(CommonPrefs&)>& mutate);` rilegge il file subito prima di scrivere, applica `mutate`, scrive le chiavi già presenti più quelle che `mutate` ha cambiato, **conserva le righe con chiave sconosciuta**, scrittura atomica, `false` se non scrive. Chiama `invalidateCommonPrefsCache()` (Task 3; qui una funzione vuota dichiarata nello stesso header).
   - `std::filesystem::path commonPrefsPathFor(const std::string& home, const std::string& configHome, const std::string& appData);` `std::filesystem::path commonPrefsPath();` `void setCommonPrefsPathOverride(const std::filesystem::path& file);` (solo test; vuoto toglie l'override; `commonPrefsPath()` lo restituisce se impostato).
-  - `constexpr std::uintmax_t kMaxCommonPrefsBytes = 256 * 1024; constexpr std::size_t kMaxModelFolders = 64, kMaxFolderBytes = 4096;`
+  - `constexpr std::uintmax_t kMaxCommonPrefsBytes = 512 * 1024; constexpr std::size_t kMaxModelFolders = 64, kMaxFolderBytes = 4096;`
 
 - [x] **Step 1: Scrivi i test che falliscono** in `shared/ui/tests/test_common_prefs.cpp`, con il macro `CHECK` di `test_wear.cpp`. Nomi e asserzioni:
   - `test_defaults`: `CommonPrefs{}` ha Light, `notesShown`, Zeyada, `handwrittenValues`, Auto, nessuna cartella.
@@ -252,3 +252,7 @@
 - [ ] **Step 2:** Costruisci in una cartella scratch ed esegui `ctest` sui target compilati in tutti i plugin e in `shared/ui` (`-j2`, un plugin alla volta). Atteso: nessun fallimento. Scrivi nel rapporto cosa non è stato verificato: host reali (rilettura dal vivo tra plugin diversi), Windows, macOS.
 - [ ] **Step 3:** Rigenera le immagini dei README solo se un fronte o la scheda ROUTING sono cambiati (non è previsto). Spunta tutti i compiti.
 - [ ] **Step 4: Commit** `docs: describe the common preferences in the design system and the project rules`.
+
+### Fix round 1 del Task 8 (2026-12-19): lacune della libreria comune
+
+- [x] BOM UTF-8 saltato in `readText` e in `parseCommonPrefsEx` (file comune e vecchi file della migrazione); cartelle deduplicate in scrittura (`serializeCommonPrefs`, quindi anche `updateCommonPrefs`), prima occorrenza; `kMaxCommonPrefsBytes` a 512 KiB. Test in `shared/ui/tests/test_common_prefs.cpp`: `test_size_cap_edges`, `test_bom_keeps_the_first_key`, `test_bom_in_a_migrated_file`, `test_folders_are_deduplicated_on_write`, `test_largest_folder_list_round_trips`; per Doggystyle `test_model_folder_store_applies_cap_and_dedupe` (editor).

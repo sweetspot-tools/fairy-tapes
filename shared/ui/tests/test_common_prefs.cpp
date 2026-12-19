@@ -115,10 +115,112 @@ void test_load_problems_give_defaults() {
   CHECK(loadCommonPrefs(s / "isdir.prefs") == CommonPrefs{});
   write(s / "binary.prefs", std::string("wear=Off\n\0\0\0binary", 18));
   CHECK(loadCommonPrefs(s / "binary.prefs") == CommonPrefs{});
-  write(s / "big.prefs", std::string(300 * 1024, 'x'));
+  write(s / "big.prefs", std::string(kMaxCommonPrefsBytes + 1, 'x'));
   CHECK(loadCommonPrefs(s / "big.prefs") == CommonPrefs{});
   write(s / "bigvalid.prefs", "wear=Off\n" + std::string(kMaxCommonPrefsBytes, '#'));
   CHECK(loadCommonPrefs(s / "bigvalid.prefs") == CommonPrefs{});
+}
+
+// A file just under the cap is read, one byte over is not (the cap is 512 KiB: the largest list the writer accepts must load).
+void test_size_cap_edges() {
+  Scratch s;
+  const std::string head = "wear=Heavy\n";
+  write(s / "exact.prefs", head + std::string(kMaxCommonPrefsBytes - head.size() - 1, '#') + "\n");
+  CHECK(fs::file_size(s / "exact.prefs") == kMaxCommonPrefsBytes);
+  CHECK(loadCommonPrefs(s / "exact.prefs").wear == WearLevel::Heavy);
+  write(s / "over.prefs", head + std::string(kMaxCommonPrefsBytes - head.size() + 1, '#'));
+  CHECK(fs::file_size(s / "over.prefs") == kMaxCommonPrefsBytes + 1);
+  CHECK(loadCommonPrefs(s / "over.prefs") == CommonPrefs{});
+  CHECK(kMaxCommonPrefsBytes >= kMaxModelFolders * (std::string("modelFolder=\n").size() + kMaxFolderBytes));
+}
+
+// A UTF-8 byte order mark at the start of the file must not hide the first key.
+void test_bom_keeps_the_first_key() {
+  const std::string bom = "\xEF\xBB\xBF";
+  const CommonPrefs p = parseCommonPrefs(bom + "wear=Heavy\nnotes=Hide\n");
+  CHECK(p.wear == WearLevel::Heavy && !p.notesShown);
+  const CommonPrefs q = parseCommonPrefs(bom + "modelFolders=set\nmodelFolder=/a\n");
+  CHECK(q.modelFoldersConfigured && q.modelFolders == std::vector<std::string>{"/a"});
+
+  Scratch s;
+  write(s / "Common.prefs", bom + "tapeFont=RockSalt\nwear=Off\n");
+  CHECK(loadCommonPrefs(s / "Common.prefs").tapeFont == TapeFontId::RockSalt);
+  // A write through updateCommonPrefs neither loses the first key nor repeats it.
+  CHECK(updateCommonPrefs(s / "Common.prefs", [](CommonPrefs& c) { c.notesShown = false; }));
+  const std::string text = read(s / "Common.prefs");
+  CHECK(contains(text, "tapeFont=RockSalt") && contains(text, "wear=Off") && contains(text, "notes=Hide"));
+  CHECK(!contains(text, "\xEF\xBB\xBF"));
+  CHECK(text.find("tapeFont=") == text.rfind("tapeFont="));
+}
+
+void test_bom_in_a_migrated_file() {
+  const std::string bom = "\xEF\xBB\xBF";
+  Scratch s;
+  write(s / "Old.prefs", bom + "modelFolders=set\nmodelFolder=/a\nmodelFolder=/b\nwear=Heavy\n");
+  const CommonPrefs r = loadCommonPrefsMigrated(s / "Common.prefs");
+  CHECK(r.modelFoldersConfigured && (r.modelFolders == std::vector<std::string>{"/a", "/b"}));
+  CHECK(r.wear == WearLevel::Heavy);
+  Scratch t;   // the first key of the old file is the one that used to be lost
+  write(t / "Old.prefs", bom + "wear=Heavy\n");
+  CHECK(loadCommonPrefsMigrated(t / "Common.prefs").wear == WearLevel::Heavy);
+}
+
+// Folders are written once each, in the order of the first occurrence, and the cap counts the ones written.
+void test_folders_are_deduplicated_on_write() {
+  CommonPrefs c;
+  c.modelFoldersConfigured = true;
+  c.modelFolders = {"/a", "/b", "/a", "/c", "/b"};
+  const std::string text = serializeCommonPrefs(c);
+  CHECK(text.find("modelFolder=/a\n") == text.rfind("modelFolder=/a\n"));
+  CHECK(text.find("modelFolder=/b\n") == text.rfind("modelFolder=/b\n"));
+  CHECK((parseCommonPrefs(text).modelFolders == std::vector<std::string>{"/a", "/b", "/c"}));
+
+  Scratch s;
+  CHECK(updateCommonPrefs(s / "Common.prefs", [&](CommonPrefs& x) { x = c; }));
+  const std::string file = read(s / "Common.prefs");
+  CHECK(file.find("modelFolder=/a\n") == file.rfind("modelFolder=/a\n"));
+  CHECK((loadCommonPrefs(s / "Common.prefs").modelFolders == std::vector<std::string>{"/a", "/b", "/c"}));
+
+  // Duplicates do not use up the 64 places.
+  CHECK(updateCommonPrefs(s / "Common.prefs", [](CommonPrefs& x) {
+    x.modelFoldersConfigured = true;
+    x.modelFolders.clear();
+    for (int i = 0; i < 70; ++i) {
+      x.modelFolders.push_back("/d" + std::to_string(i));
+      x.modelFolders.push_back("/d" + std::to_string(i));
+    }
+  }));
+  const CommonPrefs r = loadCommonPrefs(s / "Common.prefs");
+  CHECK(r.modelFolders.size() == kMaxModelFolders);
+  CHECK(r.modelFolders.front() == "/d0" && r.modelFolders.back() == "/d63");
+}
+
+// The largest list the writer accepts (64 folders of 4096 bytes) is far past the old 256 KiB and must read back whole.
+void test_largest_folder_list_round_trips() {
+  Scratch s;
+  std::vector<std::string> folders;
+  for (std::size_t i = 0; i < kMaxModelFolders; ++i) {
+    std::string f = "/" + std::to_string(1000 + i) + "_";
+    f.resize(kMaxFolderBytes, 'x');
+    folders.push_back(f);
+  }
+  CHECK(updateCommonPrefs(s / "Common.prefs", [&](CommonPrefs& c) {
+    c.modelFoldersConfigured = true;
+    c.modelFolders = folders;
+  }));
+  CHECK(fs::file_size(s / "Common.prefs") > 256 * 1024);
+  CHECK(fs::file_size(s / "Common.prefs") <= kMaxCommonPrefsBytes);
+  const CommonPrefs r = loadCommonPrefs(s / "Common.prefs");
+  CHECK(r.modelFoldersConfigured && r.modelFolders == folders);
+  // and it survives another write of a different key
+  CHECK(updateCommonPrefs(s / "Common.prefs", [](CommonPrefs& c) { c.wear = WearLevel::Heavy; }));
+  CHECK(loadCommonPrefs(s / "Common.prefs").modelFolders == folders);
+
+  // An old per-plug-in file of that size (up to 288 KiB with its other lines) still migrates.
+  Scratch t;
+  write(t / "Old.prefs", "wear=Heavy\n" + read(s / "Common.prefs") + std::string(8 * 1024, '#'));
+  const CommonPrefs m = loadCommonPrefsMigrated(t / "Common.prefs");
+  CHECK(m.modelFolders == folders && m.wear == WearLevel::Heavy);
 }
 
 void test_round_trip() {
@@ -741,6 +843,11 @@ int main() {
   test_unknown_keys_and_comments_and_spaces();
   test_folder_limits();
   test_load_problems_give_defaults();
+  test_size_cap_edges();
+  test_bom_keeps_the_first_key();
+  test_bom_in_a_migrated_file();
+  test_folders_are_deduplicated_on_write();
+  test_largest_folder_list_round_trips();
   test_round_trip();
   test_serialize_only_present_keys();
   test_update_changes_only_its_key();

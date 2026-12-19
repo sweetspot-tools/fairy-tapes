@@ -6,12 +6,12 @@
  * plug-in's own file. Header-only and free of VSTGUI and of the SDK, so it is unit tested
  * (tests/test_common_prefs.cpp).
  *
- * Format: UTF-8 lines "key=value"; '#' starts a comment; unknown keys and bad lines are ignored; a missing, unreadable,
- * binary or oversized (kMaxCommonPrefsBytes) file means defaults, and each invalid value falls back on its own. The keys
- * are stable names: never rename one.
+ * Format: UTF-8 lines "key=value" (a leading byte order mark is skipped); '#' starts a comment; unknown keys and bad lines
+ * are ignored; a missing, unreadable, binary or oversized (kMaxCommonPrefsBytes) file means defaults, and each invalid
+ * value falls back on its own. The keys are stable names: never rename one.
  *
  *   wear=Off|Light|Heavy   notes=Show|Hide   tapeFont=Zeyada|RockSalt|HomemadeApple   valuesFont=Tape|Standard
- *   recallMarks=Auto|Manual   modelFolders=set + modelFolder=<path> lines (at most kMaxModelFolders)
+ *   recallMarks=Auto|Manual   modelFolders=set + modelFolder=<path> lines (at most kMaxModelFolders, each once)
  *
  * Reading never throws. Writing (updateCommonPrefs) reads the file again right before it writes, changes only the keys
  * the caller changed, keeps the keys it does not know (a newer plug-in's) and replaces the file atomically, so two
@@ -44,7 +44,9 @@
 
 namespace FairyTapes::Ui {
 
-constexpr std::uintmax_t kMaxCommonPrefsBytes = 256 * 1024;
+// Large enough for the largest list the writer accepts (kMaxModelFolders folders of kMaxFolderBytes, about 257 KiB) with the
+// other keys, and for an old per-plug-in file of up to 288 KiB that is read for the migration.
+constexpr std::uintmax_t kMaxCommonPrefsBytes = 512 * 1024;
 constexpr std::size_t kMaxModelFolders = 64;
 constexpr std::size_t kMaxFolderBytes = 4096;
 
@@ -119,7 +121,14 @@ inline uint32_t keyBit(const std::string& key) {
   return 0;
 }
 
-/// The text of the file, or false when it is missing, not a regular file, unreadable, over the limit or binary.
+/// Drops a UTF-8 byte order mark at the start of the text (an editor may add one), so the first key is not lost.
+inline void skipBom(std::string& text) {
+  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
+      static_cast<unsigned char>(text[2]) == 0xBF)
+    text.erase(0, 3);
+}
+
+/// The text of the file (without a byte order mark), or false when it is missing, not a regular file, unreadable, over the limit or binary.
 inline bool readText(const std::filesystem::path& file, std::string& text) {
   namespace fs = std::filesystem;
   text.clear();
@@ -133,6 +142,7 @@ inline bool readText(const std::filesystem::path& file, std::string& text) {
     if (!in) return false;
     std::string t((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (t.size() > kMaxCommonPrefsBytes || t.find('\0') != std::string::npos) return false;   // grew meanwhile, or binary
+    skipBom(t);
     text = std::move(t);
     return true;
   } catch (...) {
@@ -147,7 +157,9 @@ inline CommonPrefsRead parseCommonPrefsEx(const std::string& text) {
   using namespace common_prefs_detail;
   CommonPrefsRead r;
   CommonPrefs& p = r.prefs;
-  std::istringstream in(text);
+  std::string body = text;
+  skipBom(body);
+  std::istringstream in(body);
   std::string line;
   while (std::getline(in, line)) {
     line = trim(line);
@@ -187,7 +199,7 @@ inline CommonPrefsRead parseCommonPrefsEx(const std::string& text) {
 
 inline CommonPrefs parseCommonPrefs(const std::string& text) { return parseCommonPrefsEx(text).prefs; }
 
-/// Only the keys in `present` are written; the folder list only when it is configured.
+/// Only the keys in `present` are written; the folder list only when it is configured, without repeated folders.
 inline std::string serializeCommonPrefs(const CommonPrefs& p, uint32_t present = 0xFFFFFFFF) {
   using namespace common_prefs_detail;
   std::ostringstream out;
@@ -199,11 +211,11 @@ inline std::string serializeCommonPrefs(const CommonPrefs& p, uint32_t present =
   if (present & kCkRecall) out << "recallMarks=" << (p.recallMarks == RecallMode::Manual ? "Manual" : "Auto") << "\n";
   if ((present & kCkFolders) && p.modelFoldersConfigured) {
     out << "modelFolders=set\n";
-    std::size_t n = 0;
+    std::vector<std::string> written;   // each folder once, the first occurrence stays
     for (const auto& f : p.modelFolders)
-      if (usableFolder(f) && n < kMaxModelFolders) {
+      if (usableFolder(f) && written.size() < kMaxModelFolders && std::find(written.begin(), written.end(), f) == written.end()) {
         out << "modelFolder=" << f << "\n";
-        ++n;
+        written.push_back(f);
       }
   }
   return out.str();
