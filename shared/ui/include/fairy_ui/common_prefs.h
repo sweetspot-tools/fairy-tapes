@@ -45,6 +45,12 @@
 #include <system_error>
 #include <vector>
 
+#if defined(_WIN32)
+#include <process.h>   // _getpid
+#else
+#include <unistd.h>    // getpid
+#endif
+
 namespace FairyTapes::Ui {
 
 // Large enough for the largest list the writer accepts (kMaxModelFolders folders of kMaxFolderBytes, about 257 KiB) with the
@@ -154,6 +160,24 @@ inline bool readText(const std::filesystem::path& file, std::string& text) {
   }
 }
 
+inline unsigned long long processId() {
+#if defined(_WIN32)
+  return static_cast<unsigned long long>(_getpid());
+#else
+  return static_cast<unsigned long long>(::getpid());
+#endif
+}
+
+/// The temporary file of one write, next to `file`: "<file>.<process id>.<random>.<count>.tmp", so two writes (two editors,
+/// two hosts of the same user) never share one. The ".tmp" suffix keeps it out of the migration.
+inline std::filesystem::path temporaryFileFor(const std::filesystem::path& file) {
+  static std::atomic<unsigned> counter{0};
+  std::filesystem::path tmp = file;
+  tmp += "." + std::to_string(processId()) + "." + std::to_string(std::random_device{}()) + "." +
+         std::to_string(counter.fetch_add(1)) + ".tmp";
+  return tmp;
+}
+
 } // namespace common_prefs_detail
 
 inline CommonPrefsRead parseCommonPrefsEx(const std::string& text) {
@@ -206,7 +230,8 @@ inline CommonPrefs parseCommonPrefs(const std::string& text) { return parseCommo
 inline std::string serializeCommonPrefs(const CommonPrefs& p, uint32_t present = 0xFFFFFFFF) {
   using namespace common_prefs_detail;
   std::ostringstream out;
-  out << "# Fairy Tapes - preferences common to all plug-ins (safe to delete: defaults are used)\n";
+  out << "# Fairy Tapes - preferences common to all plug-ins (safe to delete: the choices left in the plug-ins' own files, "
+         "or else the defaults, come back)\n";
   if (present & kCkWear) out << "wear=" << name(p.wear) << "\n";
   if (present & kCkNotes) out << "notes=" << (p.notesShown ? "Show" : "Hide") << "\n";
   if (present & kCkTapeFont) out << "tapeFont=" << name(p.tapeFont) << "\n";
@@ -290,10 +315,7 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
       fs::create_directories(file.parent_path(), ec);
       if (ec) return false;
     }
-    // A temporary name of its own, so two processes writing at the same time do not share one.
-    static std::atomic<unsigned> counter{0};
-    fs::path tmp = file;
-    tmp += "." + std::to_string(std::random_device{}()) + "." + std::to_string(counter.fetch_add(1)) + ".tmp";
+    const fs::path tmp = temporaryFileFor(file);   // a name of its own, so two processes writing at once do not share one
     {
       std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
       if (!o) return false;
@@ -318,13 +340,14 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
 }
 
 /**
- * One-time migration from the per-plug-in files (spec §6.4). For every key group that is absent in `commonFile`, looks in the
+ * Migration from the per-plug-in files (spec §6.4). For every key group that is absent in `commonFile`, looks in the
  * other "*.prefs" files of the same folder (not the temporary "*.tmp" ones; at most kMaxMigrationFiles files actually read,
  * taken in the order of their names, each within kMaxCommonPrefsBytes and not binary) for a value different from the default;
  * a configured folder list, even an empty one, counts as a choice. When several files offer a group the one modified last wins
  * (a tie: the first name). The groups found are added with updateCommonPrefs, so the lines already in `commonFile` stay and
  * nothing else is written; with nothing to migrate the file is not created. The plug-in files are never touched. Returns what
- * loadCommonPrefs gives afterwards; defaults when the folder is not known. Never throws.
+ * loadCommonPrefs gives afterwards; when Common.prefs cannot be written, what it holds with the migrated choices added (they
+ * are looked for again at the next call); defaults when the folder is not known. Never throws.
  */
 constexpr std::size_t kMaxMigrationFiles = 32;
 
@@ -379,7 +402,7 @@ inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFi
       }
 
       if (std::any_of(std::begin(offers), std::end(offers), [](const Offer& o) { return o.found; })) {
-        updateCommonPrefs(commonFile, [&](CommonPrefs& c) {
+        const auto merge = [&](CommonPrefs& c) {
           if (offers[0].found) c.wear = offers[0].prefs.wear;
           if (offers[1].found) c.notesShown = offers[1].prefs.notesShown;
           if (offers[2].found) c.tapeFont = offers[2].prefs.tapeFont;
@@ -389,7 +412,13 @@ inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFi
             c.modelFoldersConfigured = offers[5].prefs.modelFoldersConfigured;
             c.modelFolders = offers[5].prefs.modelFolders;
           }
-        });
+        };
+        if (!updateCommonPrefs(commonFile, merge)) {
+          // Common.prefs cannot be written (a read-only folder, say): the old choices still hold for this read.
+          CommonPrefs merged = parseCommonPrefs(text);
+          merge(merged);
+          return merged;
+        }
       }
     }
   } catch (...) {

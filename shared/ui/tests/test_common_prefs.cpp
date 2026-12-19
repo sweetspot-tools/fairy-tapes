@@ -900,6 +900,41 @@ void test_cache_threads() {
 }
 } // namespace
 
+// The migration found old choices but cannot write Common.prefs (here the path is a folder): the choices are still
+// returned, and nothing is created or touched.
+void test_migrate_returns_the_choices_when_the_write_fails() {
+  Scratch s;
+  write(s / "Old.prefs", "wear=Heavy\nsize=90\n");
+  const fs::path common = s / "Common.prefs";
+  fs::create_directories(common);   // unwritable as a file
+  const CommonPrefs r = loadCommonPrefsMigrated(common);
+  CHECK(r.wear == WearLevel::Heavy);
+  CHECK(r.notesShown && r.tapeFont == TapeFontId::Zeyada && r.handwrittenValues && r.recallMarks == RecallMode::Auto);
+  CHECK(fs::is_directory(common) && fs::is_empty(common));
+  CHECK(read(s / "Old.prefs") == "wear=Heavy\nsize=90\n");
+  std::size_t files = 0;
+  for (const auto& e : fs::directory_iterator(s.dir)) { (void)e; ++files; }
+  CHECK(files == 2);   // Old.prefs and the Common.prefs folder: no temporary file left
+}
+
+// The temporary file of a write carries the process id (two hosts of one user never share a name) and keeps the ".tmp"
+// suffix, so the migration never reads one.
+void test_temporary_name_has_the_process_id() {
+  Scratch s;
+  const fs::path common = s / "Common.prefs";
+  const fs::path a = common_prefs_detail::temporaryFileFor(common);
+  const fs::path b = common_prefs_detail::temporaryFileFor(common);
+  CHECK(a != b);
+  CHECK(a.parent_path() == common.parent_path());
+  CHECK(a.extension() == ".tmp");
+  const std::string name = a.filename().string();
+  CHECK(name.rfind("Common.prefs.", 0) == 0);
+  CHECK(contains(name, "." + std::to_string(common_prefs_detail::processId()) + "."));
+  write(a, "wear=Heavy\n");
+  CHECK(loadCommonPrefsMigrated(common) == CommonPrefs{});
+  CHECK(!fs::exists(common));
+}
+
 int main() {
   test_defaults();
   test_parse_every_key();
@@ -931,6 +966,8 @@ int main() {
   test_migrate_ignores_tmp_and_garbage();
   test_migrate_is_idempotent();
   test_migrate_unknown_folder();
+  test_migrate_returns_the_choices_when_the_write_fails();
+  test_temporary_name_has_the_process_id();
   test_watcher_sees_a_change();
   test_watcher_same_size_same_second();
   test_watcher_file_removed_and_back();

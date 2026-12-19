@@ -732,6 +732,48 @@ void test_unknown_folder_still_applies() {
   std::filesystem::remove(blocker);
 }
 
+// An editor that opens and migrates old choices shows what Common.prefs holds afterwards, and its next polls keep it so
+// (the watcher looks at the file before the migrated read, so a change in between is never taken in without being shown).
+void test_open_migrates_and_stays_in_step() {
+  resetCommon();
+  const auto legacy = g_prefsHome / "FairyTapes" / "Legacy.prefs";
+  writePrefs(legacy, "wear=Heavy\nnotes=Hide\n");
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    const FairyTapes::Ui::CommonPrefs file = FairyTapes::Ui::loadCommonPrefs(commonFile());
+    ASSERT_TRUE(file.wear == FairyTapes::Ui::WearLevel::Heavy && !file.notesShown);
+    ASSERT_TRUE(EditorTest::common(ed) == file && ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy);
+    for (int i = 0; i < 3; ++i) EditorTest::pollCommon(ed);
+    ASSERT_TRUE(EditorTest::common(ed) == FairyTapes::Ui::loadCommonPrefs(commonFile()));
+    ASSERT_TRUE(EditorTest::back(ed)->selected(kSetWear) == 2 && EditorTest::back(ed)->selected(kSetNotes) == 0);
+    EditorTest::destroy(ed, root);
+  }
+  std::error_code ec;
+  std::filesystem::remove(legacy, ec);
+  resetCommon();
+}
+
+// Common.prefs cannot be written (here the name is taken by a folder) while an old plug-in file holds a choice: the editor
+// shows the old choice, and its polls (which read the missing file as the defaults) do not take it back.
+void test_open_keeps_old_choice_when_common_is_unwritable() {
+  const auto dir = g_prefsHome / "ro_common";
+  std::error_code ec;
+  std::filesystem::create_directories(dir / "Common.prefs", ec);
+  writePrefs(dir / "Legacy.prefs", "wear=Heavy\n");
+  FairyTapes::Ui::setCommonPrefsPathOverride(dir / "Common.prefs");
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy);
+    for (int i = 0; i < 3; ++i) EditorTest::pollCommon(ed);
+    ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && EditorTest::back(ed)->selected(kSetWear) == 2);
+    EditorTest::destroy(ed, root);
+  }
+  FairyTapes::Ui::setCommonPrefsPathOverride({});
+  std::filesystem::remove_all(dir, ec);
+}
+
 // SETTINGS: every label (13 px) and hint (10 px, bold Arial as BackView draws them) ends before its row's control, so a
 // hint never runs under the controls of its row or the next one.
 void test_settings_text_fits_the_label_column() {
@@ -882,6 +924,8 @@ int main() {
   RUN_TEST(test_poll_applies_removal);
   RUN_TEST(test_recall_row_reads_common);
   RUN_TEST(test_unknown_folder_still_applies);
+  RUN_TEST(test_open_migrates_and_stays_in_step);
+  RUN_TEST(test_open_keeps_old_choice_when_common_is_unwritable);
   RUN_TEST(test_settings_text_fits_the_label_column);
   RUN_TEST(test_wheel_turns_every_knob);
   ctl.terminate();

@@ -750,8 +750,11 @@ void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
 void Editor::loadCommon() {
   commonFile_ = userCommonFile();
   commonWatcher_ = FairyTapes::Ui::CommonPrefsWatcher(commonFile_);
+  // The watcher looks at the file first and the migrated read comes after: a change made by another plug-in in between
+  // is in what is shown, and the timer's next poll sees the migration's own write (or any later change) and applies it.
+  // Polling after the read would take that in-between change into the watcher without ever showing it.
+  commonWatcher_.poll();
   applyCommon(FairyTapes::Ui::loadCommonPrefsMigrated(commonFile_));   // never throws: defaults on any problem
-  commonWatcher_.poll();   // in step with the file: the timer's first poll is a no-op
   commonTicks_ = 0;
 }
 
