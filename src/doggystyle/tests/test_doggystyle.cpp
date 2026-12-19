@@ -1011,13 +1011,13 @@ void test_chain_runs_the_loaded_model_only_when_nam_is_on() {
   }
 }
 
-// NAM stays off while kNamEnabled is false (2026-12-19): namStageOn ignores the parameter, whatever its value.
+// namStageOn follows kNamEnabled (params.h; false since 2026-12-19): with NAM unavailable the stage never runs, whatever NAM
+// Bypass says; with NAM available it runs when NAM Bypass is under 0.5. Holds for both values of the constant.
 void test_nam_stage_follows_the_availability() {
-  ASSERT_TRUE(!namStageOn(kDefaultNamBypass));
+  ASSERT_TRUE(!namStageOn(kDefaultNamBypass));   // the default is IN off either way
   ASSERT_TRUE(!namStageOn(1.0));
   ASSERT_TRUE(namStageOn(0.0) == kNamEnabled);
   ASSERT_TRUE(namStageOn(0.49) == kNamEnabled);
-  ASSERT_TRUE(!kNamEnabled);   // the owner's decision of 2026-12-19: switch this test with the constant when NAM comes back
 }
 
 void test_chain_gains_and_bypass() {

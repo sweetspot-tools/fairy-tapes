@@ -226,7 +226,7 @@ void test_what_is_not_available_yet_is_dimmed() {
   // in Common.prefs
   CHECK(item(kKeyFolders).enabled == kNamEnabled);
   CHECK(item(kKeyFolders).hint == (kNamEnabled ? "where the picker looks for models" : "NAM is disabled for now"));
-  CHECK(static_cast<bool>(item(kKeyFolders).onPress) == kNamEnabled);
+  CHECK(kNamEnabled || !item(kKeyFolders).onPress);   // with NAM available it calls manageFolders (checked with the actions below)
 }
 
 // The appearance rows and RECALL MARKS go through changeCommon (Common.prefs), the meter rows through changePreference (The
