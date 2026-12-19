@@ -1961,10 +1961,8 @@ bool chooseOption(FairyTapes::Ui::BackView* back, int key, int index) {
   return leftClick(row, VSTGUI::CPoint(r.left + r.getWidth() * (index + 0.5) / n, r.getCenter().y));
 }
 
-std::filesystem::path scratchPrefsDir(const char* name) {
-  return std::filesystem::temp_directory_path() /
-         (std::string(name) + "_" + std::to_string(static_cast<unsigned>(std::rand())) + "_" + std::to_string(static_cast<long long>(std::time(nullptr))));
-}
+// A folder for one test inside this run's own scratch folder (made by mkdtemp in main, removed at the end).
+std::filesystem::path scratchPrefsDir(const char* name) { return g_prefsHome / name; }
 
 // "BACK ->" in the header turns the panel (the timer runs the turn, about 0.8 s); a text field open on a tape is
 // confirmed first; "<- BACK" turns it again.

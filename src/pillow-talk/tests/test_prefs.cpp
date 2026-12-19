@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -27,14 +28,21 @@ int g_failed = 0, g_passed = 0;
 } while(0)
 #define RUN_TEST(fn) do { const int before = g_failed; fn(); if (g_failed == before) ++g_passed; } while(0)
 
-fs::path tempDir() {
-  static fs::path dir;
-  if (dir.empty()) {
-    std::error_code ec;
-    dir = fs::temp_directory_path(ec) / ("pillow_talk_prefs_test_" + std::to_string(std::rand()));
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
+// A new folder of this run under the system temporary folder, created exclusively (create_directory fails on a folder that
+// already exists, such as another worktree's run of the same tests) and never emptied before use.
+fs::path makeScratchDir(const std::string& prefix) {
+  std::error_code ec;
+  const fs::path base = fs::temp_directory_path(ec);
+  std::random_device rd;
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    const fs::path dir = base / (prefix + std::to_string(rd()) + "_" + std::to_string(rd()));
+    if (fs::create_directory(dir, ec) && !ec) return dir;
   }
+  std::fprintf(stderr, "cannot create a scratch folder under %s\n", base.string().c_str());
+  std::exit(1);
+}
+fs::path tempDir() {
+  static const fs::path dir = makeScratchDir("pillow_talk_prefs_test_");
   return dir;
 }
 

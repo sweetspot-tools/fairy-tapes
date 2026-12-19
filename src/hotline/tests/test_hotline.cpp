@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <random>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -497,17 +498,27 @@ void recallMarksAreSanitised() {
   ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), c));
 }
 
-// A scratch folder for the common preferences file (never the user's).
-std::filesystem::path scratchDir() {
-  static std::filesystem::path dir;
-  if (dir.empty()) {
-    std::error_code ec;
-    dir = std::filesystem::temp_directory_path(ec) / ("hotline_tests_" + std::to_string(std::rand()));
-    std::filesystem::remove_all(dir, ec);
-    std::filesystem::create_directories(dir, ec);
+// A new folder of this run under the system temporary folder, created exclusively (create_directory fails on a folder that
+// already exists, such as another worktree's run of the same tests) and never emptied before use.
+std::filesystem::path makeScratchDir(const std::string& prefix) {
+  std::error_code ec;
+  const std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+  std::random_device rd;
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    const std::filesystem::path dir = base / (prefix + std::to_string(rd()) + "_" + std::to_string(rd()));
+    if (std::filesystem::create_directory(dir, ec) && !ec) return dir;
   }
+  std::fprintf(stderr, "cannot create a scratch folder under %s\n", base.string().c_str());
+  std::exit(1);
+}
+// The scratch folder of this run for the common preferences file (never the user's), removed at the end of main.
+std::filesystem::path scratchDir() {
+  static const std::filesystem::path dir = makeScratchDir("hotline_tests_");
   return dir;
 }
+// What commonPrefsPath() gives between the tests that set their own file: a scratch path with no file, so no test reads
+// or migrates into the user's own Common.prefs.
+std::filesystem::path noCommon() { return scratchDir() / "none" / "Common.prefs"; }
 // commonPrefsPath() made to give a scratch Common.prefs holding `text`.
 std::filesystem::path useCommon(const std::string& text) {
   const auto file = scratchDir() / "FairyTapes" / "Common.prefs";
@@ -542,7 +553,7 @@ void projectLoadSetsTheMarks() {
   ASSERT_TRUE(deserializeState(old.data(), old.size(), c));
   applyRecallOnLoad(c, RecallMode::Auto);
   ASSERT_TRUE(c.decor.recall.valid && c.decor.recall.values[kMix] == c.params[kMix]);
-  FairyTapes::Ui::setCommonPrefsPathOverride({});
+  FairyTapes::Ui::setCommonPrefsPathOverride(noCommon());
 }
 
 // A Common.prefs that cannot be read (a folder in its place, binary content) gives Auto at a project load, never an
@@ -561,9 +572,7 @@ void unreadableCommonMeansAuto() {
   PluginState s = sampleState();   // saved in MANUAL with marks
   applyRecallOnLoad(s, FairyTapes::Ui::commonRecallMode());
   ASSERT_TRUE(s.decor.behaviour.recallMode == 0 && s.decor.recall.values[kMix] == s.params[kMix]);
-  FairyTapes::Ui::setCommonPrefsPathOverride({});
-  std::error_code ec;
-  std::filesystem::remove_all(scratchDir(), ec);
+  FairyTapes::Ui::setCommonPrefsPathOverride(noCommon());
 }
 
 void decorMessageCarriesRecallMarks() {
@@ -2367,6 +2376,8 @@ void silkscreenPrintsEveryKnobAndButton() {
 }  // namespace
 
 int main() {
+  // Every test of this run reads Common.prefs from a scratch folder (no file unless a test writes one), never the user's.
+  FairyTapes::Ui::setCommonPrefsPathOverride(noCommon());
   RUN_TEST(paramIdsAreFrozen);
   RUN_TEST(everyPersistentParamHasOneControl);
   RUN_TEST(controlsInsideTheirBox);
@@ -2486,6 +2497,10 @@ int main() {
   RUN_TEST(driveClipLedSemantics);
   RUN_TEST(driveClipLedThreshold);
   RUN_TEST(driveClipLedNeedsFullBlend);
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(scratchDir(), ec);
+  }
   std::printf("%d tests run, %d failed\n", g_passed + g_failed, g_failed);
   return g_failed ? 1 : 0;
 }
