@@ -695,7 +695,7 @@ void test_watcher_same_size_same_second() {
   const auto now = fs::file_time_type::clock::now();
   std::error_code ec;
 
-  // Same size, same modification time, and the time is within 2 seconds of `now`: the content is read again.
+  // Same size, same modification time, and the time is within kRecentlyModifiedWindow of `now`: read again.
   write(f, "notes=Show\n");
   CommonPrefsWatcher w(f);
   w.poll(now);
@@ -706,7 +706,7 @@ void test_watcher_same_size_same_second() {
   CHECK(w.poll(now));
   CHECK(!w.prefs().notesShown);
 
-  // The time is more than 2 seconds before `now` and the date and size are as before: the file is not read again.
+  // The time is more than kRecentlyModifiedWindow before `now`, date and size as before: the file is not read again.
   const fs::path g = s / "Other.prefs";
   write(g, "notes=Hide\n");
   setAge(g, 60);
@@ -1068,6 +1068,59 @@ void test_temporary_name_has_the_process_id() {
   CHECK(!fs::exists(common));
 }
 
+// The window in which a file counts as recently modified is 4 seconds: a write 3 seconds ago with the same date and size
+// as before is still read again, one 5 seconds ago is not.
+void test_watcher_recent_window_is_four_seconds() {
+  CHECK(common_prefs_detail::kRecentlyModifiedWindow == std::chrono::seconds(4));
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  write(f, "notes=Hide\n");
+  setAge(f, 60);
+  std::error_code ec;
+  const auto when = fs::last_write_time(f, ec);
+  CommonPrefsWatcher w(f);
+  CHECK(w.poll(when + std::chrono::seconds(60)));
+  CHECK(!w.prefs().notesShown);
+  write(f, "notes=Show\n");           // same size
+  fs::last_write_time(f, when, ec);    // same date
+  CHECK(!w.poll(when + std::chrono::seconds(5)));   // 5 s after the write: not read again
+  CHECK(!w.prefs().notesShown);
+  CHECK(w.poll(when + std::chrono::seconds(3)));    // 3 s after the write: read again
+  CHECK(w.prefs().notesShown);
+}
+
+// The replace of Common.prefs retries a failed rename a bounded number of times (Windows refuses it while another process
+// has the file open), then gives up: here the target is a folder, so every attempt fails on any system.
+void test_rename_retry_is_bounded() {
+  using namespace common_prefs_detail;
+  CHECK(kRenameAttempts >= 1);
+  CHECK(kRenamePause == std::chrono::milliseconds(20));
+#if defined(_WIN32)
+  CHECK(kRenameAttempts == 5);
+#endif
+  Scratch s;
+  const fs::path target = s / "Common.prefs";
+  fs::create_directories(target / "inside");   // a non-empty folder: no rename can replace it
+  const fs::path tmp = temporaryFileFor(target);
+  write(tmp, "wear=Heavy\n");
+  int attempts = 0;
+  const auto start = std::chrono::steady_clock::now();
+  CHECK(!renameWithRetry(tmp, target, 5, std::chrono::milliseconds(20), &attempts));
+  const auto took = std::chrono::steady_clock::now() - start;
+  CHECK(attempts == 5);
+  CHECK(took >= std::chrono::milliseconds(80));   // four pauses between five attempts
+  CHECK(took < std::chrono::seconds(2));
+  CHECK(fs::exists(tmp));                          // the caller removes it
+  CHECK(fs::is_directory(target));
+
+  // A rename that works stops at the first attempt and takes no pause.
+  const fs::path ok = s / "Ok.prefs";
+  attempts = 0;
+  CHECK(renameWithRetry(tmp, ok, 5, std::chrono::milliseconds(20), &attempts));
+  CHECK(attempts == 1);
+  CHECK(!fs::exists(tmp) && read(ok) == "wear=Heavy\n");
+}
+
 int main() {
   test_defaults();
   test_parse_every_key();
@@ -1115,6 +1168,8 @@ int main() {
   test_update_never_writes_past_the_limit();
   test_migrate_repairs_a_binary_common_file();
   test_folder_lines_without_set();
+  test_watcher_recent_window_is_four_seconds();
+  test_rename_retry_is_bounded();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }
   std::puts("fairy_ui_common_prefs_tests: ok");
   return 0;

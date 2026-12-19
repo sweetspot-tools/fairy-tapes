@@ -46,6 +46,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -179,6 +180,32 @@ inline std::filesystem::path temporaryFileFor(const std::filesystem::path& file)
   tmp += "." + std::to_string(processId()) + "." + std::to_string(std::random_device{}()) + "." +
          std::to_string(counter.fetch_add(1)) + ".tmp";
   return tmp;
+}
+
+/// How many times the replace of a preferences file tries the rename, and the pause between two tries. On Windows the
+/// rename fails while another process (another Fairy Tapes plug-in reading the file) has the target open; the reader
+/// closes it within milliseconds, so a few short tries are enough. Elsewhere a failed rename does not go away by waiting.
+#if defined(_WIN32)
+inline constexpr int kRenameAttempts = 5;
+#else
+inline constexpr int kRenameAttempts = 1;
+#endif
+inline constexpr std::chrono::milliseconds kRenamePause{20};
+
+/// Renames `from` to `to` (replacing it), trying up to `attempts` times with `pause` between two tries. True on success.
+/// On failure `from` is left where it is (the caller removes it). `tried`, when given, receives the number of tries.
+/// Never throws. Compiled on every system so the bounded loop is tested where Windows is not available.
+inline bool renameWithRetry(const std::filesystem::path& from, const std::filesystem::path& to, int attempts = kRenameAttempts,
+                            std::chrono::milliseconds pause = kRenamePause, int* tried = nullptr) {
+  if (attempts < 1) attempts = 1;
+  for (int i = 1; i <= attempts; ++i) {
+    if (tried) *tried = i;
+    std::error_code ec;
+    std::filesystem::rename(from, to, ec);
+    if (!ec) return true;
+    if (i < attempts) std::this_thread::sleep_for(pause);
+  }
+  return false;
 }
 
 } // namespace common_prefs_detail
@@ -335,8 +362,7 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
         return false;
       }
     }
-    fs::rename(tmp, file, ec);
-    if (ec) {
+    if (!renameWithRetry(tmp, file)) {   // bounded retry: Windows refuses the rename while a reader has the file open
       fs::remove(tmp, ec);
       return false;
     }
@@ -567,11 +593,16 @@ inline FileStamp readStamp(const std::filesystem::path& file) {
   return s;
 }
 
-/// A file modified less than 2 seconds before `now` may still change without its date or size showing it (coarse
-/// timestamps, two writes of the same size such as Show and Hide): its content is read again each time.
+/// How long after its last modification a file is read again at every look whatever its date and size say. File systems
+/// with coarse timestamps (HFS+ 1 s, SMB shares, FAT 2 s) can give two writes of the same size, such as Show and Hide, the
+/// same date; 4 seconds leaves room for the coarsest of them plus the editor's one-second timer.
+inline constexpr std::chrono::seconds kRecentlyModifiedWindow{4};
+
+/// A file modified less than kRecentlyModifiedWindow before `now` may still change without its date or size showing it
+/// (coarse timestamps, two writes of the same size such as Show and Hide): its content is read again each time.
 inline bool recentlyModified(const FileStamp& s, std::filesystem::file_time_type now) {
   try {
-    return s.time > now - std::chrono::seconds(2);
+    return s.time > now - kRecentlyModifiedWindow;
   } catch (...) {
     return true;
   }
