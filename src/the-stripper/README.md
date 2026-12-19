@@ -95,19 +95,33 @@ Notes:
 - **LEVEL box:** input and output peak meters (-60 to +6 dBFS), gain reduction for the compressor (C), the limiter (L) and the gate (G), and one clip LED per stage (IN, EQ, CMP, DRV, LIM, OUT). A clip LED stays lit for 2 s after the output of its stage reaches 0 dBFS. Click any clip LED to clear them all. The DRV LED follows the Drive block to wherever CHAN / BUS puts it.
 - **Model strip:** the paper strip in the DRIVE box shows the loaded NAM model. Click it to open the model browser (see below).
 - **Tape pieces:** click a piece of paper tape on the panel to write on it (up to 14 characters). The text is saved with the project.
-- **Recall marks:** a blue pen mark shows where a knob was when the project was loaded (or when you pressed MARK NOW). It appears once the knob moves away. Alt + double-click (or Ctrl / Cmd + double-click) returns the knob to that mark.
+- **Recall marks:** a blue pen mark shows where a knob was when the project was loaded (or when you pressed MARK NOW). It appears once the knob moves away. Alt + double-click (or Ctrl / Cmd + double-click) returns the knob to that mark. The marks are saved with the project; whether a project load sets them (RECALL MARKS) is one of your preferences. The project still stores a mode, so older versions can read it: it is written with your preference and ignored when a project is loaded.
 - **Back panel:** click BACK → at the top right to flip the panel.
-  - SETTINGS, Appearance (saved for you, in every project): wear, notes layer (tape and pen marks), tape font, values font, meter hold and release, RE-ROLL for new wear and dirt (it also clears the writing on the tape pieces).
-  - SETTINGS, Behaviour (saved in the project): recall marks AUTO or MANUAL, MARK NOW, model folders. NAM INFERENCE (AUTO / GPU / CPU) is shown but not active yet.
+  - SETTINGS, Appearance (saved for you, in every project): wear, notes layer (tape and pen marks), tape font and values font are shared by every Fairy Tapes plug-in: a choice made in one applies to all of them, to every instance and to the ones opened later, and an editor that is already open follows within about a second. Meter hold and release are for The Stripper only. RE-ROLL gives new wear and dirt (it also clears the writing on the tape pieces); the new wear is saved with the project.
+  - SETTINGS, Behaviour: RECALL MARKS AUTO or MANUAL (AUTO: the marks are set at every project load; MANUAL: only with MARK NOW, and the marks saved with the project are kept). It sits in this column but is one of your preferences, the same for every project and every Fairy Tapes plug-in; changing it does not mark the project as modified. MARK NOW (the marks at the current values, saved with the project), model folders (in your preferences, not in the project). NAM INFERENCE (AUTO / GPU / CPU) is shown but not active yet.
   - BUTTONS explains what every button does and what it changes. ROUTING shows the signal flow. CREDITS lists the licences.
-- Your appearance settings and model folders live in `FairyTapes/TheStripper.prefs` in your user settings folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
+
+### Where preferences live
+
+Two small text files (lines `key=value`) in the `FairyTapes` folder of the preferences folder:
+
+- `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide` (NOTES LAYER), `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual`, and the NAM model folders: `modelFolders=set` (the list was touched, even when it is empty) and one `modelFolder=<path>` line per folder (the same list for every plug-in that loads models). A choice made in any plug-in applies to all of them, to every instance and to the ones opened later; an editor that is already open follows the file within about a second. Only the key you changed is written, and keys The Stripper does not know (from a newer version) are kept.
+- `TheStripper.prefs`, The Stripper's own: `meterHoldSeconds`, `meterReleaseDbPerSec` (METER HOLD and METER RELEASE) and `backTab` (the tab of the back you looked at last). Older versions also wrote the appearance keys and the model folders here; they are taken over into `Common.prefs` once (when that file has no value of its own for them) and are otherwise ignored.
+
+| System | Folder |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/FairyTapes/` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/` |
+| macOS | `~/Library/Application Support/FairyTapes/` |
+| Windows | `%APPDATA%\FairyTapes\` |
+
+A missing, unreadable, binary or oversized file, or an invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file safely.
 
 ## NAM models
 
 The Stripper ships with no models. You bring your own `.nam` files.
 
 - **Where to get them:** download captures from the NAM community, for example on [TONE3000](https://www.tone3000.com), or train your own with the [NAM trainer](https://github.com/sdatkinson/neural-amp-modeler). A capture can be a preamp, a pedal, a piece of outboard or a tape machine. Each model has its own licence: check it before you share a project or a render.
-- **How to load:** click the model strip in the DRIVE box. The model browser opens. Add the folders where you keep your models with **+ ADD**; they are scanned with all their subfolders. Pick a model (you can search by name) and press **LOAD**. Until you edit the folder list, the browser offers `~/NAM`, `~/Documents/NAM` and `~/Documents/Tone3000` if they exist. There is no online search or download in version 1.
+- **How to load:** click the model strip in the DRIVE box. The model browser opens. Add the folders where you keep your models with **+ ADD**; they are scanned with all their subfolders. The folder list is one of your preferences (`Common.prefs`), shared with every Fairy Tapes plug-in that loads models. Pick a model (you can search by name) and press **LOAD**. Until you edit the folder list, the browser offers `~/NAM`, `~/Documents/NAM` and `~/Documents/Tone3000` if they exist. There is no online search or download in version 1.
 - **Loading** runs on a separate thread: the audio does not stop. The model path is saved with the project and loaded again when you open it. If the file is missing or cannot be read, the strip shows the error and NAM passes the signal through.
 - **No model:** with no model loaded (or after **NO MODEL** in the browser), NAM passes the signal through unchanged. TAPE still works.
 - **Stereo:** NAM runs as dual mono, one instance of the model for each channel, in CHAN and in BUS, so the stereo image is kept. Both instances always run while a model is loaded, also on a mono source: the CPU load is constant and does not jump when the material changes, at twice the cost of one instance. The level compensation is linked (one gain for both channels).

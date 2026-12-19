@@ -7,11 +7,16 @@
  *
  * v8 = the parameters, then the NAM model path (int32 length + UTF-8 bytes, empty when no model).
  * Older versions stay readable; parameters they do not know get their defaults.
+ *
+ * RECALL MARKS: since 2026-12-18 the mode is the user's choice in the suite's Common.prefs (fairy_ui/common_prefs.h,
+ * commonRecallMode()). The mode stored in v11+ is read and replaced by it at a load (applyRecallOnLoad, controller setState),
+ * and getState writes the common value, so the format and the version do not change and an older version still reads it.
  */
 
 #pragma once
 
 #include "params.h"
+#include "fairy_ui/recall_marks.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -38,7 +43,8 @@ struct PluginState {
   std::uint32_t wearSeed = 0;          // 0 = none yet (the controller creates one); v10
   std::vector<TapeText> tapeTexts;     // v10
   // v11: the four screws of the panel (angle in degrees, 0 <= a < 360), the recall marks (the parameter values at the last
-  // load or "Mark now") and how the marks are set (0 = Auto: at every load, 1 = Manual: only with "Mark now").
+  // load or "Mark now") and how the marks are set (0 = Auto: at every load, 1 = Manual: only with "Mark now"). The mode is
+  // only stored: the user's choice lives in Common.prefs, written here by getState and replaced at a load.
   bool hasScrewAngles = false;
   double screwAngles[4] = {0, 0, 0, 0};
   bool recallValid = false;
@@ -291,6 +297,17 @@ bool readState(S& s, PluginState& out) {
     P[kDriveTapeAmount] = kDefaultDriveTapeAmount;
   }
   return true;
+}
+
+/// A project load (controller setState) with the user's RECALL MARKS mode (Common.prefs, FairyTapes::Ui::commonRecallMode()):
+/// the mode saved in the state is replaced by it, then Auto marks the parameter values just loaded and Manual keeps the
+/// marks saved with the project (none if it never had any).
+inline void applyRecallOnLoad(PluginState& s, FairyTapes::Ui::RecallMode mode) {
+  s.recallMode = FairyTapes::Ui::recallModeIndex(mode);
+  if (mode == FairyTapes::Ui::RecallMode::Auto) {
+    s.recallValid = true;
+    for (int i = 0; i < kNumParams; ++i) s.recall[i] = s.params[i];
+  }
 }
 
 /// Writes the current state version.

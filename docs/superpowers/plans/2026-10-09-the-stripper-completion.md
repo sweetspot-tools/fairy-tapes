@@ -418,3 +418,15 @@ Due correzioni separate, in due commit (la prima in `shared/ui`, la seconda nel 
 
 - [x] Thread della scansione (commit `da62e0f`): il browser dei modelli (`shared/ui`) non stacca più il thread della scansione: `ModelScan` lo annulla a ogni voce e lo aspetta alla chiusura del browser, così nessun thread resta nel modulo dopo la chiusura dell'editor (spec dell'editor di Doggystyle §12). Poi (fix round 1): una scansione che lancia un'eccezione o un thread che non parte danno una scansione vuota.
 - [x] `modelPath_` (commit `7324e5d`): `modelPath_` e `requestedPath_` del processor protetti da `modelMutex_`: `requestModel` (messaggio, `setState`) e `getState` possono arrivare da thread diversi; `process()` non li legge e resta senza lock (spec §6). Test di stress `test_model_path_vs_get_state` (modulo vero, due thread, probabilistico); prova con ThreadSanitizer in un harness fuori dal repo: 3 data race prima, 0 dopo.
+
+### Task 22 (2026-12-19): preferenze comuni (spec §6; piano `2026-12-18-common-prefs.md`, Task 9)
+
+**Fatto il 2026-12-19** (test scritti prima e visti fallire, poi verdi; 17 test CTest dello Stripper verdi).
+
+- [x] `preferences.h`: `Preferences` tiene solo `meterHoldSeconds`, `meterReleaseDbPerSec`, `backTab`; `TapeFont` è un alias di `FairyTapes::Ui::TapeFontId`, `NotesLevel` e `ValuesFont` tolti; le chiavi vecchie si ignorano (`test_only_own_keys_are_kept`).
+- [x] `back_panel.h` / `back_content.h`: le righe WEAR, NOTES LAYER, TAPE FONT, VALUES FONT e RECALL MARKS leggono `CommonPrefs` e chiamano `changeCommon` con una modifica che tocca solo il loro campo; METER HOLD e RELEASE restano su `changePreference`; `makeBackContent(CommonPrefs, Preferences, BackActions)`; `recallModeChanged` tolto; nuovo suggerimento e note (test in `test_back_panel.cpp` e `test_back_text_fits`).
+- [x] `state.h`: `applyRecallOnLoad(PluginState&, RecallMode)`, formato e versione invariati (`test_load_uses_common_recall_mode`). `Controller`: `recallMode()` dà il modo comune, `setRecallMode` e `recallMode_` tolti, `setState` usa `commonRecallMode()`, `getState` lo scrive. Il processor non usa il modo e non cambia.
+- [x] Editor: `CommonPrefs common_`, `CommonPrefsWatcher`, `kCommonPollTicks = 33`, `loadCommon` (costruttore e apertura), `pollCommon`, `applyCommon`, `changeCommon`; `modelFolderStore` su `Common.prefs`. Nuovo target `the_stripper_editor_tests` (Linux, editor senza finestra): 15 test, compreso il test dell'editor non aggiornato (due casi; con la mutazione `x = c` falliscono entrambi).
+- [x] Test del modulo (`the_stripper_model_module_test`): `XDG_CONFIG_HOME` in una cartella `mkdtemp`, il modo viene da `Common.prefs` (attesa di 1,1 s per la cache del modulo).
+- [x] Render (`the_stripper_render`): opzioni `wear=`, `notes=`, `tape-font=`, `values-font=`, `recall-mode=`, applicate con `applyCommon`; il file dell'utente non si legge né si scrive. Preview `stripper_rack.html` (suggerimento e note), README.
+- [ ] Prova in un host vero (due istanze e due plugin diversi che si seguono), build Windows e macOS.

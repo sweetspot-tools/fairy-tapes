@@ -102,17 +102,27 @@ void test_help_says_the_values_it_imposes() {
   CHECK(contains(everything, "not changed") || contains(everything, "unchanged"));
 }
 
-void test_settings_options_map_to_preferences() {
-  Preferences p;
-  CHECK(wearIndex(p) == 1 && tapeFontIndex(p) == 0 && valuesFontIndex(p) == 1 && notesIndex(p) == 1);
+// The appearance rows and RECALL MARKS map to the suite's common preferences (Common.prefs), in the order of their options.
+void test_settings_options_map_to_common_preferences() {
+  using FairyTapes::Ui::CommonPrefs;
+  using FairyTapes::Ui::RecallMode;
+  using FairyTapes::Ui::TapeFontId;
+  CommonPrefs p;
+  CHECK(wearIndex(p) == 1 && tapeFontIndex(p) == 0 && valuesFontIndex(p) == 1 && notesIndex(p) == 1 && recallIndex(p) == 0);
   setWearIndex(p, 2);  CHECK(p.wear == WearLevel::Heavy && wearIndex(p) == 2);
   setWearIndex(p, 0);  CHECK(p.wear == WearLevel::Off);
   setWearIndex(p, 99); CHECK(p.wear == WearLevel::Off);                        // out of range: unchanged
-  setNotesIndex(p, 0); CHECK(p.notes == NotesLevel::Hide);
-  setValuesFontIndex(p, 0); CHECK(p.valuesFont == ValuesFont::Standard);
+  setNotesIndex(p, 0); CHECK(!p.notesShown && notesIndex(p) == 0);             // HIDE / SHOW
+  setNotesIndex(p, 7); CHECK(!p.notesShown);
+  setValuesFontIndex(p, 0); CHECK(!p.handwrittenValues && valuesFontIndex(p) == 0);   // STANDARD / TAPE FONT
+  setValuesFontIndex(p, -1); CHECK(!p.handwrittenValues);
   for (int i = 0; i < 3; ++i) { setTapeFontIndex(p, i); CHECK(tapeFontIndex(p) == i); }
+  CHECK(p.tapeFont == TapeFontId::HomemadeApple);
   setTapeFontIndex(p, 5); CHECK(tapeFontIndex(p) == 2);                        // steps are clamped, not wrapped here
   CHECK(tapeFontStep(0, -1) == 2 && tapeFontStep(2, 1) == 0 && tapeFontStep(1, 1) == 2);   // the stepper wraps around
+  setRecallIndex(p, 1); CHECK(p.recallMarks == RecallMode::Manual && recallIndex(p) == 1);  // AUTO / MANUAL
+  setRecallIndex(p, 4); CHECK(p.recallMarks == RecallMode::Manual);            // out of range: unchanged
+  setRecallIndex(p, 0); CHECK(p.recallMarks == RecallMode::Auto);
 }
 
 void test_meter_options() {
@@ -140,13 +150,15 @@ void test_tabs() {
 }
 
 // What the common back view is given.
-FairyTapes::Ui::BackContent content(const Preferences& p, int recall = 0, const BackActions& a = {}) { return makeBackContent(p, recall, a); }
+FairyTapes::Ui::BackContent content(const FairyTapes::Ui::CommonPrefs& c = {}, const Preferences& p = {}, const BackActions& a = {}) {
+  return makeBackContent(c, p, a);
+}
 
 void test_the_content_fits_the_common_template() {
-  const auto problems = FairyTapes::Ui::backContentProblems(content(Preferences{}));
+  const auto problems = FairyTapes::Ui::backContentProblems(content());
   for (const auto& pr : problems) std::fprintf(stderr, "  content problem: %s\n", pr.c_str());
   CHECK(problems.empty());
-  const auto c = content(Preferences{});
+  const auto c = content();
   CHECK(c.tabs.size() == 4 && c.tabs[0].label == "SETTINGS" && c.tabs[1].label == "BUTTONS" && c.tabs[2].label == "ROUTING" &&
         c.tabs[3].label == "CREDITS");
   CHECK(c.tabs[2].kind == FairyTapes::Ui::BackTabKind::Routing && !c.routing.flow.empty());   // the diagram of the preview
@@ -157,61 +169,94 @@ void test_the_content_fits_the_common_template() {
   CHECK(c.credits.versionLine.find("Fairy Tapes  \xC2\xB7  github.com/sweetspot-tools") != std::string::npos);   // suite and publisher
 }
 
+// The appearance rows and RECALL MARKS show the common preferences; the meter rows The Stripper's own.
 void test_rows_show_the_preferences_and_the_recall_mode() {
+  FairyTapes::Ui::CommonPrefs cp;
+  cp.wear = WearLevel::Heavy; cp.notesShown = false; cp.tapeFont = FairyTapes::Ui::TapeFontId::RockSalt; cp.handwrittenValues = false;
+  cp.recallMarks = FairyTapes::Ui::RecallMode::Manual;
   Preferences p;
-  p.wear = WearLevel::Heavy; p.notes = NotesLevel::Hide; p.tapeFont = TapeFont::RockSalt; p.valuesFont = ValuesFont::Standard;
   p.meterHoldSeconds = 3.0; p.meterReleaseDbPerSec = 40.0;
-  const auto c = content(p, 1);
+  const auto c = content(cp, p);
   auto sel = [&](int key) { const int i = FairyTapes::Ui::findItem(c, key); return i < 0 ? -1 : c.items[static_cast<std::size_t>(i)].selected; };
   CHECK(sel(kKeyWear) == 2 && sel(kKeyNotes) == 0 && sel(kKeyTapeFont) == 1 && sel(kKeyValuesFont) == 0 && sel(kKeyHold) == 2 && sel(kKeyRelease) == 2);
   CHECK(sel(kKeyRecall) == 1);
-  const auto rows = backRowValues(p);                                                            // used to refresh the rows after a change
-  CHECK(rows.size() == 6);
+  const auto rows = backRowValues(cp, p);                                                        // used to refresh the rows after a change
+  CHECK(rows.size() == 7);
   for (const auto& r : rows) CHECK(r.index == sel(r.key));
   const auto font = c.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(c, kKeyTapeFont))];
   CHECK(font.kind == FairyTapes::Ui::BackItemKind::Stepper && font.tapeFontOptions && font.options.size() == 3);   // each name in its own font
+  // RECALL MARKS is the user's, the same for all projects (spec 2026-12-18-common-prefs-design.md §10)
+  CHECK(c.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(c, kKeyRecall))].hint == "same for all projects");
+  CHECK(c.notes.size() == 4 && c.notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
+  CHECK(contains(c.notes[1], "RE-ROLL") && contains(c.notes[1], "MARK NOW") && contains(c.notes[1], "saved in the project, together with the parameters"));
+  CHECK(contains(c.notes[1], "meter"));   // what stays in The Stripper's own preferences file
 }
 
 void test_what_is_not_available_yet_is_dimmed() {
-  const auto c = content(Preferences{});
+  const auto c = content();
   auto item = [&](int key) { return c.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(c, key))]; };
   CHECK(!item(kKeyInference).enabled);                                                           // needs the GPU build
   for (int key : {kKeyWear, kKeyRecall, kKeyMarkNow, kKeyFolders, kKeyReroll}) CHECK(item(key).enabled);
 }
 
+// The appearance rows and RECALL MARKS go through changeCommon (Common.prefs), the meter rows through changePreference (The
+// Stripper's own file); each mutation sets only the field of its row, so it can be applied to a copy of the file as it is
+// now; the buttons call the editor.
 void test_changing_a_row_changes_the_preferences_and_presses_call_the_editor() {
+  using FairyTapes::Ui::CommonPrefs;
+  CommonPrefs cp;
   Preferences p;
-  int rerolls = 0, folders = 0, marks = 0, recallMode = -1, changes = 0;
+  int rerolls = 0, folders = 0, marks = 0, ownChanges = 0, commonChanges = 0;
   BackActions a;
-  a.changePreference = [&](const std::function<void(Preferences&)>& mutate) { mutate(p); ++changes; };
+  a.changePreference = [&](const std::function<void(Preferences&)>& mutate) { mutate(p); ++ownChanges; };
+  a.changeCommon = [&](const std::function<void(CommonPrefs&)>& mutate) {
+    CommonPrefs other;                                   // another plug-in's choices, unknown to this editor
+    other.wear = WearLevel::Off;
+    other.notesShown = false;
+    other.tapeFont = FairyTapes::Ui::TapeFontId::HomemadeApple;
+    other.handwrittenValues = false;
+    other.recallMarks = FairyTapes::Ui::RecallMode::Manual;
+    other.modelFoldersConfigured = true;
+    other.modelFolders = {"/x"};
+    const CommonPrefs before = other;
+    mutate(other);
+    int differs = (other.wear != before.wear) + (other.notesShown != before.notesShown) + (other.tapeFont != before.tapeFont) +
+                  (other.handwrittenValues != before.handwrittenValues) + (other.recallMarks != before.recallMarks) +
+                  (other.modelFolders != before.modelFolders || other.modelFoldersConfigured != before.modelFoldersConfigured);
+    CHECK(differs <= 1);                                 // only the field of the row
+    mutate(cp);
+    ++commonChanges;
+  };
   a.reroll = [&] { ++rerolls; };
   a.manageFolders = [&] { ++folders; };
   a.markNow = [&] { ++marks; };
-  a.recallModeChanged = [&](int m) { recallMode = m; };
-  const auto c = content(p, 0, a);
+  const auto c = content(cp, p, a);
   auto item = [&](int key) { return c.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(c, key))]; };
   item(kKeyWear).onChange(2);
-  CHECK(p.wear == WearLevel::Heavy);
+  CHECK(cp.wear == WearLevel::Heavy);
   item(kKeyNotes).onChange(0);
-  CHECK(p.notes == NotesLevel::Hide);
+  CHECK(!cp.notesShown);
   item(kKeyTapeFont).onChange(2);
-  CHECK(p.tapeFont == TapeFont::HomemadeApple);
+  CHECK(cp.tapeFont == FairyTapes::Ui::TapeFontId::HomemadeApple);
   item(kKeyValuesFont).onChange(0);
-  CHECK(p.valuesFont == ValuesFont::Standard);
+  CHECK(!cp.handwrittenValues);
+  item(kKeyRecall).onChange(1);
+  CHECK(cp.recallMarks == FairyTapes::Ui::RecallMode::Manual);
+  CHECK(commonChanges == 5 && ownChanges == 0);
   item(kKeyHold).onChange(3);
   CHECK(p.meterHoldSeconds == kMaxMeterHoldSeconds);
   item(kKeyRelease).onChange(0);
   CHECK(p.meterReleaseDbPerSec == releaseForIndex(0));
-  CHECK(changes == 6);
+  CHECK(ownChanges == 2 && commonChanges == 5);
   item(kKeyReroll).onPress();
   item(kKeyFolders).onPress();
   item(kKeyMarkNow).onPress();
-  item(kKeyRecall).onChange(1);
-  CHECK(rerolls == 1 && folders == 1 && marks == 1 && recallMode == 1 && changes == 6);   // these are not preferences
+  CHECK(rerolls == 1 && folders == 1 && marks == 1 && ownChanges == 2 && commonChanges == 5);   // these are not preferences
   BackActions none;                                                                               // no callbacks at all: nothing crashes
-  const auto quiet = content(Preferences{}, 0, none);
+  const auto quiet = content({}, {}, none);
   quiet.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(quiet, kKeyWear))].onChange(1);
   quiet.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(quiet, kKeyRecall))].onChange(1);
+  quiet.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(quiet, kKeyHold))].onChange(1);
 }
 } // namespace
 
@@ -242,7 +287,7 @@ int main() {
   test_help_covers_every_button_of_the_layout();
   test_help_titles_come_from_the_layout_labels();
   test_help_says_the_values_it_imposes();
-  test_settings_options_map_to_preferences();
+  test_settings_options_map_to_common_preferences();
   test_meter_options();
   test_tabs();
   test_the_content_fits_the_common_template();

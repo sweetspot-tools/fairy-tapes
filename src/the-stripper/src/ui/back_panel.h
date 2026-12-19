@@ -13,6 +13,7 @@
 #include "preferences.h"
 #include "version.h"
 #include "ui/layout.h"
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/model_source.h"
 #include "ui/tape_font_id.h"
 
@@ -161,21 +162,29 @@ inline std::vector<HelpEntry> helpEntries() {
 }
 
 // ---- Settings: options and their mapping to the preferences ---------------------------------------------------------
-inline int wearIndex(const Preferences& p) { return static_cast<int>(p.wear); }
-inline void setWearIndex(Preferences& p, int i) {
+// WEAR, NOTES LAYER, TAPE FONT, VALUES FONT and RECALL MARKS are the suite's common preferences (Common.prefs); each setter
+// changes only its own field, so it can be applied to a fresh read of the file (updateCommonPrefs) without undoing what
+// another plug-in wrote. An index out of range changes nothing (TAPE FONT: clamped).
+using FairyTapes::Ui::CommonPrefs;
+inline int wearIndex(const CommonPrefs& p) { return static_cast<int>(p.wear); }
+inline void setWearIndex(CommonPrefs& p, int i) {
   if (i >= 0 && i <= 2) p.wear = static_cast<WearLevel>(i);
 }
-inline int notesIndex(const Preferences& p) { return static_cast<int>(p.notes); }
-inline void setNotesIndex(Preferences& p, int i) {
-  if (i >= 0 && i <= 1) p.notes = static_cast<NotesLevel>(i);
+inline int notesIndex(const CommonPrefs& p) { return p.notesShown ? 1 : 0; }   // HIDE / SHOW
+inline void setNotesIndex(CommonPrefs& p, int i) {
+  if (i >= 0 && i <= 1) p.notesShown = i == 1;
 }
-inline int valuesFontIndex(const Preferences& p) { return static_cast<int>(p.valuesFont); }
-inline void setValuesFontIndex(Preferences& p, int i) {
-  if (i >= 0 && i <= 1) p.valuesFont = static_cast<ValuesFont>(i);
+inline int valuesFontIndex(const CommonPrefs& p) { return p.handwrittenValues ? 1 : 0; }   // STANDARD / TAPE FONT
+inline void setValuesFontIndex(CommonPrefs& p, int i) {
+  if (i >= 0 && i <= 1) p.handwrittenValues = i == 1;
 }
-inline int tapeFontIndex(const Preferences& p) { return static_cast<int>(p.tapeFont); }
-inline void setTapeFontIndex(Preferences& p, int i) {
+inline int tapeFontIndex(const CommonPrefs& p) { return static_cast<int>(p.tapeFont); }
+inline void setTapeFontIndex(CommonPrefs& p, int i) {
   p.tapeFont = static_cast<TapeFont>(i < 0 ? 0 : i > 2 ? 2 : i);
+}
+inline int recallIndex(const CommonPrefs& p) { return FairyTapes::Ui::recallModeIndex(p.recallMarks); }   // AUTO / MANUAL
+inline void setRecallIndex(CommonPrefs& p, int i) {
+  if (i >= 0 && i <= 1) p.recallMarks = FairyTapes::Ui::recallModeFromIndex(i);
 }
 inline int tapeFontStep(int current, int delta) { return ((current + delta) % 3 + 3) % 3; }   // the stepper wraps around
 

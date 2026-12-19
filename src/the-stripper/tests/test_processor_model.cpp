@@ -4,7 +4,9 @@
  * "ModelStatus" messages, mock streams for the state. Checks: a "LoadModel" message loads the model and the status
  * comes back (Loaded, name, no error); a missing file reports Failed with an error; an empty path unloads; the model
  * path is saved in the state and a fresh processor restores it, and getState never saves a torn path while LoadModel
- * messages change it from another thread. Exits 77 (skipped) when the module is absent.
+ * messages change it from another thread; the controller's project load takes the RECALL MARKS mode from the user's
+ * Common.prefs (a scratch $XDG_CONFIG_HOME, never the user's), not from the state, and getState writes it. Exits 77 (skipped)
+ * when the module is absent.
  */
 
 #include "cids.h"
@@ -24,7 +26,10 @@
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
@@ -48,6 +53,7 @@ using FairyTapes::TheStripper::PluginState;
 namespace {
 constexpr int kSkip = 77;
 int g_failed = 0;
+std::filesystem::path g_configHome;   // the scratch $XDG_CONFIG_HOME of the module
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
 
 struct MockAttrs : IAttributeList {
@@ -249,21 +255,27 @@ void test_controller_state_keeps_seed_and_tape() {
   PluginState old; readBack(old);
   CHECK(old.wearSeed == 0xABCDEF01u);
 
-  // screws and recall marks (v11)
+  // screws and recall marks (v11); the RECALL MARKS mode is the user's (Common.prefs), the one saved in the state is ignored
   {
     PluginState st; FairyTapes::TheStripper::fillDefaultParams(st.params);
     st.params[FairyTapes::TheStripper::kInputGain] = 0.8;
     st.hasScrewAngles = true; for (int i = 0; i < 4; ++i) st.screwAngles[i] = 33.0 + i;
     st.recallValid = true; for (int i = 0; i < FairyTapes::TheStripper::kNumParams; ++i) st.recall[i] = 0.1;
-    st.recallMode = 1;   // Manual: the saved marks stay
-    { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
-    PluginState manual; readBack(manual);
-    CHECK(manual.hasScrewAngles && manual.screwAngles[0] == 33.0 && manual.screwAngles[3] == 36.0);
-    CHECK(manual.recallMode == 1 && manual.recallValid && manual.recall[FairyTapes::TheStripper::kInputGain] == 0.1);
-    st.recallMode = 0;   // Auto: the marks are the values just loaded
+    st.recallMode = 1;   // saved in MANUAL; no Common.prefs: AUTO, the marks are the values just loaded
     { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
     PluginState autoMode; readBack(autoMode);
+    CHECK(autoMode.hasScrewAngles && autoMode.screwAngles[0] == 33.0 && autoMode.screwAngles[3] == 36.0);
     CHECK(autoMode.recallMode == 0 && autoMode.recallValid && autoMode.recall[FairyTapes::TheStripper::kInputGain] == 0.8);
+    // The user chooses MANUAL (in any plug-in): the saved marks stay, even from a state saved in AUTO. The module's cache looks
+    // at the file at most once a second.
+    std::filesystem::create_directories(g_configHome / "FairyTapes");
+    std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    st.recallMode = 0;
+    { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
+    PluginState manual; readBack(manual);
+    CHECK(manual.recallMode == 1 && manual.recallValid && manual.recall[FairyTapes::TheStripper::kInputGain] == 0.1);
+    std::filesystem::remove(g_configHome / "FairyTapes" / "Common.prefs");
     // a state without a seed or marks (an older project) leaves this instance's seed alone
     CHECK(autoMode.wearSeed != 0);
   }
@@ -381,6 +393,10 @@ void test_model_path_vs_get_state() {
 int main() {
   struct stat st{};
   if (stat(THE_STRIPPER_MODULE, &st) != 0) { std::printf("SKIP: module not built: %s\n", THE_STRIPPER_MODULE); return kSkip; }
+  char scratch[] = "/tmp/the_stripper_model_module_XXXXXX";   // the module's preferences: never the user's
+  if (!mkdtemp(scratch)) { std::fprintf(stderr, "mkdtemp failed\n"); return 1; }
+  g_configHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   test_load_message_loads_and_reports_status();
   test_missing_file_reports_failed_and_empty_path_unloads();
   test_model_path_is_saved_and_restored();
@@ -388,6 +404,8 @@ int main() {
   test_controller_gate_threshold_text();
   test_nam_keeps_the_channels_apart();
   test_model_path_vs_get_state();
+  std::error_code ec;
+  std::filesystem::remove_all(g_configHome, ec);
   std::printf(g_failed ? "Model message module tests FAILED\n" : "Model message module tests OK\n");
   return g_failed ? 1 : 0;
 }

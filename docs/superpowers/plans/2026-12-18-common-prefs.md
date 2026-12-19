@@ -235,11 +235,11 @@
 - Consumes: Task 1 a 3.
 - Produces: `struct Preferences { double meterHoldSeconds; double meterReleaseDbPerSec; BackTab backTab; };` (via wear, notes, tapeFont, valuesFont, modelFoldersConfigured, modelFolders; via gli enum `NotesLevel`, `TapeFont`, `ValuesFont` se nessuno li usa più, altrimenti alias di `CommonPrefs`). `makeBackContent(const CommonPrefs&, const Preferences&, const BackActions&)` (il modo di richiamo viene da `CommonPrefs`, non più da un `int` a parte). `BackActions` guadagna `std::function<void(const std::function<void(FairyTapes::Ui::CommonPrefs&)>&)> changeCommon;` e perde `recallModeChanged`. `Controller::recallMode() const` restituisce l'indice di `commonRecallMode()`; `Controller::setRecallMode(int)` e il membro `recallMode_` si tolgono; `Controller::setState`/`getState` (righe 78 e 106 di `controller.cpp`) leggono e scrivono il campo dello stato con quel valore.
 
-- [ ] **Step 1: Test che falliscono**: `test_preferences.cpp`: `test_only_own_keys_are_kept` (meter e backTab sì, wear e cartelle ignorati); `test_back_panel.cpp`: le righe wear, notes, tape font, values font e recall leggono `CommonPrefs` e chiamano `changeCommon`, non `changePreference`; `test_state.cpp` o il test del controller: `test_load_uses_common_recall_mode` come nel Task 4; `test_folders_live_in_common` per `modelFolderStore` (editor.cpp righe 110-120).
-- [ ] **Step 2: Esegui** `the_stripper_preferences_tests`, `the_stripper_back_panel_tests`, `the_stripper_state_tests`, `the_stripper_tests`. Atteso: falliscono.
-- [ ] **Step 3: Implementa**. L'editor tiene `CommonPrefs common_`, `CommonPrefsWatcher` e il contatore come nel Task 4; `changePreference` resta per meter e `backTab`, legge e scrive solo il file di The Stripper.
-- [ ] **Step 4: Esegui** gli stessi target più `the_stripper_recall_marks_tests`. Atteso: nessun `FAIL`.
-- [ ] **Step 5: Documenti e commit** `feat(the-stripper): share appearance, recall marks and model folders across all plug-ins`.
+- [x] **Step 1: Test che falliscono**: `test_preferences.cpp`: `test_only_own_keys_are_kept` (meter e backTab sì, wear e cartelle ignorati); `test_back_panel.cpp`: le righe wear, notes, tape font, values font e recall leggono `CommonPrefs` e chiamano `changeCommon`, non `changePreference`; `test_state.cpp` o il test del controller: `test_load_uses_common_recall_mode` come nel Task 4; `test_folders_live_in_common` per `modelFolderStore` (editor.cpp righe 110-120).
+- [x] **Step 2: Esegui** `the_stripper_preferences_tests`, `the_stripper_back_panel_tests`, `the_stripper_state_tests`, `the_stripper_tests`. Atteso: falliscono.
+- [x] **Step 3: Implementa**. L'editor tiene `CommonPrefs common_`, `CommonPrefsWatcher` e il contatore come nel Task 4; `changePreference` resta per meter e `backTab`, legge e scrive solo il file di The Stripper.
+- [x] **Step 4: Esegui** gli stessi target più `the_stripper_recall_marks_tests`. Atteso: nessun `FAIL`.
+- [x] **Step 5: Documenti e commit** `feat(the-stripper): share appearance, recall marks and model folders across all plug-ins`.
 
 ---
 

@@ -1,7 +1,12 @@
 /**
- * Fairy Tapes · The Stripper — user preferences (spec 6): a small text file in the user's preferences folder,
- * valid for every project and instance, never part of the plug-in state. Header-only and free of the SDK so it is
- * unit tested.
+ * Fairy Tapes · The Stripper — the plug-in's own user preferences (spec 6): a small text file in the user's preferences
+ * folder (TheStripper.prefs), valid for every project and instance, never part of the plug-in state. Header-only and free of
+ * the SDK so it is unit tested.
+ *
+ * Only what exists in The Stripper alone lives here: the meter times (METER HOLD, METER RELEASE) and the tab of the back
+ * looked at last. The appearance (wear, notes layer, tape font, values font), RECALL MARKS and the NAM model folders are the
+ * suite's common preferences, in Common.prefs (fairy_ui/common_prefs.h, spec 2026-12-18-common-prefs-design.md); the lines of
+ * older versions for them ("wear=", "modelFolder=", ...) are ignored here and taken over once by loadCommonPrefsMigrated.
  *
  * Format: UTF-8 lines "key=value"; '#' starts a comment; unknown keys and bad lines are ignored; a missing,
  * unreadable, oversized or corrupt file means defaults (each invalid value falls back on its own).
@@ -10,6 +15,7 @@
 
 #pragma once
 
+#include "fairy_ui/tape_font.h"
 #include "fairy_ui/user_dirs.h"
 #include "fairy_ui/wear.h"
 
@@ -21,35 +27,22 @@
 #include <sstream>
 #include <string>
 #include <system_error>
-#include <vector>
 
 namespace FairyTapes::TheStripper {
 
 using WearLevel = FairyTapes::Ui::WearLevel;   // shared with the other plug-ins (fairy_ui/wear.h): Off, Light, Heavy
-enum class NotesLevel { Hide, Show };
-enum class TapeFont { Zeyada, RockSalt, HomemadeApple };
-enum class ValuesFont { Standard, Tape };
+using TapeFont = FairyTapes::Ui::TapeFontId;   // the tape font is a common preference (fairy_ui/common_prefs.h)
 enum class BackTab { Settings, Credits, Buttons, Routing };   // the tab of the back panel the user looked at last
 
 constexpr double kMaxMeterHoldSeconds = 10.0;
 constexpr double kMinMeterReleaseDbPerSec = 5.0;
 constexpr double kMaxMeterReleaseDbPerSec = 200.0;
-constexpr std::size_t kMaxModelFolders = 64;
-constexpr std::size_t kMaxFolderBytes = 4096;
 constexpr std::uintmax_t kMaxPreferencesBytes = 256 * 1024;
 
 struct Preferences {
-  WearLevel wear = WearLevel::Light;
-  NotesLevel notes = NotesLevel::Show;
   double meterHoldSeconds = 1.5;        // peak hold of the level meters
   double meterReleaseDbPerSec = 20.0;   // fall of the level meters
-  TapeFont tapeFont = TapeFont::Zeyada;
-  ValuesFont valuesFont = ValuesFont::Tape;
   BackTab backTab = BackTab::Settings;   // the back panel opens on the last tab used
-  // false = the user never touched the folder list (the editor proposes its defaults); true = `modelFolders` is the
-  // user's list, even when empty.
-  bool modelFoldersConfigured = false;
-  std::vector<std::string> modelFolders;
 };
 
 namespace prefs_detail {
@@ -70,16 +63,8 @@ inline bool parseDouble(const std::string& s, double& out) {
   return true;
 }
 
-inline const char* name(WearLevel v) { return v == WearLevel::Off ? "Off" : v == WearLevel::Heavy ? "Heavy" : "Light"; }
-inline const char* name(NotesLevel v) { return v == NotesLevel::Hide ? "Hide" : "Show"; }
-inline const char* name(TapeFont v) { return v == TapeFont::RockSalt ? "RockSalt" : v == TapeFont::HomemadeApple ? "HomemadeApple" : "Zeyada"; }
-inline const char* name(ValuesFont v) { return v == ValuesFont::Standard ? "Standard" : "Tape"; }
 inline const char* name(BackTab v) {
   return v == BackTab::Credits ? "Credits" : v == BackTab::Buttons ? "Buttons" : v == BackTab::Routing ? "Routing" : "Settings";
-}
-
-inline bool usableFolder(const std::string& f) {
-  return !f.empty() && f.size() <= kMaxFolderBytes && f.find_first_of(std::string("\n\r\0", 3)) == std::string::npos;
 }
 
 } // namespace prefs_detail
@@ -96,21 +81,7 @@ inline Preferences parsePreferences(const std::string& text) {
     if (eq == std::string::npos || eq == 0) continue;
     const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
     double d = 0;
-    if (key == "wear") {
-      if (value == "Off") p.wear = WearLevel::Off;
-      else if (value == "Light") p.wear = WearLevel::Light;
-      else if (value == "Heavy") p.wear = WearLevel::Heavy;
-    } else if (key == "notes") {
-      if (value == "Hide") p.notes = NotesLevel::Hide;
-      else if (value == "Show") p.notes = NotesLevel::Show;
-    } else if (key == "tapeFont") {
-      if (value == "Zeyada") p.tapeFont = TapeFont::Zeyada;
-      else if (value == "RockSalt") p.tapeFont = TapeFont::RockSalt;
-      else if (value == "HomemadeApple") p.tapeFont = TapeFont::HomemadeApple;
-    } else if (key == "valuesFont") {
-      if (value == "Standard") p.valuesFont = ValuesFont::Standard;
-      else if (value == "Tape") p.valuesFont = ValuesFont::Tape;
-    } else if (key == "backTab") {
+    if (key == "backTab") {
       if (value == "Settings") p.backTab = BackTab::Settings;
       else if (value == "Credits") p.backTab = BackTab::Credits;
       else if (value == "Buttons") p.backTab = BackTab::Buttons;
@@ -119,10 +90,6 @@ inline Preferences parsePreferences(const std::string& text) {
       if (parseDouble(value, d)) p.meterHoldSeconds = std::clamp(d, 0.0, kMaxMeterHoldSeconds);
     } else if (key == "meterReleaseDbPerSec") {
       if (parseDouble(value, d)) p.meterReleaseDbPerSec = std::clamp(d, kMinMeterReleaseDbPerSec, kMaxMeterReleaseDbPerSec);
-    } else if (key == "modelFolders") {
-      if (value == "set") p.modelFoldersConfigured = true;
-    } else if (key == "modelFolder") {
-      if (usableFolder(value) && p.modelFolders.size() < kMaxModelFolders) p.modelFolders.push_back(value);
     }
   }
   return p;
@@ -133,19 +100,9 @@ inline std::string serializePreferences(const Preferences& p) {
   std::ostringstream out;
   out.precision(17);
   out << "# Fairy Tapes - The Stripper user preferences (safe to delete: defaults are used)\n";
-  out << "wear=" << name(p.wear) << "\n";
-  out << "notes=" << name(p.notes) << "\n";
   out << "meterHoldSeconds=" << std::clamp(p.meterHoldSeconds, 0.0, kMaxMeterHoldSeconds) << "\n";
   out << "meterReleaseDbPerSec=" << std::clamp(p.meterReleaseDbPerSec, kMinMeterReleaseDbPerSec, kMaxMeterReleaseDbPerSec) << "\n";
-  out << "tapeFont=" << name(p.tapeFont) << "\n";
-  out << "valuesFont=" << name(p.valuesFont) << "\n";
   out << "backTab=" << name(p.backTab) << "\n";
-  if (p.modelFoldersConfigured) {
-    out << "modelFolders=set\n";
-    std::size_t n = 0;
-    for (const auto& f : p.modelFolders)
-      if (usableFolder(f) && n++ < kMaxModelFolders) out << "modelFolder=" << f << "\n";
-  }
   return out.str();
 }
 
