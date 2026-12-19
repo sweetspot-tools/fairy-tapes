@@ -694,6 +694,9 @@ int main() {
   }
   char scratch[] = "/tmp/doggystyle_module_XXXXXX";
   if (!mkdtemp(scratch)) return 1;
+  // The module reads the user's RECALL MARKS mode at a state load (and its editor the preferences): a scratch config folder
+  // (no Common.prefs in it: Auto), never the user's own.
+  setenv("XDG_CONFIG_HOME", (fs::path(scratch) / "config").c_str(), 1);
   // Inside a bundle's folders, as a host loads it: VSTGUI finds Contents/Resources three levels above the binary.
   const fs::path moduleDir = fs::path(scratch) / "Doggystyle.vst3" / "Contents" / "x86_64-linux";
   fs::create_directories(moduleDir);

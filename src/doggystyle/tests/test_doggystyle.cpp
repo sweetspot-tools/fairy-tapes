@@ -911,22 +911,29 @@ void test_decor_message_roundtrip_and_oversize_rejected() {
   ASSERT_TRUE(!decodeDecorMessage(static_cast<FakeMessage*>(nullptr), untouched));
 }
 
+// A project load takes the RECALL MARKS mode from the user's Common.prefs (given here), not from the state: the mode saved
+// in the state is replaced by it, then Auto marks the values just loaded and Manual keeps the saved marks.
 void test_apply_recall_on_load_auto_marks_loaded_values() {
+  using FairyTapes::Ui::RecallMode;
   PluginState s = sampleState();
-  s.decor.behaviour.recallMode = 0;   // Auto: the loaded values become the marks
-  applyRecallOnLoad(s);
-  ASSERT_TRUE(s.decor.recall.valid);
+  s.decor.behaviour.recallMode = 1;   // saved in MANUAL: the user's Auto decides, the loaded values become the marks
+  applyRecallOnLoad(s, RecallMode::Auto);
+  ASSERT_TRUE(s.decor.recall.valid && s.decor.behaviour.recallMode == 0);
   for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(s.decor.recall.values[i] == s.params[i]);
   PluginState m = sampleState();
-  m.decor.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  m.decor.behaviour.recallMode = 0;   // saved in AUTO: the user's Manual decides, the saved marks stay
   const auto saved = m.decor.recall.values;
-  applyRecallOnLoad(m);
-  ASSERT_TRUE(m.decor.recall.valid && m.decor.recall.values == saved);
+  applyRecallOnLoad(m, RecallMode::Manual);
+  ASSERT_TRUE(m.decor.recall.valid && m.decor.behaviour.recallMode == 1 && m.decor.recall.values == saved);
   PluginState none;   // Manual without marks: still none
   defaultState(none);
-  none.decor.behaviour.recallMode = 1;
-  applyRecallOnLoad(none);
-  ASSERT_TRUE(!none.decor.recall.valid);
+  applyRecallOnLoad(none, RecallMode::Manual);
+  ASSERT_TRUE(!none.decor.recall.valid && none.decor.behaviour.recallMode == 1);
+  PluginState older;   // a v1 state has no marks: Auto marks its values all the same
+  defaultState(older);
+  older.params[kMix] = 0.3;
+  applyRecallOnLoad(older, RecallMode::Auto);
+  ASSERT_TRUE(older.decor.recall.valid && older.decor.recall.values[kMix] == 0.3);
 }
 
 // ---- chain ----

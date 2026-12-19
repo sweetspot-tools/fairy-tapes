@@ -156,7 +156,7 @@ target_link_libraries(doggystyle_layout_tests PRIVATE fairy_ui)
 add_test(NAME doggystyle_layout_tests COMMAND doggystyle_layout_tests)
 
 # Front panel decor: tapes and screws from the seed, screw rotations, writing on the tapes, wear seeds, user preferences
-# file (SIZE, wear, fonts, NAM model folders). The wear marks themselves are shared (fairy_ui/wear.h). The tape font data
+# file (SIZE only; the other settings are in Common.prefs). The wear marks themselves are shared (fairy_ui/wear.h). The tape font data
 # files are preloaded for the ink-fit test (fairy_ui_tape_fonts_preload, from shared/ui).
 add_executable(doggystyle_decor_tests
   tests/test_decor.cpp
@@ -185,9 +185,10 @@ target_include_directories(doggystyle_ui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(doggystyle_ui_tests PRIVATE sdk fairy_ui_widgets)
 add_test(NAME doggystyle_ui_tests COMMAND doggystyle_ui_tests)
 
-# Editor behaviour without a window (tests/test_editor.cpp): a real Controller as host, the views built in a container;
-# built like Hotline's (SDK module init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as
-# Hotline's and Deep Throat's editor tests).
+# Editor behaviour without a window (tests/test_editor.cpp): a real Controller as host (and a real Processor for its
+# setState / getState: the RECALL MARKS mode at a project load, which comes from Common.prefs), the views built in a
+# container; built like Hotline's (SDK module init and factory, no plugin entry). Linux only (the VSTGUI factory's resource
+# path, as Hotline's and Deep Throat's editor tests).
 if(UNIX AND NOT APPLE)
   add_executable(doggystyle_editor_tests
     tests/test_editor.cpp
@@ -200,6 +201,12 @@ if(UNIX AND NOT APPLE)
     $<TARGET_OBJECTS:test_sdk_commonstringconvert>
     src/controller.cpp
     src/controller_view.cpp
+    src/processor.cpp
+    src/chain.cpp
+    src/model_config.cpp
+    src/dsp/slap_comp.cpp
+    src/dsp/thump_comp.cpp
+    src/dsp/parallel_comp.cpp
     src/ui/decor.cpp
     src/ui/editor.cpp
     src/ui/model_strip.cpp
@@ -208,7 +215,9 @@ if(UNIX AND NOT APPLE)
     src/ui/tape_view.cpp
   )
   target_include_directories(doggystyle_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH})
-  target_link_libraries(doggystyle_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
+  nam_drive_link(doggystyle_editor_tests)
+  target_link_libraries(doggystyle_editor_tests PRIVATE sdk pluginterfaces gpu_nam hardware_emulation fairy_ui fairy_ui_widgets
+                        fairy_ui_tape_fonts_preload)
   add_test(NAME doggystyle_editor_tests COMMAND doggystyle_editor_tests)
 endif()
 

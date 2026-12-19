@@ -12,6 +12,8 @@ the hits. No latency.
 **Status:** DSP, editor and automated tests are done. Still to check: the editor and the plug-in in a real host, the
 sound by ear, and the Windows, macOS and CUDA builds (the first two run in the CI on the next merge to `master`).
 
+**Common preferences:** two instances, or Doggystyle next to another Fairy Tapes plug-in, with both editors open and a WEAR, TAPE FONT or RECALL MARKS choice following from one to the other; the model folders shared with The Stripper; and a project saved in Manual reopened with Auto. Tried so far only in the unit tests and with the real module against a scratch preferences folder, not in a real host.
+
 ![Doggystyle panel](docs/images/panel.png)
 
 *The panel, drawn by the editor itself (`doggystyle_render`, see "Render tool"), with sample meter values, a model name
@@ -73,13 +75,15 @@ edit, so automation and undo work.
 `.nam` file and LOAD it. The strip shows the name, `Loading...` while the model loads, `No model`, or the error message
 (for example a file that is not a model); with an error or no model the NAM stage passes the signal through. If a path
 is too long to send, the strip says so and the model already loaded stays active. The folders are kept in your
-preferences, for every instance and project; the model itself is saved with the project. **FOLDERS...** on the back
-manages the folders.
+preferences (`Common.prefs`), for every instance, project and Fairy Tapes plug-in that loads models; the model itself is
+saved with the project. **FOLDERS...** on the back manages the folders.
 
 **Recall marks:** a blue pen mark on a knob's scale shows where the knob was when the project was loaded (or when you
 pressed MARK NOW on the back). It appears once the knob moves 2 % of its travel or more away from it. **Alt + double-click**
 (or Ctrl / Cmd + double-click) returns the knob to its mark while the mark shows; otherwise it acts as a plain
 double-click. Knobs only, the same marks as in the other Fairy Tapes plug-ins; NOTES LAYER Hide on the back hides them.
+Whether the marks are set at every project load (RECALL MARKS Auto) or only by MARK NOW (Manual) is your choice, the same
+for every project and every Fairy Tapes plug-in; the marks themselves are saved with the project.
 
 With the NAM IN button off the NAM box is dimmed (its IN button stays lit as usual). **Bypass** dims everything except
 itself, the IN and OUT meters and the clip LEDs, and blanks the gain-reduction rows. Dimmed controls still respond (on
@@ -99,75 +103,55 @@ purpose). When the host stops processing, the meters go back to neutral after ab
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
 - **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy, NOTES LAYER Hide /
-  Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values
-  under the knobs, plain or handwritten) and SIZE 75 / 90 / 100 / 125 % (the editor window, for Doggystyle only: the
-  other plug-ins keep their own size).
-- **SETTINGS, Behaviour:** RECALL MARKS Auto / Manual (saved in the project; Auto: the marks are set at every project
-  load; Manual: only with MARK NOW, and kept with the project), **MARK NOW** (the marks at the current values) and
-  **NAM MODELS: FOLDERS...** (the model folders, in your preferences, not in the project).
+  Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple and VALUES FONT Standard / Tape font (the values
+  under the knobs, plain or handwritten) are shared by every Fairy Tapes plug-in: a choice made in one applies to all of
+  them, to every instance and to the ones opened later, and an editor that is already open follows within about a second.
+  SIZE 75 / 90 / 100 / 125 % (the editor window) is for Doggystyle only: the other plug-ins keep their own size.
+- **SETTINGS, Behaviour:** RECALL MARKS Auto / Manual (Auto: the marks are set at every project load; Manual: only with
+  MARK NOW, and the marks saved with the project are kept; it sits in this column but is one of your preferences, the
+  same for every project and every Fairy Tapes plug-in), **MARK NOW** (the marks at the current values, saved with the
+  project) and **NAM MODELS: FOLDERS...** (the model folders, in your preferences, not in the project).
 - **ROUTING:** the signal flow diagram above, with its legend.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
 
 ### Where preferences live
 
-The Appearance settings and the NAM model folders are kept in `FairyTapes/Doggystyle.prefs` (lines `key=value`), a file
-of its own, separate from the other plug-ins. Doggystyle uses the keys `wear`, `notes` (NOTES LAYER), `tapeFont`,
-`valuesFont`, `size=75|90|100|125`, `modelFolders=set` and one `modelFolder=<path>` line per folder.
+Two small text files (lines `key=value`) in the `FairyTapes` folder of the preferences folder:
 
-| System | Path |
+- `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide` (NOTES LAYER),
+  `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual`, and the NAM model
+  folders: `modelFolders=set` (the list was touched, even when it is empty) and one `modelFolder=<path>` line per folder
+  (the same list for every plug-in that loads models). A choice made in any plug-in applies to all of them, to every
+  instance and to the ones opened later; an editor that is already open follows the file within about a second. Only the
+  key you changed is written, and keys Doggystyle does not know (from a newer version) are kept.
+- `Doggystyle.prefs`, Doggystyle's own: `size=75|90|100|125` (default 100). SIZE is a setting of this plug-in only: the
+  other plug-ins keep their own. Older versions also wrote the appearance keys and the model folders here; they are taken
+  over into `Common.prefs` once (when that file has no value of its own for them) and are otherwise ignored.
+
+| System | Folder |
 |---|---|
-| Linux | `$XDG_CONFIG_HOME/FairyTapes/Doggystyle.prefs` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/Doggystyle.prefs` |
-| macOS | `~/Library/Application Support/FairyTapes/Doggystyle.prefs` |
-| Windows | `%APPDATA%\FairyTapes\Doggystyle.prefs` |
+| Linux | `$XDG_CONFIG_HOME/FairyTapes/` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/` |
+| macOS | `~/Library/Application Support/FairyTapes/` |
+| Windows | `%APPDATA%\FairyTapes\` |
 
 A missing, unreadable, binary or oversized file, or an invalid value, falls back to the defaults, one setting at a time.
-Writes are atomic; a failed write is never fatal. You can delete the file safely.
-
-## Install and build
-
-Pre-built bundles are not published yet. To install a bundle you built, copy `Doggystyle.vst3` into your host's VST3
-folder (the root [README](../../README.md#download) lists the folders).
-
-Clone the repository with its submodules (see the root [README](../../README.md#getting-the-sources)): the suite is
-configured as a whole, so the system packages listed there are needed too (VSTGUI needs the Linux packages listed in
-[Hotline's README](../hotline/README.md#install-and-build)). Build in a scratch folder outside the repository, and only
-the targets you need:
-
-```bash
-cmake -S . -B /tmp/doggystyle-build -DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON
-cmake --build /tmp/doggystyle-build -j2 --target doggystyle doggystyle_tests doggystyle_controller_tests \
-  doggystyle_layout_tests doggystyle_decor_tests doggystyle_back_tests doggystyle_ui_tests doggystyle_editor_tests \
-  doggystyle_module_test doggystyle_factory_test doggystyle_state_module_test
-ctest --test-dir /tmp/doggystyle-build -R doggystyle --output-on-failure
-```
-
-Output: `dist/Doggystyle.vst3` in the repository root, whatever the build folder, with the tape font files and the grain
-tile in `Contents/Resources`. The module, factory and state module tests load that bundle's binary (Linux and macOS) and
-are skipped if it is missing. The editor embeds only in X11 windows on Linux: native Wayland windows are refused.
-
-## Technical notes
-
-- One stereo input and one stereo output. No latency, NAM stage included: inference runs inside the block.
-- The two branches are stereo linked in their detectors. Both always run, whatever the Blend.
-- After 200 ms of digital silence the colour stages are reset and the output is exactly zero.
-- Input, Output, Mix, Blend and Bypass glide over 10 ms; the other controls apply at the next block.
-- Non-finite input samples (NaN, infinity) are treated as silence.
-- A NAM model is loaded when the host activates the plug-in (or when you pick one on the panel), on a worker thread, and
-  rebuilt if the sample rate changes. NAM stage: `shared/nam_drive`, the same as The Stripper (CUDA with CPU fallback).
-- `doggystyle.json` next to the binary (see [docs/CONTROLS.md](docs/CONTROLS.md)) still works as a fallback: when a
-  project has no model path the plug-in takes the one of that file.
+Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file
+safely.
 
 ### Saved state (v2)
 
 The project stores `kStateVersion = 2`: the 15 normalized parameter values, the NAM model path (length and UTF-8 bytes),
 then the instance **decor** (the wear seed, the angles of the four screws, the tape texts) and the **recall marks**
-(mode Auto / Manual, whether marks exist, one value per parameter; shared code in
+(mode Auto / Manual, whether marks exist, one value per parameter; the stored mode is written with your RECALL MARKS
+preference, so an older version reads it, and at a load it is ignored: the preference decides; shared code in
 `shared/ui/include/fairy_ui/recall_marks.h`). v1 (parameters and model path only) still loads, with the defaults for what
 it lacks; a missing or 0 seed generates a new one, saved with the next `getState`. An unknown version, short data or a
 non-finite parameter is replaced by its default (the state still loads). Parameters are clamped to [0, 1], angles wrap to [0, 360), tape texts keep
 printable ASCII only (at most 14 characters, 6 texts); a non-finite mark takes the parameter's loaded value, a mark flag
-other than 0 or 1 refuses the state. Editing the decor (screws, texts, RECALL MARKS, MARK NOW) marks the project as
-changed. The model folders are not in the state (they are per user).
+other than 0 or 1 refuses the state. Editing the decor (screws, texts, MARK NOW) marks the project as
+changed; RECALL MARKS is a preference and does not. The model folders are not in the state (they are per user). A project
+saved in Manual and opened while your choice is Auto starts from Auto: its saved marks are replaced by the values just
+loaded.
 
 ### Hidden display parameters
 
@@ -201,7 +185,9 @@ missing, that font's text is written with the plain system font. Sources and lic
 `cmake --build <build> --target doggystyle_render`. Options: `bypass`, `namoff`, `meters`, `clips`,
 `wear=off|light|heavy`, `seed=<n>`, `tape<slot>=<text>`, `back=settings|routing|credits`, `flip=<0..1>`,
 `size=75|90|100|125`, `recall` then `moved` (four knobs turned away, so their recall marks show), `notes=hide|show`,
-`model=<name>`; the full list is at the top of `tools/render_editor.cpp`. The preferences file is not used (the tool runs with the defaults). The images
+`recall-mode=auto|manual`, `model=<name>`; the full list is at the top of `tools/render_editor.cpp`. `wear=`, `notes=` and
+`recall-mode=` are in-memory overrides of the common preferences (the front and the SETTINGS tab both show them); the tool
+never reads or writes the real preference files (it runs with the defaults: Light wear, Zeyada, notes shown, Auto). The images
 `docs/images/panel.png` and `routing.png` of this README come from this tool (`doggystyle_render panel.png meters
 model="Crunch amp" seed=7 tape0=DOGGY tape4=slap` and `doggystyle_render routing.png back=routing seed=7`), not from
 `docs/mockups/render_previews.js`, which needs a browser driver and a local server. The HTML preview

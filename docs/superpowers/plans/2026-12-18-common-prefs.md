@@ -216,11 +216,11 @@
 
 **Interfaces:** come il Task 4, più: `Prefs { EditorSize size; }` senza `modelFoldersConfigured` e `modelFolders`; `FairyTapes::Ui::ModelFolderStore modelFolderStore()` (editor.cpp, riga ~175) legge `loadCommonPrefs(commonPrefsPath())` e salva con `updateCommonPrefs(commonPrefsPath(), [&](CommonPrefs& c){ c.modelFoldersConfigured = true; c.modelFolders = folders; })`. Il blocco di `applySetting` che rilegge il file per non perdere le cartelle (riga ~740) si toglie. `applyRecallOnLoad(PluginState&, RecallMode)`.
 
-- [ ] **Step 1: Test che falliscono**: come il Task 4, più `test_model_folders_live_in_common` (salvare le cartelle dal browser scrive `modelFolders=set` e le righe in `Common.prefs`, non in `Doggystyle.prefs`; `load` le restituisce; senza cartelle configurate `load` dà `std::nullopt`) e `test_changing_a_setting_keeps_the_folders` (un cambio di wear non perde le cartelle).
-- [ ] **Step 2: Esegui** `doggystyle_back_tests`, `doggystyle_decor_tests`, `doggystyle_ui_tests`, `doggystyle_tests` e il target dell'editor se la piattaforma lo compila. Atteso: falliscono.
-- [ ] **Step 3: Implementa** come il Task 4.
-- [ ] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
-- [ ] **Step 5: Documenti e commit** `feat(doggystyle): share appearance, recall marks and model folders across all plug-ins`.
+- [x] **Step 1: Test che falliscono**: come il Task 4, più `test_model_folders_live_in_common` (salvare le cartelle dal browser scrive `modelFolders=set` e le righe in `Common.prefs`, non in `Doggystyle.prefs`; `load` le restituisce; senza cartelle configurate `load` dà `std::nullopt`) e `test_changing_a_setting_keeps_the_folders` (un cambio di wear non perde le cartelle).
+- [x] **Step 2: Esegui** `doggystyle_back_tests`, `doggystyle_decor_tests`, `doggystyle_ui_tests`, `doggystyle_tests` e il target dell'editor se la piattaforma lo compila. Atteso: falliscono.
+- [x] **Step 3: Implementa** come il Task 4.
+- [x] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
+- [x] **Step 5: Documenti e commit** `feat(doggystyle): share appearance, recall marks and model folders across all plug-ins`.
 
 ---
 

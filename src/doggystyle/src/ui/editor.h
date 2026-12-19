@@ -19,10 +19,19 @@
 // under RATIO at kRatioValueY. The mouse wheel turns the knobs (shared AnalogKnob) and steps the Slap Ratio one face per
 // notch (up = the face above, as the preview).
 // NAM model: the strip shows the controller's status (no model, loading, the name, the error); a click, or FOLDERS... on
-// the back, opens FairyTapes::Ui::ModelBrowser over the window with the model folders of Doggystyle.prefs (per user);
-// LOAD calls Controller::requestModelLoad. Wear, tapes (14 characters), screws, recall marks with MARK NOW, the back
+// the back, opens FairyTapes::Ui::ModelBrowser over the window with the model folders of Common.prefs (per user, shared with
+// the other plug-ins; modelFolderStore); LOAD calls Controller::requestModelLoad. Wear, tapes (14 characters), screws, recall marks with MARK NOW, the back
 // (SETTINGS, ROUTING, CREDITS) with the flip, SIZE (75 / 90 / 100 / 125 % times the host factor; a host that refuses keeps
 // the window, the choice stays saved) as Hotline's editor.
+// Common preferences (spec 2026-12-18-common-prefs-design.md): WEAR, NOTES LAYER, TAPE FONT, VALUES FONT and RECALL MARKS are
+// the user's preferences common to the suite, saved to Common.prefs (fairy_ui/common_prefs.h); SIZE is this plug-in's own, in
+// Doggystyle.prefs. Common.prefs is read when the editor is made and opens (loadCommon: loadCommonPrefsMigrated, so the choices
+// of older versions, the model folders included, are taken over once) and followed while the editor lives: about once a
+// second (kCommonPollTicks timer ticks) a CommonPrefsWatcher looks at the file and what another instance or plug-in changed is
+// applied (pollCommon). A choice on the back writes only its own key (updateCommonPrefs, so the model folders and the other
+// plug-ins' keys stay) and applies to this editor even when the file cannot be written. RECALL MARKS does not go through the
+// instance decor: the project is not marked modified by it, and the next project load (processor, controller) uses the new
+// mode.
 #pragma once
 
 #include "params.h"
@@ -31,6 +40,7 @@
 #include "ui/layout.h"
 #include "ui/prefs.h"
 
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/flip_view.h"
 #include "fairy_ui/model_browser.h"
 #include "fairy_ui/skin.h"
@@ -79,7 +89,8 @@ class ModelStrip;
 struct EditorTest;      // editor tests without a window (tests/test_editor.cpp)
 struct EditorPreview;   // offscreen render tool (tools/render_editor.cpp)
 
-// The model folders of Doggystyle live in its preferences file (modelFolders), valid for every instance and project.
+// The model folders live in the suite's Common.prefs (modelFolders, valid for every instance, project and plug-in): read with
+// loadCommonPrefs, saved with updateCommonPrefs over the file as it is now, so nothing else in it is lost.
 FairyTapes::Ui::ModelFolderStore modelFolderStore();
 
 class Editor : public Steinberg::Vst::VSTGUIEditor,
@@ -92,6 +103,8 @@ public:
   static constexpr int kNumScrewViews = 4;
   // Timer runs (30 ms each, about 0.5 s) without a display value from the host before the displays go neutral.
   static constexpr int kDisplayStaleRuns = 17;
+  // The timer looks at Common.prefs every this many ticks: about once a second at its 30 ms.
+  static constexpr int kCommonPollTicks = 33;
 
   explicit Editor(Steinberg::Vst::EditController* controller);
   ~Editor() override;
@@ -170,14 +183,29 @@ private:
   void screwTurned(int index, double shownDeg);
   void buildBack(VSTGUI::CViewContainer* host);
   void startFlip(bool toBack);
+  // A SETTINGS choice on the back: SIZE is saved to this plug-in's file; every other row is a common preference, applied at once
+  // and saved (a failed write is ignored) with only its own key to Common.prefs, over the file as it is now.
   void changeSetting(int key, int index);
-  void applyBehaviour(const Behaviour& b);
+  // RECALL MARKS (a common preference) on the back's row; nothing else changes: the marks are set at a project load.
+  void applyRecallRow(FairyTapes::Ui::RecallMode mode);
   void markRecallNow();
   void updateRecallMarks();
   void applyNotesLayer();
   double currentNorm(Steinberg::Vst::ParamID id) const;
   void applyBackWear();
+  // Reads this plug-in's preferences in `file` (any problem: the defaults); with `withSize` applies SIZE (the window). `file`
+  // is also where a SIZE choice on the back is saved (empty: nowhere).
   void loadAppearance(const std::filesystem::path& file, bool withSize = true);
+  // The common preferences (Common.prefs at commonPrefsPath(); the per-plug-in files taken over once, any problem: the
+  // defaults) read and applied: wear, tape font, values font, notes layer and the rows of the back. The watcher starts in step
+  // with the file, so its first poll changes nothing.
+  void loadCommon();
+  // From the timer (and the tests): when the watcher saw Common.prefs change, what differs from this editor is applied.
+  void pollCommon();
+  // `c` becomes the editor's common preferences; only what differs is applied (no redraw for an unchanged value).
+  void applyCommon(const FairyTapes::Ui::CommonPrefs& c);
+  // What open() does with the preferences: the common ones again (another instance or plug-in may have changed them since this
+  // editor was made), never SIZE.
   void reloadAppearanceOnOpen();
   bool applyWindowSize(double scale, EditorSize size);
   void setSize(EditorSize size);
@@ -188,7 +216,13 @@ private:
 
   double scale_ = 1.0;
   EditorSize size_ = EditorSize::S100;
-  std::filesystem::path prefsFile_;
+  std::filesystem::path prefsFile_;   // Doggystyle.prefs: where a SIZE choice is saved (empty: nowhere)
+  // The common preferences, as loaded, followed and changed on the back; commonFile_ is Common.prefs (empty when the folder is
+  // not known: the choices apply to this editor only).
+  std::filesystem::path commonFile_;
+  FairyTapes::Ui::CommonPrefs common_;
+  FairyTapes::Ui::CommonPrefsWatcher commonWatcher_{std::filesystem::path()};   // follows commonFile_ (made by loadCommon)
+  int commonTicks_ = 0;               // timer ticks since the last look at commonFile_
   FairyTapes::Ui::Skin skin_;
   std::array<FairyTapes::Ui::NormalizedControl*, kNumParams> controls_{};  // views are owned by the frame
   PanelView* panel_ = nullptr;
@@ -196,7 +230,6 @@ private:
   FairyTapes::Ui::WearView* wear_ = nullptr;
   FairyTapes::Ui::RecallMarksView* recallView_ = nullptr;
   RecallMarks recall_;
-  Behaviour behaviour_;
   VSTGUI::CViewContainer* root_ = nullptr;   // the container the views were created in (the front)
   VSTGUI::CViewContainer* front_ = nullptr;
   FairyTapes::Ui::BackView* back_ = nullptr;
@@ -224,7 +257,7 @@ private:
   uint32_t displayBeat_ = 0;                // Controller::displayBeat at the last timer run
   int displayIdleRuns_ = kDisplayStaleRuns; // runs since it last changed (stops at kDisplayStaleRuns): starts stale
 
-  Prefs prefs_;
+  Prefs prefs_;   // this plug-in's preferences as last read or chosen (SIZE)
   FairyTapes::Ui::TapeFontId tapeFont_ = FairyTapes::Ui::TapeFontId::Zeyada;
   bool handwrittenValues_ = true;
   std::vector<FairyTapes::Ui::WearMark> marks_;

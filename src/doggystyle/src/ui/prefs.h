@@ -1,62 +1,47 @@
 /**
- * Fairy Tapes · Doggystyle — user preferences: a small text file in the user's preferences folder, valid for every
- * project and instance, never part of the plug-in state. Pure C++ (no SDK, no VSTGUI), unit tested
+ * Fairy Tapes · Doggystyle — the plug-in's own user preferences: a small text file in the user's preferences folder, valid
+ * for every project and instance, never part of the plug-in state. Pure C++ (no SDK, no VSTGUI), unit tested
  * (tests/test_decor.cpp).
  *
- * Same format and rules as The Stripper's and Hotline's preferences (copied from src/hotline/src/ui/prefs.h), in
- * its own file (never another plug-in's):
+ * Only what belongs to Doggystyle alone lives here: the SIZE of the editor window. The appearance (wear, notes layer, tape
+ * font, values font), the RECALL MARKS mode and the NAM model folders are common to the whole suite, in Common.prefs
+ * (fairy_ui/common_prefs.h, spec 2026-12-18-common-prefs-design.md).
  *   <preferences folder>/FairyTapes/Doggystyle.prefs
  *   Linux:   $XDG_CONFIG_HOME (if absolute) or ~/.config
  *   macOS:   ~/Library/Application Support
  *   Windows: %APPDATA%
  * UTF-8 lines "key=value"; '#' starts a comment; unknown keys and bad lines are ignored; a missing, unreadable,
- * oversized or binary file means defaults (each invalid value falls back on its own). Keys (stable, never renamed;
- * the same names as The Stripper's): wear=Off|Light|Heavy, notes=Show|Hide, tapeFont=Zeyada|RockSalt|HomemadeApple,
- * valuesFont=Tape|Standard, size=75|90|100|125 (the SIZE of the editor window, this plug-in only: not shared with the
- * other plug-ins), and the NAM model folders as The Stripper's file has them: `modelFolders=set` (the user touched the list,
- * even when it is empty) and one `modelFolder=<path>` line per folder (at most kMaxModelFolders, each at most kMaxFolderBytes
- * bytes, no line break or byte 0; a folder listed twice counts once, in the order of its first line). The folders are per
- * user, not part of the project state. A UTF-8 byte order mark at the start of the file is skipped. Writes are atomic (a
- * temporary file of that save only, "<file>.<process>.<count>.<random>.tmp", then rename); a failed write is reported,
- * never fatal.
- * The editor applies Wear (panel and control wear, tapes) and the tape font when it opens and live through
- * Editor::setWearLevel / setTapeFont; the SETTINGS tab (ui/back_settings.h) offers all five: Wear, NOTES LAYER (the recall
- * marks, since 2026-12-04), the tape font, VALUES FONT and SIZE.
+ * oversized or binary file means defaults. Key (stable, never renamed): size=75|90|100|125 (the SIZE of the editor window,
+ * this plug-in only: not shared with the other plug-ins; default 100). The keys older versions wrote here (wear, notes,
+ * tapeFont, valuesFont and the model folders modelFolders / modelFolder) are ignored when read and no longer written;
+ * Common.prefs takes them over once (loadCommonPrefsMigrated). A UTF-8 byte order mark at the start of the file is skipped.
+ * Writes are atomic (a temporary file of that save only, "<file>.<process>.<count>.<random>.tmp", then rename); a failed
+ * write is reported, never fatal.
+ * The SETTINGS tab (ui/back_settings.h) offers SIZE here and the other settings in Common.prefs.
  */
 
 #pragma once
 
 #include "ui/editor_size.h"
 
+#include "fairy_ui/tape_font.h"
 #include "fairy_ui/wear.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
-#include <vector>
 
 namespace FairyTapes::Doggystyle::Ui {
 
 using FairyTapes::Ui::WearLevel;
 
-enum class TapeFont { Zeyada, RockSalt, HomemadeApple };
+// The tape fonts are the suite's (same order as before: Zeyada, Rock Salt, Homemade Apple).
+using TapeFont = FairyTapes::Ui::TapeFontId;
 
-constexpr std::size_t kMaxModelFolders = 64;
-constexpr std::size_t kMaxFolderBytes = 4096;
-// 64 folders of 4096 bytes and the other keys fit.
-constexpr std::uintmax_t kMaxPrefsBytes = 288 * 1024;
+constexpr std::uintmax_t kMaxPrefsBytes = 64 * 1024;
 
 struct Prefs {
-  WearLevel wear = WearLevel::Light;
-  bool notes = true;               // NOTES LAYER: shows (true) or hides the recall marks
-  TapeFont tapeFont = TapeFont::Zeyada;
-  bool handwrittenValues = true;   // yellow values in the tape font (valuesFont=Tape) or plain (Standard)
   EditorSize size = EditorSize::S100;   // SIZE of the editor window (this plug-in only), key size=75|90|100|125
-  // false = the user never touched the folder list (the model browser proposes its defaults); true = `modelFolders` is the
-  // user's list, even when empty.
-  bool modelFoldersConfigured = false;
-  std::vector<std::string> modelFolders;
 };
 
 Prefs parsePrefs(const std::string& text);
