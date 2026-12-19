@@ -264,7 +264,10 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `values=standard|tape`, `window=3|6|12`, `peaks=off|1.5|3`, `back`, `tab=settings|routing|credits`, `flip=<0..1>`,
 `cycles=<n>`, `size=75|90|100|125` (the PNG drawn at that zoom: 900 x 423 at 90 %; without it the preferences file
 decides), `recall` (MARK NOW at the current values) then `moved` (four knobs turned away, so their recall marks show),
-`recall-mode=auto|manual`, `notes=hide|show`. The full list is at the top of `tools/render_editor.cpp`.
+`recall-mode=auto|manual`, `notes=hide|show`. Without `wear=`, `font=`, `values=`, `notes=` and `recall-mode=` the
+defaults are drawn: the tool points `Common.prefs` at a missing path next to the PNG, so it never reads, migrates or
+writes your common preferences (SIZE still comes from `PillowTalk.prefs` unless `size=` is given). The full list is at
+the top of `tools/render_editor.cpp`.
 
 ### Manual check list
 

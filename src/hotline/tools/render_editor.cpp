@@ -4,8 +4,9 @@
 //                  [back=settings|devices|routing|credits] [flip=<0..1>] [set=<key>:<index>] [size=75|90|100|125]
 //                  [recall] [moved] [recall-mode=auto|manual] [notes=hide|show]
 // set= applies a SETTINGS choice (1 = WEAR 0..2, 2 = TAPE FONT 0..2, 3 = VALUES FONT 0..1, 4 = SIZE 0..3, 5 = NOTES LAYER
-// 0..1, 6 = RECALL MARKS 0..1) as a click on the back would, which also WRITES the user's preferences (Common.prefs; the
-// plug-in's own Hotline.prefs for SIZE): point XDG_CONFIG_HOME at a scratch folder when using it.
+// 0..1, 6 = RECALL MARKS 0..1) as a click on the back would, which also writes the preferences: the common ones go to
+// no-common-prefs/Common.prefs next to out.png (the tool never reads, migrates or writes the user's Common.prefs), SIZE
+// goes to the plug-in's own Hotline.prefs: point XDG_CONFIG_HOME at a scratch folder when using set=4.
 // recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns DRIVE, TONE, MORPH
 // and MIX away from them, so their blue pen marks show (use after recall). recall-mode= and notes= are the RECALL MARKS
 // and NOTES LAYER common preferences (HIDE hides the marks): in-memory overrides, the file is not written, and the SETTINGS
@@ -46,7 +47,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 
 // The SDK's VSTGUI init hook asks the module for its factory; there is none in this tool.
 extern "C" Steinberg::IPluginFactory* GetPluginFactory() { return nullptr; }
@@ -81,8 +84,8 @@ struct EditorPreview {
       ed.prefsFile_ = prefsPath();  // where set= writes SIZE, as a click on the back
     } catch (...) {
     }
-    // The common preferences: the defaults with the options on top, never the user's Common.prefs (the constructor read
-    // it; commonFile_ stays where set= writes). The front reads wearLevel_, tapeFont_ and common_, the back is built from
+    // The common preferences: the defaults with the options on top, never the user's Common.prefs (main() points the
+    // constructor's read at a missing scratch path; commonFile_ stays where set= writes). The front reads wearLevel_, tapeFont_ and common_, the back is built from
     // common_, so every override reaches both.
     FairyTapes::Ui::CommonPrefs common;
     common.wear = wear;
@@ -168,6 +171,13 @@ int main(int argc, char** argv) {
   if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) lf->setResourcePath(grain ? HOTLINE_ASSETS : "/nonexistent/");
 #endif
 
+  // The common preferences of the picture are the command line's, not the user's: an editor made here looks at a file
+  // that does not exist (and never migrates or writes the real one).
+  {
+    std::error_code ec;
+    FairyTapes::Ui::setCommonPrefsPathOverride(std::filesystem::absolute(argv[1], ec).parent_path() / "no-common-prefs" /
+                                               "Common.prefs");
+  }
   Controller ctl;
   ctl.initialize(nullptr);
   for (int i = 2; i < argc; ++i) {

@@ -6,8 +6,8 @@
 //                      [notes=hide|show]
 // The seed and the tape texts go through the controller's decor (as a stored state would): text= writes on every tape
 // slot, textN= on slot N-1 (only the slots the seed and Wear show are drawn; the tool prints them). The wear level goes
-// through Editor::setWearLevel and the font through Editor::setTapeFont; without wear= / font= they come from the user's
-// common preferences file (Common.prefs), as when the editor opens. screwN= stores the user's rotation of screw N-1
+// through Editor::setWearLevel and the font through Editor::setTapeFont; without wear= / font= the defaults are drawn: the
+// tool points Common.prefs at a missing path next to out.png, so it never reads, migrates or writes the user's file. screwN= stores the user's rotation of screw N-1
 // (added to its seeded angle) in the decor; the tool prints each screw's look and shown angle. values= goes through Editor::setHandwrittenValues;
 // window= and peaks= are the behaviour settings of the instance (stored in the decor, as the back panel does).
 // back draws the back of the panel (tab= SETTINGS, ROUTING or CREDITS) instead of the front; flip=<p> draws the turn from the
@@ -50,7 +50,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 
 // The SDK's VSTGUI init hook asks the module for its factory; there is none in this tool.
 extern "C" Steinberg::IPluginFactory* GetPluginFactory() { return nullptr; }
@@ -105,7 +107,7 @@ struct EditorPreview {
 
   static bool render(Steinberg::Vst::EditController& ctl, const char* path, const Options& opt) {
     Editor ed(&ctl);
-    FairyTapes::Ui::CommonPrefs common = ed.common_;   // what the editor read from Common.prefs, as open() does
+    FairyTapes::Ui::CommonPrefs common = ed.common_;   // the defaults: main() keeps the real Common.prefs out of reach
     if (opt.customWear) common.wear = opt.wear;   // as if chosen on the back (the file is not written)
     if (opt.customFont) common.tapeFont = opt.font;
     if (opt.values >= 0) common.handwrittenValues = opt.values == 1;
@@ -212,6 +214,13 @@ int main(int argc, char** argv) {
   if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) lf->setResourcePath(grain ? PILLOW_TALK_ASSETS : "/nonexistent/");
 #endif
 
+  // The common preferences of the picture are the command line's, not the user's: an editor made here looks at a file
+  // that does not exist (and never migrates or writes the real one).
+  {
+    std::error_code ec;
+    FairyTapes::Ui::setCommonPrefsPathOverride(std::filesystem::absolute(argv[1], ec).parent_path() / "no-common-prefs" /
+                                               "Common.prefs");
+  }
   Controller ctl;
   ctl.initialize(nullptr);
   Ui::EditorPreview::Options opt;

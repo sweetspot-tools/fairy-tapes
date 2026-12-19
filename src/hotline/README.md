@@ -256,9 +256,10 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 (the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %), `recall` (MARK NOW at the current values) then `moved`
 (four knobs turned away, so their recall marks show), `recall-mode=auto|manual`, `notes=hide|show`. `wear=`, `tapefont=`,
 `notes=` and `recall-mode=` are in-memory overrides of the common preferences (the front and the SETTINGS tab both show
-them); without them the defaults are drawn, the preferences files are never read and the options never write them.
-`set=` is the exception: it writes your preferences (`Common.prefs`, `Hotline.prefs` for SIZE), as a click on the back
-would, so point `XDG_CONFIG_HOME` at a scratch folder when you use it. The full list is at the top of
+them); without them the defaults are drawn: the tool points `Common.prefs` at a missing path next to the PNG, so it
+never reads, migrates or writes your common preferences. `set=` writes as a click on the back would: the common choices
+go to that scratch `no-common-prefs/Common.prefs`, but SIZE (`set=4:…`) goes to your own `Hotline.prefs`, so point
+`XDG_CONFIG_HOME` at a scratch folder when you use it. The full list is at the top of
 `tools/render_editor.cpp`.
 
 The back of the HTML preview (`docs/mockups/hotline_rack.html`) matches the editor since 2026-11-02: 470 px tall, tabs
