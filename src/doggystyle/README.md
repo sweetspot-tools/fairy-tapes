@@ -138,6 +138,40 @@ A missing, unreadable, binary or oversized file, or an invalid value, falls back
 Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file
 safely.
 
+## Install and build
+
+Pre-built bundles are not published yet. To install a bundle you built, copy `Doggystyle.vst3` into your host's VST3
+folder (the root [README](../../README.md#download) lists the folders).
+
+Clone the repository with its submodules (see the root [README](../../README.md#getting-the-sources)): the suite is
+configured as a whole, so the system packages listed there are needed too (VSTGUI needs the Linux packages listed in
+[Hotline's README](../hotline/README.md#install-and-build)). Build in a scratch folder outside the repository, and only
+the targets you need:
+
+```bash
+cmake -S . -B /tmp/doggystyle-build -DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON
+cmake --build /tmp/doggystyle-build -j2 --target doggystyle doggystyle_tests doggystyle_controller_tests \
+  doggystyle_layout_tests doggystyle_decor_tests doggystyle_back_tests doggystyle_ui_tests doggystyle_editor_tests \
+  doggystyle_module_test doggystyle_factory_test doggystyle_state_module_test
+ctest --test-dir /tmp/doggystyle-build -R doggystyle --output-on-failure
+```
+
+Output: `dist/Doggystyle.vst3` in the repository root, whatever the build folder, with the tape font files and the grain
+tile in `Contents/Resources`. The module, factory and state module tests load that bundle's binary (Linux and macOS) and
+are skipped if it is missing. The editor embeds only in X11 windows on Linux: native Wayland windows are refused.
+
+## Technical notes
+
+- One stereo input and one stereo output. No latency, NAM stage included: inference runs inside the block.
+- The two branches are stereo linked in their detectors. Both always run, whatever the Blend.
+- After 200 ms of digital silence the colour stages are reset and the output is exactly zero.
+- Input, Output, Mix, Blend and Bypass glide over 10 ms; the other controls apply at the next block.
+- Non-finite input samples (NaN, infinity) are treated as silence.
+- A NAM model is loaded when the host activates the plug-in (or when you pick one on the panel), on a worker thread, and
+  rebuilt if the sample rate changes. NAM stage: `shared/nam_drive`, the same as The Stripper (CUDA with CPU fallback).
+- `doggystyle.json` next to the binary (see [docs/CONTROLS.md](docs/CONTROLS.md)) still works as a fallback: when a
+  project has no model path the plug-in takes the one of that file.
+
 ### Saved state (v2)
 
 The project stores `kStateVersion = 2`: the 15 normalized parameter values, the NAM model path (length and UTF-8 bytes),

@@ -1234,6 +1234,41 @@ void test_model_folders_live_in_common() {
               fileText(commonFile()).find("modelFolder=/") == std::string::npos);
 }
 
+// The store the browser saves through keeps each folder once (the first occurrence) and at most 64, and the largest list it
+// accepts (64 folders of 4096 bytes) is read back whole; the rules are the shared library's, this goes through the store.
+void test_model_folder_store_applies_cap_and_dedupe() {
+  std::filesystem::remove(userPrefsFile());
+  const FairyTapes::Ui::ModelFolderStore store = modelFolderStore();
+  store.save({"/a", "/b", "/a", "/c", "/b"});
+  auto loaded = store.load();
+  ASSERT_TRUE(loaded.has_value() && *loaded == (std::vector<std::string>{"/a", "/b", "/c"}));
+  const std::string text = fileText(commonFile());
+  ASSERT_TRUE(text.find("modelFolder=/a\n") == text.rfind("modelFolder=/a\n"));   // written once, not only deduplicated on read
+
+  std::vector<std::string> many;
+  for (int i = 0; i < 70; ++i) {
+    many.push_back("/m" + std::to_string(i));
+    many.push_back("/m" + std::to_string(i));   // every folder twice: duplicates must not use up the 64 places
+  }
+  store.save(many);
+  loaded = store.load();
+  ASSERT_TRUE(loaded.has_value() && loaded->size() == FairyTapes::Ui::kMaxModelFolders);
+  ASSERT_TRUE(loaded->front() == "/m0" && loaded->back() == "/m63");
+
+  std::vector<std::string> biggest;   // 64 folders of exactly 4096 bytes: about 257 KiB, over the old file limit
+  for (std::size_t i = 0; i < FairyTapes::Ui::kMaxModelFolders; ++i) {
+    std::string f = "/" + std::to_string(1000 + i) + "_";
+    f.resize(FairyTapes::Ui::kMaxFolderBytes, 'x');
+    biggest.push_back(f);
+  }
+  store.save(biggest);
+  loaded = store.load();
+  ASSERT_TRUE(loaded.has_value() && *loaded == biggest);
+  Editor ed(g_ctl);
+  EditorTest::changeSetting(ed, kSetWear, 2);   // and another key written later keeps the whole list
+  ASSERT_TRUE(store.load().value_or(std::vector<std::string>{}) == biggest);
+}
+
 // A change of the back (here WEAR, then the other rows) never loses the model folders, whether the editor read them or
 // the browser saved them after: the write changes only the key of its row, over the file as it is now.
 void test_changing_a_setting_keeps_the_folders() {
@@ -1745,6 +1780,7 @@ int main() {
   RUN_TEST(test_recall_row_reads_common);
   RUN_TEST(test_unknown_folder_still_applies);
   RUN_TEST(test_model_folders_live_in_common);
+  RUN_TEST(test_model_folder_store_applies_cap_and_dedupe);
   RUN_TEST(test_changing_a_setting_keeps_the_folders);
   RUN_TEST(test_size_rejected_by_host_keeps_window);
   RUN_TEST(test_tape_field_stops_at_14_chars);
