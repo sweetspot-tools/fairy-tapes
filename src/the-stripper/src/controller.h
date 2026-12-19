@@ -79,8 +79,9 @@ public:
   bool recallValid() const;
   double recallValue(Steinberg::Vst::ParamID id) const;     // 0..1; 0 when there are no marks
   void markRecallNow();                                     // sets the marks to the current values
-  int recallMode() const;                                   // 0 = Auto, 1 = Manual
-  void setRecallMode(int mode);
+  // RECALL MARKS, the user's (Common.prefs, the same for all projects and plug-ins): 0 = Auto, 1 = Manual. The back changes it
+  // in the file, never here; the next setState uses it.
+  int recallMode() const;
   void rerollWear();                                        // RE-ROLL: a new seed (new wear, dirt, tape) and the writing erased
 
   /** Ask the processor to load a .nam model (UTF-8 path); empty = no model. The editor shows the outcome via the getters below. */
@@ -104,7 +105,6 @@ private:
   double screws_[4] = {0, 0, 0, 0};
   bool recallValid_ = false;
   double recall_[kNumParams] = {};
-  int recallMode_ = 0;
   mutable std::mutex uiMutex_;
   std::string modelPath_;
   mutable std::mutex modelMutex_;   // notify() may arrive on a worker thread

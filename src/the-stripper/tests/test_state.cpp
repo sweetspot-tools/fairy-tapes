@@ -292,10 +292,40 @@ void test_model_path_is_capped_when_written() {
   PluginState out; CHECK(readState(s, out));
   CHECK(static_cast<int>(out.modelPath.size()) == kMaxModelPathBytes);
 }
+// A project load with the user's RECALL MARKS mode (Common.prefs, given here): the mode saved in the state is read and replaced
+// by it; Auto marks the parameter values just loaded, Manual keeps the marks saved with the project (none if it never had
+// any). The format does not change: the state still writes the field, with the mode it now holds.
+void test_load_uses_common_recall_mode() {
+  using FairyTapes::Ui::RecallMode;
+  PluginState saved;
+  fillDefaultParams(saved.params);
+  saved.params[kInputGain] = 0.8;
+  saved.recallValid = true;
+  for (int i = 0; i < kNumParams; ++i) saved.recall[i] = 0.1;
+  for (int stored = 0; stored < 2; ++stored) {
+    PluginState a = saved;
+    a.recallMode = stored;
+    applyRecallOnLoad(a, RecallMode::Auto);   // the user's AUTO, whatever the state says
+    CHECK(a.recallMode == 0 && a.recallValid && a.recall[kInputGain] == 0.8);
+    PluginState m = saved;
+    m.recallMode = stored;
+    applyRecallOnLoad(m, RecallMode::Manual);   // the user's MANUAL: the saved marks stay
+    CHECK(m.recallMode == 1 && m.recallValid && m.recall[kInputGain] == 0.1);
+  }
+  PluginState none;
+  fillDefaultParams(none.params);
+  applyRecallOnLoad(none, RecallMode::Manual);   // a project that never had marks, in MANUAL: still none
+  CHECK(!none.recallValid && none.recallMode == 1);
+  MemStream s;                                     // the field is written with the mode the load used
+  CHECK(writeState(s, none));
+  PluginState back;
+  CHECK(readState(s, back) && back.recallMode == 1 && !back.recallValid);
+}
 } // namespace
 
 int main() {
   std::printf("The Stripper state tests\n");
+  test_load_uses_common_recall_mode();
   test_new_params_appended_at_end();
   test_param_table_matches_golden();
   test_hpf_default_is_20_hz();

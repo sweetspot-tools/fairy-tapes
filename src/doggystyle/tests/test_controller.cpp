@@ -7,6 +7,9 @@
 
 #include "controller.h"
 #include "messages.h"
+#include "state.h"
+
+#include "fairy_ui/common_prefs.h"
 
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -17,7 +20,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -33,6 +39,15 @@ int g_failed = 0;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
 
 HostApplication g_host;
+std::filesystem::path g_scratch;   // the scratch folder of this run: Common.prefs never comes from the user's own folder
+
+// Makes commonPrefsPath() return `file` for the life of the guard, then the scratch folder's (no file there: Auto).
+struct PathOverride {
+  explicit PathOverride(const std::filesystem::path& file) { FairyTapes::Ui::setCommonPrefsPathOverride(file); }
+  ~PathOverride() { FairyTapes::Ui::setCommonPrefsPathOverride(g_scratch / "none" / "Common.prefs"); }
+  PathOverride(const PathOverride&) = delete;
+  PathOverride& operator=(const PathOverride&) = delete;
+};
 
 // The host side of the controller: counts setDirty calls.
 struct Handler : IComponentHandler, IComponentHandler2 {
@@ -333,9 +348,74 @@ void test_controller_component_state_reads_model_path() {
   c.terminate();
 }
 
+// A project load takes the RECALL MARKS mode from the user's Common.prefs and replaces the mode saved in the state with it:
+// Auto marks the values just loaded, Manual keeps the saved marks, and without a file (or an unusable one) it is Auto.
+void test_component_state_takes_the_marks_mode_from_common_prefs() {
+  namespace fs = std::filesystem;
+  const fs::path file = g_scratch / "marks_mode" / "FairyTapes" / "Common.prefs";
+  fs::create_directories(file.parent_path());
+  PathOverride guard(file);   // restored when the test ends, a failed CHECK included
+  struct Mem : IBStream {
+    std::vector<uint8_t> data;
+    size_t pos = 0;
+    tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API read(void* b, int32 n, int32* got) override {
+      const size_t k = n <= 0 ? 0 : std::min<size_t>(static_cast<size_t>(n), data.size() - pos);
+      if (k) std::memcpy(b, data.data() + pos, k);
+      pos += k;
+      if (got) *got = static_cast<int32>(k);
+      return kResultOk;
+    }
+    tresult PLUGIN_API write(void*, int32, int32*) override { return kResultFalse; }
+    tresult PLUGIN_API seek(int64 p, int32, int64* r) override {
+      pos = static_cast<size_t>(p);
+      if (r) *r = p;
+      return kResultOk;
+    }
+    tresult PLUGIN_API tell(int64* p) override { if (p) *p = static_cast<int64>(pos); return kResultOk; }
+  };
+  PluginState st;
+  defaultState(st);
+  st.decor.seed = 3;
+  st.params[kMix] = 0.2;
+  st.decor.recall.valid = true;
+  st.decor.recall.values.fill(0.7);
+  auto load = [&](Controller& c, uint32_t savedMode) {
+    st.decor.behaviour.recallMode = savedMode;
+    Mem mem;
+    serializeState(st, mem.data);
+    return c.setComponentState(&mem) == kResultOk;
+  };
+  for (int mode = 0; mode < 2; ++mode) {
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << (mode == 1 ? "recallMarks=Manual\n" : "recallMarks=Auto\n");
+    FairyTapes::Ui::invalidateCommonPrefsCache();
+    Controller c;
+    CHECK(c.initialize(&g_host) == kResultOk);
+    CHECK(load(c, 1u - static_cast<uint32_t>(mode)));   // the state says the other mode
+    const Decor d = c.decor();
+    CHECK(d.recall.valid && d.behaviour.recallMode == static_cast<uint32_t>(mode));
+    CHECK(d.recall.values[kMix] == (mode == 0 ? 0.2 : 0.7));
+    c.terminate();
+  }
+  fs::remove(file);   // no file: Auto
+  FairyTapes::Ui::invalidateCommonPrefsCache();
+  Controller c;
+  CHECK(c.initialize(&g_host) == kResultOk);
+  CHECK(load(c, 1));
+  CHECK(c.decor().recall.values[kMix] == 0.2 && c.decor().behaviour.recallMode == 0);
+  c.terminate();
+}
+
 } // namespace
 
 int main() {
+  // The state loads below read the user's RECALL MARKS mode: a scratch folder (no file in it: Auto), never the user's own.
+  std::error_code ec;
+  g_scratch = std::filesystem::temp_directory_path(ec) / ("doggystyle_controller_test_" + std::to_string(std::random_device{}()));
+  std::filesystem::create_directories(g_scratch, ec);
+  FairyTapes::Ui::setCommonPrefsPathOverride(g_scratch / "none" / "Common.prefs");
   test_notify_adopts_decor_and_bumps_revision();
   test_edit_decor_sanitizes_dirties_and_sends();
   test_decor_generates_seed_once_and_sends_it();
@@ -344,6 +424,9 @@ int main() {
   test_controller_overlong_path_shows_error_and_sends_nothing();
   test_controller_component_state_reads_model_path();
   test_controller_kept_model_name();
+  test_component_state_takes_the_marks_mode_from_common_prefs();
+  FairyTapes::Ui::setCommonPrefsPathOverride({});
+  std::filesystem::remove_all(g_scratch, ec);
   std::printf("doggystyle_controller_tests: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

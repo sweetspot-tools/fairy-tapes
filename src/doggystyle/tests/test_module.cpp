@@ -501,13 +501,14 @@ void checkModelConfig(IPluginFactory* f, const fs::path& moduleDir) {
     changes.q.id = kNamBypass;
     changes.q.value = 0.0;
     bool changed = false;
-    for (int i = 0; i < 200 && !changed; ++i) {   // the model loads on a worker thread
+    // the model loads on a worker thread; with NAM unavailable (kNamEnabled, params.h) nothing loads and nothing changes
+    for (int i = 0; i < (kNamEnabled ? 200 : 20) && !changed; ++i) {
       Plug fresh(f);
       fresh.start();
       usleep(10000);
       changed = differs(fresh.run(in, &changes), without);
     }
-    CHECK(changed);
+    CHECK(changed == kNamEnabled);
 
     // At another rate the model is built for that rate: process() never resets it (which allocates).
     {
@@ -655,8 +656,15 @@ void test_missing_file_reports_error_and_passes_signal(IPluginFactory* f, const 
     CHECK(m.p.state().modelPath == path);
     CHECK(sameAudio(runWithNam(m.p, in), without));   // passthrough: same output as with no model
   }
-  // A path over the limit never reaches NamDrive: the processor refuses it whole, sends no status and keeps passing
-  // the signal. (The strip's error for it is the controller's job, see doggystyle_controller_tests.)
+}
+
+// A path over the limit never reaches NamDrive: the processor refuses it whole, sends no status and keeps passing the signal.
+// (The strip's error for it is the controller's job, see doggystyle_controller_tests.) Needs no model: runs with NAM available
+// or not (kNamEnabled).
+void test_overlong_path_is_refused(IPluginFactory* f) {
+  const auto in = tone(kBlock, 0.25f);
+  ModelPlug ref(f);
+  const auto without = runWithNam(ref.p, in);
   ModelPlug big(f);
   if (!big.cp) return;
   const std::size_t before = big.rec.count();
@@ -684,6 +692,43 @@ void test_empty_path_unloads(IPluginFactory* f) {
   runWithNam(m.p, in, 1);   // the audio thread adopts the "no model" at the start of a block
   CHECK(sameAudio(runWithNam(m.p, in, 3), without));
 }
+
+// NAM unavailable for now (kNamEnabled false, 2026-12-19): a "LoadModel" of a real model starts no load (every status says
+// "no model", the path is still saved), and with NAM Bypass at 0 the output is the same as without a model, also from a
+// project saved with NAM on and that model.
+void test_nam_unavailable_loads_nothing(IPluginFactory* f) {
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_nam_unavailable_loads_nothing: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
+  const std::string model = (fs::path(NAM_DRIVE_FIXTURES) / "linear_delay3.nam").string();
+  const auto in = tone(kBlock, 0.25f);
+  ModelPlug ref(f);
+  const auto without = runWithNam(ref.p, in, 6);
+  ModelPlug m(f);
+  if (!m.cp) return;
+  m.send(model);
+  usleep(300000);   // time for a worker, were there one
+  {
+    std::lock_guard<std::mutex> lk(m.rec.mutex);
+    CHECK(!m.rec.got.empty());
+    for (const ModelStatus& st : m.rec.got) CHECK(st.state == 0 && st.name.empty() && st.error.empty());
+  }
+  CHECK(m.p.state().modelPath == model);
+  CHECK(sameAudio(runWithNam(m.p, in, 6), without));
+  // a project saved with NAM IN lit and the model
+  ModelPlug project(f);
+  if (!project.cp) return;
+  PluginState st = project.p.state();
+  st.params[kNamBypass] = 0.0;
+  st.modelPath = model;
+  CHECK(project.p.load(st) == kResultOk);
+  usleep(300000);
+  CHECK(project.rec.last().state == 0);
+  const PluginState back = project.p.state();
+  CHECK(back.params[kNamBypass] == 0.0 && back.modelPath == model);   // the project keeps what it saved
+  CHECK(sameAudio(runWithNam(project.p, in, 6), without));
+}
 } // namespace
 
 int main() {
@@ -694,6 +739,9 @@ int main() {
   }
   char scratch[] = "/tmp/doggystyle_module_XXXXXX";
   if (!mkdtemp(scratch)) return 1;
+  // The module reads the user's RECALL MARKS mode at a state load (and its editor the preferences): a scratch config folder
+  // (no Common.prefs in it: Auto), never the user's own.
+  setenv("XDG_CONFIG_HOME", (fs::path(scratch) / "config").c_str(), 1);
   // Inside a bundle's folders, as a host loads it: VSTGUI finds Contents/Resources three levels above the binary.
   const fs::path moduleDir = fs::path(scratch) / "Doggystyle.vst3" / "Contents" / "x86_64-linux";
   fs::create_directories(moduleDir);
@@ -722,9 +770,18 @@ int main() {
       checkClipsSticky(f);
       checkDisplayFiniteOnNan(f);
       checkModelConfig(f, moduleDir);
-      test_load_model_message_loads_fixture(f);
-      test_missing_file_reports_error_and_passes_signal(f, scratch);
-      test_empty_path_unloads(f);
+      if constexpr (kNamEnabled) {
+        test_load_model_message_loads_fixture(f);
+        test_missing_file_reports_error_and_passes_signal(f, scratch);
+        test_empty_path_unloads(f);
+      } else {
+        // NAM unavailable (kNamEnabled, params.h): these load a model and come back with the constant. Model loading itself
+        // stays covered by the shared NamDrive tests (nam_drive_tests).
+        std::printf("  SKIP test_load_model_message_loads_fixture, test_missing_file_reports_error_and_passes_signal, "
+                    "test_empty_path_unloads: only with NAM available (kNamEnabled false)\n");
+      }
+      test_overlong_path_is_refused(f);
+      test_nam_unavailable_loads_nothing(f);   // prints its own skip line while NAM is available
       f->release();
     }
     CHECK(exitFn());

@@ -292,6 +292,17 @@ Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligator
 
 ---
 
+### Task 16: Preferenze comuni a tutta la suite (2026-12-18)
+
+Spec della suite `docs/superpowers/specs/2026-12-18-common-prefs-design.md`, piano `docs/superpowers/plans/2026-12-18-common-prefs.md` (Task 5); spec del GUI §6, §8 e §12.
+
+- [x] **Step 1: Test che prima falliscono** (non compilavano): `test_ui.cpp` (`test_prefs_only_size_is_kept`, le righe con `CommonPrefs`), `test_deep_throat.cpp` (`applyRecallOnLoad` col modo comune, file illeggibile = Auto), `test_editor.cpp` (file comune, editor che si seguono, editor non aggiornato, file cancellato, riga RECALL MARKS, cartella non nota, caricamento di controller e processor), `test_state_module.cpp` (cartella delle preferenze di prova, modo dal file comune).
+- [x] **Step 2: Implementare** `Prefs` con sola `size`, `applySetting(key, index, CommonPrefs&, Prefs&)` e `applyBehaviourSetting` senza RECALL MARKS, `selectedFor` / `settingsItems` / `backContent` con `CommonPrefs`; editor con `loadCommon`, `pollCommon`, `applyCommon`, `applyRecallRow`, `CommonPrefsWatcher` dal timer (`kCommonPollTicks = 33`), scrittura della sola chiave della riga (RECALL MARKS non passa da `editDecor`); `applyRecallOnLoad(valori, decor, commonRecallMode())` in processor e controller, `getState` col modo comune; `deep_throat_render`; `deep_throat_editor_tests` compila anche `processor.cpp` e il DSP.
+- [x] **Step 3:** README, spec, preview (suggerimento di RECALL MARKS e prima nota del retro).
+- [ ] **Step 4:** prova in Reaper e Cubase (due istanze e due plugin aperti che si seguono, progetto salvato in MANUAL riaperto in AUTO); build Windows e macOS.
+
+---
+
 ### Correzioni comuni (2026-12-09 / 10)
 
 - [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `6ef8fa6`.

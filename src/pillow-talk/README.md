@@ -126,31 +126,46 @@ IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purp
 
 **Back panel.** Click **BACK →** at the top right to turn the panel (about 0.8 s); **← BACK** turns it to the front.
 
-- **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy; NOTES LAYER Hide /
-  Show (the recall marks); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT Standard / Tape
-  font (the yellow values under the knobs); LOOK **Re-roll** (a new seed: new wear, tapes and screws; screw rotations
-  back to 0 and blank tapes); SIZE 75 / 90 / 100 / 125 % (the editor window, for Pillow Talk only: the other plug-ins
-  keep their own size).
+- **SETTINGS, Appearance** (saved in your preferences, for every project and every Fairy Tapes plug-in): WEAR Off /
+  Light / Heavy; NOTES LAYER Hide / Show (the recall marks); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT
+  Standard / Tape font (the yellow values under the knobs); LOOK **Re-roll** (a new seed, saved with the project: new
+  wear, tapes and screws; screw rotations back to 0 and blank tapes); RECALL MARKS Auto / Manual (Auto: the marks are set
+  at every project load; Manual: only with MARK NOW). A project saved in Manual and opened while your choice is Auto
+  starts from Auto: its saved marks are replaced by the values just loaded.
 - **SETTINGS, Behaviour** (saved in the project): DISPLAY WINDOW 3 / 6 / 12 s; DISPLAY PEAKS Off / 1.5 / 3 s (default
-  1.5 s); TEMPO FALLBACK 90 / 100 / 120 / 140 BPM (default 120: the tempo used for note values when the host sends none); RECALL MARKS
-  Auto / Manual (Auto: the marks are set at every project load; Manual: only with MARK NOW, and kept with the project);
-  **MARK NOW** (the marks at the current values).
+  1.5 s); TEMPO FALLBACK 90 / 100 / 120 / 140 BPM (default 120: the tempo used for note values when the host sends none);
+  **MARK NOW** (the marks at the current values, kept with the project).
+- **SETTINGS, This plugin** (saved for Pillow Talk only): SIZE 75 / 90 / 100 / 125 % (the editor window); the other
+  plug-ins keep their own size.
 - **ROUTING:** the signal flow diagram shown above.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
 
 ### Where preferences live
 
-The Appearance settings are kept in `FairyTapes/PillowTalk.prefs` (lines `key=value`, keys `wear`, `notes`, `tapeFont`,
-`valuesFont`, `size=75|90|100|125`), a file of its own, separate from the other plug-ins:
+Two small text files (lines `key=value`) in the `FairyTapes` folder of your preferences folder:
 
-| System | Path |
+- `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide`,
+  `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual` (and the model folders
+  of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and to the
+  ones you open later; an editor that is already open follows the file within about a second. Only the keys you changed
+  are written, and keys the plug-in does not know (from a newer version) are kept.
+- `PillowTalk.prefs`, Pillow Talk's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they
+  are copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. This is
+  checked again, for each key `Common.prefs` still lacks, whenever an editor is created or opened and at the first
+  project load. They stay in this file only until Pillow Talk next rewrites it (when you change SIZE), which writes only
+  its own keys; a downgrade to a version older than the common preferences will not see the choices made since.
+
+| System | Folder |
 |---|---|
-| Linux | `$XDG_CONFIG_HOME/FairyTapes/PillowTalk.prefs` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/PillowTalk.prefs` |
-| macOS | `~/Library/Application Support/FairyTapes/PillowTalk.prefs` |
-| Windows | `%APPDATA%\FairyTapes\PillowTalk.prefs` |
+| Linux | `$XDG_CONFIG_HOME/FairyTapes/` (when that variable is an absolute path), otherwise `~/.config/FairyTapes/` |
+| macOS | `~/Library/Application Support/FairyTapes/` |
+| Windows | `%APPDATA%\FairyTapes\` |
 
-A missing, empty, binary or oversized (over 64 KB) file, or an invalid value, falls back to the defaults, one setting at
-a time. Writes are atomic; a failed write is ignored. You can delete the file safely.
+A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `PillowTalk.prefs`), or an invalid
+value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is ignored (the choice still
+applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens
+copies back the appearance choices and the model folders still left in the plug-ins' own files (else the defaults are
+used); RECALL MARKS was never kept in those files and goes back to Auto.
 
 ## Install and build
 
@@ -200,12 +215,13 @@ otherwise be cut by the host.
 The project stores `kStateVersion = 4`: the 16 normalized parameter values; the instance **decor** (the wear seed, the
 angles of the four screws as the user's rotation added to the seeded angle, the tape texts); the **Behaviour** settings
 (display window, peak hold, tempo fallback); the **recall marks** (mode Auto / Manual, whether marks exist, one value per
-parameter; shared code in `shared/ui/include/fairy_ui/recall_marks.h`). States v1 to v3 still load, with defaults for what
+parameter; shared code in `shared/ui/include/fairy_ui/recall_marks.h`). The stored mode is written with your RECALL MARKS
+preference, so an older version reads it; at a load it is ignored and the preference decides. States v1 to v3 still load, with defaults for what
 they lack (no stored marks, mode Auto: the load itself sets the marks at the loaded values). A missing or
 0 seed generates a new one, saved with the next `getState`. Non-finite or out-of-range values are sanitized (a
 non-finite parameter refuses the whole state; a non-finite mark takes the parameter's loaded value, a mark flag other than
 0 or 1 refuses the state). Display parameters are not saved. Editing the decor (screws, texts, Re-roll, Behaviour, Mark
-now) marks the project as changed.
+now) marks the project as changed; RECALL MARKS, a preference, does not.
 
 ### Hidden display parameters
 
@@ -252,7 +268,10 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `values=standard|tape`, `window=3|6|12`, `peaks=off|1.5|3`, `back`, `tab=settings|routing|credits`, `flip=<0..1>`,
 `cycles=<n>`, `size=75|90|100|125` (the PNG drawn at that zoom: 900 x 423 at 90 %; without it the preferences file
 decides), `recall` (MARK NOW at the current values) then `moved` (four knobs turned away, so their recall marks show),
-`recall-mode=auto|manual`, `notes=hide|show`. The full list is at the top of `tools/render_editor.cpp`.
+`recall-mode=auto|manual`, `notes=hide|show`. Without `wear=`, `font=`, `values=`, `notes=` and `recall-mode=` the
+defaults are drawn: the tool points `Common.prefs` at a missing path next to the PNG, so it never reads, migrates or
+writes your common preferences (SIZE still comes from `PillowTalk.prefs` unless `size=` is given). The full list is at
+the top of `tools/render_editor.cpp`.
 
 ### Manual check list
 

@@ -89,8 +89,8 @@ void ModelStrip::draw(CDrawContext* ctx) {
 }
 
 CMouseEventResult ModelStrip::onMouseDown(CPoint&, const CButtonState& buttons) {
-  if (!buttons.isLeftButton()) return kMouseEventNotHandled;
-  if (onClick) onClick();
+  if (!buttons.isLeftButton() || !getMouseEnabled() || !onClick) return kMouseEventNotHandled;   // inert: NAM unavailable
+  onClick();
   return kMouseEventHandled;
 }
 

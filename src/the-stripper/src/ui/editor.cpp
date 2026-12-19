@@ -71,8 +71,16 @@ using Steinberg::Vst::ParamID;
 
 namespace {
 
-constexpr uint32_t kTimerMs = 30;
+constexpr uint32_t kTimerMs = 30;   // Editor::kCommonPollTicks assumes it (about once a second)
 constexpr CColor kFrameBackground(0x16, 0x16, 0x17);
+
+// A parameter the user cannot change from the panel: Drive NAM while NAM is unavailable (kNamEnabled, params.h).
+constexpr bool lockedParam(ParamID id) { return !kNamEnabled && id == kDriveNamOn; }
+// What a control shows for a parameter value: the NAM switch is off while NAM is unavailable, the rest as uiValue.
+double shownValue(const ControlSpec& spec, double paramNorm) {
+  if (lockedParam(spec.id)) return 0.0;
+  return uiValue(spec.inverted, paramNorm);
+}
 
 // The text field of a typed value: Escape cancels, Enter or leaving the field confirms.
 class ValueEdit : public CTextEdit {
@@ -103,21 +111,44 @@ double defaultNorm(Controller* ctl, ParamID id) {
   return 0.0;
 }
 
+// The Stripper's own preferences file (TheStripper.prefs).
+std::filesystem::path userPrefsFile() { return preferencesPath("TheStripper"); }
+
+// The suite's common preferences file (Common.prefs); empty when the folder is unknown or the environment cannot be read.
+std::filesystem::path userCommonFile() {
+  try {
+    return FairyTapes::Ui::commonPrefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
 } // namespace
 
 FairyTapes::Ui::ModelFolderStore modelFolderStore() {
   FairyTapes::Ui::ModelFolderStore store;
   store.load = []() -> std::optional<std::vector<std::string>> {
-    const Preferences prefs = loadPreferences(preferencesPath("TheStripper"));
-    if (!prefs.modelFoldersConfigured) return std::nullopt;
-    return prefs.modelFolders;
+    const auto file = userCommonFile();
+    if (file.empty()) return std::nullopt;
+    try {
+      const FairyTapes::Ui::CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(file);
+      if (!c.modelFoldersConfigured) return std::nullopt;
+      return c.modelFolders;
+    } catch (...) {
+      return std::nullopt;
+    }
   };
   store.save = [](const std::vector<std::string>& folders) {
-    const auto file = preferencesPath("TheStripper");
-    Preferences prefs = loadPreferences(file);   // keep the other preferences as they are
-    prefs.modelFoldersConfigured = true;
-    prefs.modelFolders = folders;
-    savePreferences(file, prefs);
+    const auto file = userCommonFile();
+    if (file.empty()) return;
+    try {
+      // Only the folder list changes, over the file as it is now: the other keys (another plug-in's choices) stay.
+      FairyTapes::Ui::updateCommonPrefs(file, [&](FairyTapes::Ui::CommonPrefs& c) {
+        c.modelFoldersConfigured = true;
+        c.modelFolders = folders;
+      });
+    } catch (...) {
+    }
   };
   return store;
 }
@@ -132,6 +163,9 @@ Editor::Editor(Controller* controller)
   seen_.fill(std::nan(""));
   const auto px = FairyTapes::Ui::scaledSize(kWidth, kHeight, scale_);
   setRect(Steinberg::ViewRect(0, 0, px.width, px.height));
+  // The preferences, so an editor that has not opened yet already has them (createViews reads both files again).
+  prefs_ = loadPreferences(userPrefsFile());
+  loadCommon();
 }
 
 Editor::~Editor() {
@@ -194,32 +228,8 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   front_ = new CViewContainer(CRect(0, 0, kWidth, kHeight));
   createViews(front_);
   frame->addView(front_);
-  {
-    BackActions act;
-    act.changePreference = [this](const std::function<void(Preferences&)>& mutate) { changePreference(mutate); };
-    act.reroll = [this] {
-      ctl_->rerollWear();   // a new seed: new wear, dirt and writing
-      placeScrews(false);
-      rebuildPieces();
-      applyAppearance(prefs_);
-    };
-    act.manageFolders = [this] { openBrowser(); };
-    act.recallModeChanged = [this](int mode) { ctl_->setRecallMode(mode); };
-    act.markNow = [this] {
-      ctl_->markRecallNow();
-      updateRecallMarks();
-    };
-    FairyTapes::Ui::BackView::Callbacks cb;
-    cb.back = [this] { startFlip(false); };
-    cb.tabChanged = [this](int tab) { changePreference([tab](Preferences& p) { p.backTab = backTabOfIndex(tab); }); };
-    backView_ = new FairyTapes::Ui::BackView(CRect(0, 0, kWidth, kHeight), &skin_, makeBackContent(prefs_, ctl_->recallMode(), act),
-                                             std::move(cb), backTabIndex(prefs_.backTab));
-    backView_->setCustomDrawer(1, drawButtonsTab);   // the BUTTONS tab
-    backView_->setVisible(false);
-    frame->addView(backView_);
-    flip_ = FairyTapes::Ui::PanelFlip(frame, front_, backView_);
-    applyAppearance(prefs_);   // the back's wear
-  }
+  createBack(frame);
+  flip_ = FairyTapes::Ui::PanelFlip(frame, front_, backView_);
   if (scale_ != 1.0) frame->setZoom(scale_);   // VSTGUIEditor::attached then reports the scaled size
   if (!frame->open(parent, platformType, config)) {
     close();
@@ -228,6 +238,37 @@ bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   syncFromController(true);
   timer_ = makeOwned<CVSTGUITimer>([this](CVSTGUITimer*) { onTimer(); }, kTimerMs, true);
   return true;
+}
+
+BackActions Editor::backActions() {
+  BackActions act;
+  act.changePreference = [this](const std::function<void(Preferences&)>& mutate) { changePreference(mutate); };
+  act.changeCommon = [this](const std::function<void(FairyTapes::Ui::CommonPrefs&)>& mutate) { changeCommon(mutate); };
+  act.reroll = [this] {
+    ctl_->rerollWear();   // a new seed: new wear, dirt and writing
+    placeScrews(false);
+    rebuildPieces();
+    applyAppearance();
+  };
+  if constexpr (kNamEnabled) act.manageFolders = [this] { openBrowser(); };
+  act.markNow = [this] {
+    ctl_->markRecallNow();
+    updateRecallMarks();
+  };
+  return act;
+}
+
+void Editor::createBack(CViewContainer* host) {
+  if (!host) return;
+  FairyTapes::Ui::BackView::Callbacks cb;
+  cb.back = [this] { startFlip(false); };
+  cb.tabChanged = [this](int tab) { changePreference([tab](Preferences& p) { p.backTab = backTabOfIndex(tab); }); };
+  backView_ = new FairyTapes::Ui::BackView(CRect(0, 0, kWidth, kHeight), &skin_, makeBackContent(common_, prefs_, backActions()),
+                                           std::move(cb), backTabIndex(prefs_.backTab));
+  backView_->setCustomDrawer(1, drawButtonsTab);   // the BUTTONS tab
+  backView_->setVisible(false);
+  host->addView(backView_);
+  applyAppearance();   // the back's wear
 }
 
 void PLUGIN_API Editor::close() {
@@ -245,6 +286,10 @@ void PLUGIN_API Editor::close() {
       frame->forget();
     frame = nullptr;
   }
+  forgetViews();
+}
+
+void Editor::forgetViews() {
   controls_.fill(nullptr);
   marks_ = nullptr;
   screws_.fill(nullptr);
@@ -274,9 +319,9 @@ void Editor::createViews(CViewContainer* parent) {
   parent->addView(silk_);
   // The wear: seeded marks over the silkscreen, below the controls. Level from the user preferences (Off adds nothing).
   // The seed is made when the instance is created and saved with the project (controller state), so the wear is always the same.
-  const Preferences prefs = loadPreferences(preferencesPath("TheStripper"));
-  tapeValues_ = prefs.valuesFont == ValuesFont::Tape;
-  valuesFont_ = tapeFontIdOf(prefs.tapeFont);
+  // The preferences again: another instance or plug-in may have changed them since this editor was made.
+  prefs_ = loadPreferences(userPrefsFile());
+  loadCommon();
   valuesSeed_ = ctl_->wearSeed();
   // The values under the knobs: standard text, or handwriting in the tape font (preference VALUES FONT).
   silk_->setValueDrawer([this](CDrawContext* ctx, const FairyTapes::Ui::PrintText& t, const CPoint& origin, std::size_t item) {
@@ -290,7 +335,6 @@ void Editor::createViews(CViewContainer* parent) {
     return true;
   });
   front_ = parent;
-  prefs_ = prefs;
   wearView_ = new WearView(CRect(0, 0, kWidth, kHeight), {});   // the marks come from applyAppearance
   parent->addView(wearView_);
   marks_ = new RecallMarksView(CRect(0, 0, kWidth, kHeight), ctl_->wearSeed());   // pen marks: over the wear, below the controls
@@ -332,14 +376,15 @@ void Editor::createViews(CViewContainer* parent) {
       break;
     }
     }
-    control->setDefaultValue(static_cast<float>(uiValue(spec.inverted, defaultNorm(ctl_, spec.id))));
+    control->setDefaultValue(static_cast<float>(shownValue(spec, defaultNorm(ctl_, spec.id))));
     parent->addView(control);
     controls_[spec.id] = control;
   }
 
   strip_ = new ModelStrip(toCRect(kModelStrip));
-  strip_->setFont(tapeFontIdOf(prefs.tapeFont));
-  strip_->onClick = [this] { openBrowser(); };
+  strip_->setFont(valuesFont_);
+  if constexpr (kNamEnabled) strip_->onClick = [this] { openBrowser(); };
+  else strip_->setMouseEnabled(false);   // NAM unavailable (params.h): the strip shows the status, a click opens nothing
   parent->addView(strip_);
 
   for (std::size_t i = 0; i < bars_.size(); ++i) {
@@ -364,20 +409,20 @@ void Editor::createViews(CViewContainer* parent) {
   back->onClick = [this] { startFlip(true); };
   parent->addView(back);
 
-  applyAppearance(prefs);   // wear of the panel and the controls, fonts, meter settings
+  applyAppearance();   // wear of the panel and the controls, fonts, meter settings
 }
 
-// Wear, fonts and meter settings from the user preferences: applied when the editor opens and live from the back panel.
-void Editor::applyAppearance(const Preferences& prefs) {
-  prefs_ = prefs;
+// Wear, fonts and notes layer (common preferences) and meter settings (The Stripper's own): applied when the editor opens,
+// live from the back panel and when Common.prefs changes.
+void Editor::applyAppearance() {
   const std::uint32_t seed = ctl_->wearSeed();
   if (marks_) {
     marks_->setSeed(seed);
-    marks_->setVisible(prefs.notes == NotesLevel::Show);   // the notes layer
+    marks_->setVisible(common_.notesShown);   // the notes layer
   }
-  const WearLevel level = prefs.wear;
-  tapeValues_ = prefs.valuesFont == ValuesFont::Tape;
-  valuesFont_ = tapeFontIdOf(prefs.tapeFont);
+  const WearLevel level = common_.wear;
+  tapeValues_ = common_.handwrittenValues;
+  valuesFont_ = tapeFontIdOf(common_.tapeFont);
   valuesSeed_ = seed;
   if (silk_) silk_->invalid();
   if (strip_) strip_->setFont(valuesFont_);
@@ -407,7 +452,7 @@ void Editor::applyAppearance(const Preferences& prefs) {
 
   // peak-hold marker of the level meters
   for (auto* bar : bars_)
-    if (bar) bar->setHoldSettings(prefs.meterHoldSeconds, prefs.meterReleaseDbPerSec);
+    if (bar) bar->setHoldSettings(prefs_.meterHoldSeconds, prefs_.meterReleaseDbPerSec);
   if (frame) frame->invalid();
 }
 
@@ -469,13 +514,65 @@ void Editor::screwsTurned() {
 }
 
 void Editor::changePreference(const std::function<void(Preferences&)>& mutate) {
-  const auto file = preferencesPath("TheStripper");
-  Preferences p = loadPreferences(file);   // the other settings (for instance the folders) stay as they are on disk
+  const auto file = userPrefsFile();
+  Preferences p = loadPreferences(file);   // the other settings of this file stay as they are on disk
   mutate(p);
-  savePreferences(file, p);
-  applyAppearance(p);
+  savePreferences(file, p);   // a failed write is ignored: the choice still applies to this editor
+  prefs_ = p;
+  applyAppearance();
   if (backView_)
-    for (const auto& r : backRowValues(p)) backView_->setSelected(r.key, r.index);
+    for (const auto& r : backRowValues(common_, prefs_)) backView_->setSelected(r.key, r.index);
+}
+
+void Editor::changeCommon(const std::function<void(FairyTapes::Ui::CommonPrefs&)>& mutate) {
+  if (!mutate) return;
+  FairyTapes::Ui::CommonPrefs c = common_;
+  mutate(c);
+  // Only the field of the row is written, over the file as it is now, so what another plug-in changed since the last poll stays
+  // (and the model folders the browser saved). A failed write is ignored: the choice still applies to this editor. The
+  // controller is not touched (RECALL MARKS does not mark the project modified).
+  bool written = false;
+  try {
+    written = FairyTapes::Ui::updateCommonPrefs(commonFile_, mutate);
+  } catch (...) {
+  }
+  if (written) {
+    // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+    // step so the next poll does not apply it again. The read is forced (reset, then poll): a write of the same
+    // size whose date does not move (coarse timestamps, a lagging clock on a share) would look unchanged.
+    commonWatcher_.reset();
+    commonWatcher_.poll();
+    applyCommon(commonWatcher_.prefs());
+  } else {
+    applyCommon(c);
+  }
+}
+
+void Editor::loadCommon() {
+  commonFile_ = userCommonFile();
+  commonWatcher_ = FairyTapes::Ui::CommonPrefsWatcher(commonFile_);
+  // The watcher looks at the file first and the migrated read comes after: a change made by another plug-in in between
+  // is in what is shown, and the timer's next poll sees the migration's own write (or any later change) and applies it.
+  // Polling after the read would take that in-between change into the watcher without ever showing it.
+  commonWatcher_.poll();
+  common_ = FairyTapes::Ui::loadCommonPrefsMigrated(commonFile_);   // never throws: defaults on any problem
+  applyAppearance();
+  if (backView_)
+    for (const auto& r : backRowValues(common_, prefs_)) backView_->setSelected(r.key, r.index);
+  commonTicks_ = 0;
+}
+
+void Editor::pollCommon() {
+  if (commonWatcher_.poll()) applyCommon(commonWatcher_.prefs());
+}
+
+void Editor::applyCommon(const FairyTapes::Ui::CommonPrefs& c) {
+  const bool lookChanged = c.wear != common_.wear || c.notesShown != common_.notesShown || c.tapeFont != common_.tapeFont ||
+                           c.handwrittenValues != common_.handwrittenValues;
+  common_ = c;
+  if (lookChanged) applyAppearance();   // the wear, the tape and the values are drawn again only when they changed
+  if (backView_)
+    for (const auto& r : backRowValues(common_, prefs_)) backView_->setSelected(r.key, r.index);
 }
 
 // Turns the panel (the common PanelFlip snapshots both sides, shows the turn and then the new side).
@@ -498,6 +595,10 @@ void Editor::onTimer() {
   }
   if (tapeEdit_ && frame && frame->getFocusView() != tapeEdit_) closeTapeEdit();   // the field lost the focus: done
   if (valueEdit_ && frame && frame->getFocusView() != valueEdit_) closeValueEdit();
+  if (++commonTicks_ >= kCommonPollTicks) {   // about once a second: another instance or plug-in may have changed it
+    commonTicks_ = 0;
+    pollCommon();
+  }
   syncFromController(false);
   updateMeters();
   updateModel();
@@ -560,7 +661,7 @@ void Editor::commitValue(const ControlSpec& spec, double paramNorm) {
   ctl_->endEdit(spec.id);
   seen_[spec.id] = ctl_->getParamNormalized(spec.id);
   if (NormalizedControl* control = controls_[spec.id]) {
-    control->setValueNormalized(static_cast<float>(uiValue(spec.inverted, seen_[spec.id])));
+    control->setValueNormalized(static_cast<float>(shownValue(spec, seen_[spec.id])));
     control->invalid();
   }
   showValue(spec, seen_[spec.id]);
@@ -631,7 +732,7 @@ void Editor::syncFromController(bool force) {
     seen_[id] = v;
     changed = true;
     if (control) {
-      control->setValueNormalized(static_cast<float>(uiValue(spec->inverted, v)));
+      control->setValueNormalized(static_cast<float>(shownValue(*spec, v)));
       control->invalid();
     }
     showValue(*spec, v);
@@ -658,7 +759,7 @@ void Editor::refreshModules() {
   }
   channelMode_ = isChannelMode(seen_[kStripMode]);
   if (marks_) marks_->setChannelMode(channelMode_);
-  namOn_ = seen_[kDriveNamOn] >= 0.5 || std::isnan(seen_[kDriveNamOn]);
+  namOn_ = namStageOn(std::isnan(seen_[kDriveNamOn]) ? kDefaultDriveNamOn : seen_[kDriveNamOn]);   // never while unavailable
   tapeOn_ = seen_[kDriveTapeOn] >= 0.5 || std::isnan(seen_[kDriveTapeOn]);
   if (strip_) {
     strip_->setDimmed(moduleDimmed(Module::Drive, state) || stripDimmed(namOn_));   // dims with the Drive and with the NAM switch
@@ -681,7 +782,8 @@ void Editor::refreshModules() {
     if (engineKnobDimmed(spec.id, namOn_, tapeOn_, modelState_ == 2)) dim = true;   // engine switched off, or NAM without a model
     const bool inUse = controlInUse(spec.id, channelMode_);
     if (!inUse) dim = true;
-    control->setMouseEnabled(inUse);
+    if (lockedParam(spec.id)) dim = true;   // the NAM switch while NAM is unavailable: off, dimmed, no mouse
+    control->setMouseEnabled(inUse && !lockedParam(spec.id));
     control->setDimmed(dim);
     if (silk_) silk_->setDimmed(static_cast<int>(spec.id), dim);
     const bool visible = visibleInMode(spec.id, channelMode_);
@@ -723,6 +825,11 @@ void Editor::valueChanged(CControl* control) {
   }
   const ControlSpec* spec = specOf(control);
   if (!spec) return;
+  if (lockedParam(spec->id)) {   // NAM switch while NAM is unavailable: nothing goes to the host, the switch goes back to off
+    control->setValueNormalized(static_cast<float>(shownValue(*spec, seen_[spec->id])));
+    control->invalid();
+    return;
+  }
   const double ui = FairyTapes::Ui::sanitizeNorm(control->getValueNormalized(), control->getDefaultValue());
   const double v = paramValue(spec->inverted, ui);
   ctl_->performEdit(spec->id, v);
@@ -732,11 +839,11 @@ void Editor::valueChanged(CControl* control) {
 }
 
 void Editor::controlBeginEdit(CControl* control) {
-  if (const ControlSpec* spec = specOf(control)) ctl_->beginEdit(spec->id);
+  if (const ControlSpec* spec = specOf(control); spec && !lockedParam(spec->id)) ctl_->beginEdit(spec->id);
 }
 
 void Editor::controlEndEdit(CControl* control) {
-  if (const ControlSpec* spec = specOf(control)) ctl_->endEdit(spec->id);
+  if (const ControlSpec* spec = specOf(control); spec && !lockedParam(spec->id)) ctl_->endEdit(spec->id);
 }
 
 } // namespace FairyTapes::TheStripper::Ui

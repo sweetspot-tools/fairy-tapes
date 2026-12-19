@@ -2,7 +2,7 @@
 # Requires VST3 SDK at ${VST3_SDK_PATH} (default: ../../../vendors/vst3sdk from repo root)
 
 cmake_minimum_required(VERSION 3.25)
-project(TheStripper VERSION 0.1.0 LANGUAGES CXX)
+project(TheStripper VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 
@@ -89,6 +89,11 @@ endif()
 # Generator expressions ("$<1:...>") stop multi-config generators (Visual Studio, Xcode) from appending /<CONFIG>.
 set(THE_STRIPPER_BUNDLE "${SUITE_DIST_DIR}/TheStripper.vst3")
 set_target_properties(the_stripper PROPERTIES OUTPUT_NAME "TheStripper" PREFIX "")
+# Hidden by default: only the entry points marked SMTG_EXPORT_SYMBOL (GetPluginFactory, ModuleEntry/ModuleExit,
+# bundleEntry/bundleExit, InitDll/ExitDll) leave the module. On Linux this also keeps the statics of the shared headers
+# (fairy_ui/common_prefs.h and the others) private to this binary instead of merging them, as STB_GNU_UNIQUE
+# objects, with those of another Fairy Tapes plug-in loaded in the same host.
+set_target_properties(the_stripper PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
   # CMake creates "<OUTPUT_NAME>.<BUNDLE_EXTENSION>" INSIDE LIBRARY_OUTPUT_DIRECTORY:
   # dist/TheStripper.vst3/Contents/{MacOS/TheStripper, Info.plist}.
@@ -161,16 +166,17 @@ target_include_directories(the_stripper_tests PRIVATE
   ${VST3_SDK_PLUGINTERFACES}/vst
 )
 nam_drive_link(the_stripper_tests)
-target_link_libraries(the_stripper_tests PRIVATE gpu_nam hardware_emulation)
+target_link_libraries(the_stripper_tests PRIVATE gpu_nam hardware_emulation fairy_ui)   # fairy_ui: state.h (RECALL MARKS mode)
 add_test(NAME the_stripper_tests COMMAND the_stripper_tests)
 
-# State and frozen-parameter-table tests: header-only, no SDK libraries needed.
+# State and frozen-parameter-table tests: header-only, no SDK libraries needed (fairy_ui: the RECALL MARKS mode of a load).
 add_executable(the_stripper_state_tests tests/test_state.cpp)
 target_include_directories(the_stripper_state_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${VST3_SDK_PATH}
   ${VST3_SDK_PLUGINTERFACES}/base
 )
+target_link_libraries(the_stripper_state_tests PRIVATE fairy_ui)
 add_test(NAME the_stripper_state_tests COMMAND the_stripper_state_tests)
 
 # Editor layout table and dimming rules (header-only, no VSTGUI).
@@ -179,7 +185,7 @@ target_include_directories(the_stripper_layout_tests PRIVATE ${CMAKE_CURRENT_SOU
 target_link_libraries(the_stripper_layout_tests PRIVATE fairy_ui)   # rack geometry of the choice faces
 add_test(NAME the_stripper_layout_tests COMMAND the_stripper_layout_tests)
 
-# User preferences file (header-only, no SDK).
+# The plug-in's own preferences file: meter times and back tab (header-only, no SDK).
 add_executable(the_stripper_preferences_tests tests/test_preferences.cpp)
 target_include_directories(the_stripper_preferences_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(the_stripper_preferences_tests PRIVATE fairy_ui)
@@ -226,6 +232,20 @@ add_executable(the_stripper_render EXCLUDE_FROM_ALL tools/render_editor.cpp ${VS
 target_include_directories(the_stripper_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_BASE}/source ${VST3_SDK_PLUGINTERFACES}/base ${VST3_SDK_PLUGINTERFACES}/vst ${VST3_SDK_PUBLIC}/source ${VST3_SDK_PUBLIC}/source/vst)
 target_link_libraries(the_stripper_render PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
 
+# The editor's preferences without a window (tests/test_editor.cpp): a real Controller as host, the views built in a container
+# as the render tool does; the common preferences (Common.prefs) and the plug-in's own file in a scratch $XDG_CONFIG_HOME, and
+# the RECALL MARKS mode of a project load (Controller::setState / getState). Linux only (the VSTGUI factory's resource path, as
+# the other plug-ins' editor tests).
+if(UNIX AND NOT APPLE)
+  add_executable(the_stripper_editor_tests tests/test_editor.cpp ${VST3_SDK_PUBLIC}/source/main/moduleinit.cpp
+    ${VST3_SDK_PUBLIC}/source/main/pluginfactory.cpp src/controller.cpp src/ui/editor.cpp src/ui/panel_view.cpp
+    src/ui/model_strip.cpp src/ui/tape_piece_view.cpp src/ui/buttons_tab.cpp src/ui/recall_marks_view.cpp)
+  target_include_directories(the_stripper_editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${VST3_SDK_PATH} ${VST3_SDK_BASE}/source
+    ${VST3_SDK_PLUGINTERFACES}/base ${VST3_SDK_PLUGINTERFACES}/vst ${VST3_SDK_PUBLIC}/source ${VST3_SDK_PUBLIC}/source/vst)
+  target_link_libraries(the_stripper_editor_tests PRIVATE sdk pluginterfaces fairy_ui fairy_ui_widgets fairy_ui_tape_fonts_preload)
+  add_test(NAME the_stripper_editor_tests COMMAND the_stripper_editor_tests)
+endif()
+
 # Model messages (header-only, fake message objects): no SDK libraries needed.
 add_executable(the_stripper_message_tests tests/test_messages.cpp)
 target_include_directories(the_stripper_message_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -259,7 +279,7 @@ if(UNIX AND NOT APPLE)
   target_compile_definitions(the_stripper_model_module_test PRIVATE
     THE_STRIPPER_MODULE="${THE_STRIPPER_MODULE_PATH}"
     NAM_DRIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/nam_drive/tests/fixtures")
-  target_link_libraries(the_stripper_model_module_test PRIVATE pluginterfaces pthread ${CMAKE_DL_LIBS})
+  target_link_libraries(the_stripper_model_module_test PRIVATE pluginterfaces fairy_ui pthread ${CMAKE_DL_LIBS})   # fairy_ui: state.h
   add_test(NAME the_stripper_model_module_test COMMAND the_stripper_model_module_test)
   set_tests_properties(the_stripper_model_module_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()

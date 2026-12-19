@@ -1,17 +1,19 @@
 // Developer tool: draws the Doggystyle editor offscreen into a PNG, no host or window needed.
 //   doggystyle_render out.png [bypass] [namoff] [meters] [clips] [wear=off|light|heavy] [seed=<N>] [tape<slot>=<text>]
 //                     [back=settings|routing|credits] [flip=<0..1>] [size=75|90|100|125] [recall] [moved]
-//                     [notes=hide|show] [model=<name>]
+//                     [notes=hide|show] [recall-mode=auto|manual] [model=<name>]
 // NAM IN is on (the plug-in starts with it off, but the images show the NAM box at work); namoff turns it off (the NAM
 // box dims). meters and clips set representative display values (the LEVEL rows, the two
 // reduction rows and both clip LEDs). model=<name> shows that NAM model name on the strip (as the processor's status would).
 // recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns SLAP, THUMP, BLEND and
-// MIX away from them, so their blue pen marks show (use after recall). notes= is the NOTES LAYER preference.
+// MIX away from them, so their blue pen marks show (use after recall). notes= is the NOTES LAYER preference and recall-mode= the
+// RECALL MARKS preference (it only changes the row of the back): both are common preferences (Common.prefs), given here on the
+// command line, never read from or written to the user's file.
 // size= picks the SIZE of the window (default 100 %): the PNG is drawn through the editor's frame zoom (1000 x 470 times
 // SIZE), as the window shows it.
 // back= draws the back of the panel on that tab instead of the front; flip=<p> draws the turn from the front to the back
 // (on the tab given by back=, SETTINGS by default) at progress p.
-// The wear level and tape font come from the options (default Light, Zeyada), never from the user's preferences file; the
+// The wear level and tape font come from the options (default Light, Zeyada), never from the user's preferences files; the
 // seed and tape texts go through the controller's decor, as an editor edit would.
 // Used to check the look of the code-drawn GUI against docs/mockups/doggystyle_rack.html on a machine without a host, and to
 // make the README images (panel.png, routing.png).
@@ -43,6 +45,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 
 // The SDK's VSTGUI init hook asks the module for its factory; there is none in this tool.
@@ -56,7 +59,8 @@ struct EditorPreview {
     int back = -1;       // tab of the back to draw (index into the tabs), -1: the front
     double flip = -1;    // >= 0: the turn from the front to the back at this progress
     int size = -1;       // -1: 100 %, else EditorSize
-    int notes = -1;      // -1: the default (show), 0 = hide, 1 = show
+    int notes = -1;        // -1: the default (show), 0 = hide, 1 = show
+    int recallMode = -1;   // -1: the default (auto), 0 = auto, 1 = manual
   };
 
   static VSTGUI::SharedPointer<VSTGUI::CBitmap> snap(VSTGUI::CView* v) {
@@ -71,14 +75,13 @@ struct EditorPreview {
   static bool render(Steinberg::Vst::EditController& ctl, const char* path, FairyTapes::Ui::WearLevel wear,
                      FairyTapes::Ui::TapeFontId font, const Options& opt) {
     Editor ed(&ctl);
-    ed.loadAppearance({});          // the defaults, never the user's file (the constructor read it for SIZE)
-    ed.wearLevel_ = wear;
-    ed.tapeFont_ = font;
-    ed.prefs_.wear = wear;   // what the SETTINGS tab shows
-    ed.prefs_.tapeFont = font == FairyTapes::Ui::TapeFontId::RockSalt        ? TapeFont::RockSalt
-                         : font == FairyTapes::Ui::TapeFontId::HomemadeApple ? TapeFont::HomemadeApple
-                                                                             : TapeFont::Zeyada;
-    if (opt.notes >= 0) ed.prefs_.notes = opt.notes == 1;
+    ed.loadAppearance({});          // SIZE: the defaults, never the user's file (the constructor read it)
+    FairyTapes::Ui::CommonPrefs common;   // the common preferences come from the command line (main() keeps the real file out of reach)
+    common.wear = wear;
+    common.tapeFont = font;
+    if (opt.notes >= 0) common.notesShown = opt.notes == 1;
+    if (opt.recallMode >= 0) common.recallMarks = FairyTapes::Ui::recallModeFromIndex(opt.recallMode);
+    ed.applyCommon(common);   // the front's wear, font and notes layer, and the options the back is built with
     ed.refreshDecor();   // seed, screws and tape texts of the controller's decor (open() does the same)
     auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
     ed.createSides(root);
@@ -137,7 +140,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "usage: %s out.png [bypass] [namoff] [meters] [clips] [wear=off|light|heavy] [seed=<N>] [tape<slot>=<text>]\n"
                  "       [back=settings|routing|credits] [flip=<0..1>] [size=75|90|100|125] [recall] [moved]\n"
-                 "       [notes=hide|show] [model=<name>]\n",
+                 "       [notes=hide|show] [recall-mode=auto|manual] [model=<name>]\n",
                  argv[0]);
     return 2;
   }
@@ -150,6 +153,9 @@ int main(int argc, char** argv) {
   if (auto* lf = VSTGUI::getPlatformFactory().asLinuxFactory()) lf->setResourcePath(grain ? DOGGYSTYLE_ASSETS : "/nonexistent/");
 #endif
 
+  // The common preferences of the picture are the command line's, not the user's: an editor made here looks at a file that does
+  // not exist (and never migrates or writes the real one).
+  FairyTapes::Ui::setCommonPrefsPathOverride(std::filesystem::path(argv[1]).parent_path() / "no-common-prefs" / "Common.prefs");
   Controller ctl;
   ctl.initialize(nullptr);
   ctl.setParamNormalized(kNamBypass, 0.0);   // NAM IN is on unless namoff says otherwise (the plug-in's default is off)
@@ -196,6 +202,7 @@ int main(int argc, char** argv) {
       Ui::EditorSize z = Ui::EditorSize::S100;
       if (FairyTapes::Ui::parseSizeLabel(a + 5, z)) opt.size = static_cast<int>(z);
     } else if (!std::strncmp(a, "notes=", 6)) opt.notes = !std::strcmp(a + 6, "hide") ? 0 : 1;
+    else if (!std::strncmp(a, "recall-mode=", 12)) opt.recallMode = !std::strcmp(a + 12, "manual") ? 1 : 0;
   }
   ctl.editDecor(decor);
   for (int i = 2; i < argc; ++i) {

@@ -211,6 +211,18 @@ std::filesystem::path userPrefsFile() {
   }
 }
 
+// The suite's common preferences file (Common.prefs); empty when the folder is unknown or the environment cannot be read.
+std::filesystem::path userCommonFile() {
+  try {
+    return FairyTapes::Ui::commonPrefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
+// The back's rows that show a common preference (RECALL MARKS apart: applyRecallRow).
+constexpr int kCommonKeys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont};
+
 bool dynamicTextInput(ParamID id) {
   return id == kMode || id == kEqAmount || id == kTone || id == kCompRatio || id == kCompDist || id == kCompHpf;
 }
@@ -227,6 +239,7 @@ Editor::Editor(Steinberg::Vst::EditController* controller)
   // writing is laid out; without them the writing falls back to the system font.
   FairyTapes::Ui::loadBundledTapeFonts();
   loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
+  loadCommon();
 }
 
 Editor::~Editor() {
@@ -286,7 +299,7 @@ bool Editor::applyWindowSize(double scale, EditorSize size) {
 
 void Editor::setSize(EditorSize size) {
   prefs_.size = size;
-  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, common_, prefs_));
   if (size != size_) applyWindowSize(scale_, size);   // refused: the window stays; the preference applies at the next open
 }
 
@@ -573,6 +586,10 @@ void Editor::onTimer() {
   if (valueEdit_ && frame && frame->getFocusView() != valueEdit_) closeValueEdit(false);
   if (tapeEdit_ && frame && frame->getFocusView() != tapeEdit_) closeTapeEdit(false);
   refreshDecor();   // only when the controller's decor revision changed
+  if (++commonTicks_ >= kCommonPollTicks) {   // about once a second: another instance or plug-in may have changed it
+    commonTicks_ = 0;
+    pollCommon();
+  }
   updateDisplays();
 }
 
@@ -726,18 +743,40 @@ void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
   prefsFile_ = file;
   prefs_ = p;
   if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
-  setWearLevel(p.wear);
-  setTapeFont(p.tapeFont);
-  setValuesFont(p.handwrittenValues);
-  applyNotesLayer();
   if (withSize) applyWindowSize(scale_, p.size);
-  if (back_) {
-    back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
-    back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
-  }
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, common_, prefs_));
 }
 
-void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
+void Editor::loadCommon() {
+  commonFile_ = userCommonFile();
+  commonWatcher_ = FairyTapes::Ui::CommonPrefsWatcher(commonFile_);
+  // The watcher looks at the file first and the migrated read comes after: a change made by another plug-in in between
+  // is in what is shown, and the timer's next poll sees the migration's own write (or any later change) and applies it.
+  // Polling after the read would take that in-between change into the watcher without ever showing it.
+  commonWatcher_.poll();
+  applyCommon(FairyTapes::Ui::loadCommonPrefsMigrated(commonFile_));   // never throws: defaults on any problem
+  commonTicks_ = 0;
+}
+
+void Editor::pollCommon() {
+  if (commonWatcher_.poll()) applyCommon(commonWatcher_.prefs());
+}
+
+void Editor::applyCommon(const FairyTapes::Ui::CommonPrefs& c) {
+  common_ = c;
+  setWearLevel(c.wear);   // each setter does nothing when the value is the one shown
+  setTapeFont(c.tapeFont);
+  setValuesFont(c.handwrittenValues);
+  applyNotesLayer();
+  if (back_)
+    for (int key : kCommonKeys) back_->setSelected(key, selectedFor(key, common_, prefs_));
+  applyRecallRow(c.recallMarks);
+}
+
+void Editor::reloadAppearanceOnOpen() {
+  loadAppearance(userPrefsFile(), false);
+  loadCommon();
+}
 
 const std::vector<WearMark>& Editor::wearMarks(uint32_t seed, WearLevel level) {
   if (!marksValid_ || seed != marksSeed_ || level != marksLevel_) {
@@ -758,7 +797,6 @@ void Editor::refreshDecor() {
   const bool textsChanged = d.tapeTexts != tapeTexts_;
   tapeTexts_ = d.tapeTexts;
   if (d.behaviour.latency != latency_) applyLatency(d.behaviour.latency);   // state recall, undo, another editor
-  if (d.behaviour.recallMode != recallMode_) applyRecallMode(d.behaviour.recallMode);
   if (!sameRecall(d.recall, recall_)) {   // a project load, MARK NOW, undo
     recall_ = d.recall;
     updateRecallMarks();
@@ -774,26 +812,20 @@ void Editor::refreshDecor() {
 }
 
 void Editor::setWearLevel(WearLevel level) {
-  prefs_.wear = level;
-  if (back_) back_->setSelected(kSetWear, selectedFor(kSetWear, prefs_));
   if (level == wearLevel_) return;
   wearLevel_ = level;
   applyWear();
 }
 
 void Editor::setTapeFont(TapeFont font) {
-  prefs_.tapeFont = font;
-  if (back_) back_->setSelected(kSetTapeFont, selectedFor(kSetTapeFont, prefs_));
   if (font == tapeFont_) return;
   tapeFont_ = font;
-  valuesFont_ = tapeFontIdOf(font);
+  valuesFont_ = font;
   for (TapeView* t : tapes_) t->setFont(valuesFont_);
   applyHandwriting();
 }
 
 void Editor::setValuesFont(bool handwritten) {
-  prefs_.handwrittenValues = handwritten;
-  if (back_) back_->setSelected(kSetValuesFont, selectedFor(kSetValuesFont, prefs_));
   if (handwritten == valuesHandwritten_) return;
   valuesHandwritten_ = handwritten;
   applyHandwriting();
@@ -979,8 +1011,7 @@ void Editor::buildBack(CViewContainer* host) {
   if (!host) return;
   Behaviour behaviour;
   behaviour.latency = latency_;
-  behaviour.recallMode = recallMode_;
-  BackContent content = backContent(prefs_, behaviour);
+  BackContent content = backContent(common_, prefs_, behaviour);
   for (auto& item : content.items) {
     if (item.kind == BackItemKind::Button) {
       if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
@@ -1005,15 +1036,12 @@ void Editor::applyLatency(LatencyMode latency) {
   latency_ = latency;
   Behaviour b;
   b.latency = latency;
-  if (back_) back_->setSelected(kSetLatency, selectedFor(kSetLatency, prefs_, b));
+  if (back_) back_->setSelected(kSetLatency, selectedFor(kSetLatency, common_, prefs_, b));
   refreshDynamicTexts();   // the BREATH tag and the LIVE text in MODE (no views yet: nothing to do)
 }
 
-void Editor::applyRecallMode(uint32_t mode) {
-  Behaviour b;
-  b.recallMode = mode;
-  recallMode_ = static_cast<uint32_t>(selectedFor(kSetRecallMode, prefs_, b));   // an unknown index reads as Auto
-  if (back_) back_->setSelected(kSetRecallMode, static_cast<int>(recallMode_));
+void Editor::applyRecallRow(FairyTapes::Ui::RecallMode mode) {
+  if (back_) back_->setSelected(kSetRecallMode, FairyTapes::Ui::recallModeIndex(mode));
 }
 
 // ---- Recall marks (shared fairy_ui/recall_marks.h; The Stripper's rules) --------------------------------------------
@@ -1043,9 +1071,9 @@ void Editor::updateRecallMarks() {
   }
 }
 
-// NOTES LAYER (a preference): the recall marks are the notes layer of Deep Throat.
+// NOTES LAYER (a common preference): the recall marks are the notes layer of Deep Throat.
 void Editor::applyNotesLayer() {
-  if (recallView_ && recallView_->isVisible() != prefs_.notes) recallView_->setVisible(prefs_.notes);
+  if (recallView_ && recallView_->isVisible() != common_.notesShown) recallView_->setVisible(common_.notesShown);
 }
 
 void Editor::applyBackWear() {
@@ -1062,34 +1090,52 @@ void Editor::startFlip(bool toBack) {
 void Editor::changeSetting(int key, int index) {
   Behaviour b;
   b.latency = latency_;
-  b.recallMode = recallMode_;
   if (applyBehaviourSetting(key, index, b)) {
-    if (b.latency == latency_ && b.recallMode == recallMode_) return;   // the same choice again: nothing to save or restart
+    if (b.latency == latency_) return;   // the same choice again: nothing to save or restart
     if (owner_) {   // saved with the project, sent to the processor; a new LATENCY: the controller asks for the restart
       Decor d = owner_->decor();
-      d.behaviour = b;
+      d.behaviour.latency = b.latency;   // the recall mode field is not the instance's to set (the user's: Common.prefs)
       owner_->editDecor(d);
       decorRevision_ = owner_->decorRevision();
     }
-    if (b.latency != latency_) applyLatency(b.latency);
-    applyRecallMode(b.recallMode);
+    applyLatency(b.latency);
     return;
   }
+  FairyTapes::Ui::CommonPrefs c = common_;
   Prefs p = prefs_;
-  if (!applySetting(key, index, p)) return;
-  if (!prefsFile_.empty()) {
-    try {
-      savePrefs(prefsFile_, p);   // a failed write is ignored: the choice still applies to this editor
-    } catch (...) {
+  if (!applySetting(key, index, c, p)) return;
+  if (key == kSetSize) {
+    if (!prefsFile_.empty()) {
+      try {
+        savePrefs(prefsFile_, p);   // a failed write is ignored: the choice still applies to this editor
+      } catch (...) {
+      }
     }
+    prefs_ = p;
+    setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
+    return;
   }
-  prefs_ = p;
-  setWearLevel(p.wear);
-  setTapeFont(p.tapeFont);
-  setValuesFont(p.handwrittenValues);
-  applyNotesLayer();
-  if (key == kSetNotes && back_) back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
-  if (key == kSetSize) setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
+  // A common preference: only the key of this row is written, over the file as it is now, so what another plug-in changed
+  // since the last poll stays. A failed write is ignored: the choice still applies to this editor. The instance decor is
+  // not touched (the project is not marked modified).
+  bool written = false;
+  try {
+    written = FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
+      Prefs ownPrefs;
+      applySetting(key, index, x, ownPrefs);
+    });
+  } catch (...) {
+  }
+  if (written) {
+    // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+    // step so the next poll does not apply it again. The read is forced (reset, then poll): a write of the same
+    // size whose date does not move (coarse timestamps, a lagging clock on a share) would look unchanged.
+    commonWatcher_.reset();
+    commonWatcher_.poll();
+    applyCommon(commonWatcher_.prefs());
+  } else {
+    applyCommon(c);
+  }
 }
 
 } // namespace FairyTapes::DeepThroat::Ui

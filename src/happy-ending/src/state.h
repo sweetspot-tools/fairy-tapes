@@ -34,7 +34,9 @@
  * and a corrupt decor give no stored marks and mode Auto; an unknown mode reads as Auto; a mark is clamped to [0,1] and a
  * non-finite one takes the loaded value of its parameter (0 in a message). The marks of a project load are set by
  * applyRecallOnLoad (processor setState and controller setComponentState, as The Stripper's controller): Auto marks the
- * values just loaded, Manual keeps them.
+ * values just loaded, Manual keeps them. Since 2026-12-18 the mode is the user's choice in the suite's Common.prefs
+ * (fairy_ui/common_prefs.h, commonRecallMode()): the mode stored in v3 is read and replaced by it at a load, and getState
+ * writes the common value, so the format and the version do not change and an older version still reads the field.
  */
 
 #pragma once
@@ -79,12 +81,12 @@ constexpr std::size_t kMaxRecallBytes = 4 + 4 + 4 + sizeof(double) * (kNumParams
 constexpr std::size_t kMaxStateBytes = stateParamBlockBytesV2(kNumParams + kMaxFutureParams) + 4 + 4 * kNumScrews + 4 +
                                        kMaxStoredTexts * (4 + kMaxStoredTextBytes) + kMaxRecallBytes;
 
-// Behaviour settings of the back saved with the instance decor (not parameters). OVERSAMPLING is a parameter
-// (kOversampling); RECALL MARKS is the recall marks' mode.
+// What the state stores of the back panel's BEHAVIOUR column that is not a parameter (OVERSAMPLING is the parameter
+// kOversampling): the recall marks' mode. It is stored only: the user's choice lives in Common.prefs
+// (FairyTapes::Ui::commonRecallMode()), written here by getState and replaced at a load.
 struct Behaviour {
   std::uint32_t recallMode = 0;   // RECALL MARKS: 0 = Auto, 1 = Manual (FairyTapes::Ui::RecallMode)
 };
-inline FairyTapes::Ui::RecallMode recallModeOf(const Behaviour& b) { return FairyTapes::Ui::recallModeFromIndex(b.recallMode); }
 
 using RecallMarks = FairyTapes::Ui::RecallMarks<static_cast<std::size_t>(kNumParams)>;
 
@@ -306,8 +308,12 @@ inline bool deserializeState(const std::uint8_t* data, std::size_t size, double*
   return true;
 }
 
-// A project load (processor setState, controller setComponentState): RECALL MARKS Auto marks the parameter values just
-// loaded, Manual keeps the marks saved with the project (none if it never had any). The Stripper's rule.
-inline void applyRecallOnLoad(const double* norm, Decor& d) { d.recall.projectLoaded(recallModeOf(d.behaviour), norm); }
+// A project load (processor setState, controller setComponentState) with the user's RECALL MARKS mode (Common.prefs,
+// FairyTapes::Ui::commonRecallMode()): the mode saved in the state is replaced by it, then Auto marks the parameter values
+// just loaded, Manual keeps the marks saved with the project (none if it never had any). The Stripper's rule.
+inline void applyRecallOnLoad(const double* norm, Decor& d, FairyTapes::Ui::RecallMode mode) {
+  d.behaviour.recallMode = static_cast<std::uint32_t>(FairyTapes::Ui::recallModeIndex(mode));
+  d.recall.projectLoaded(mode, norm);
+}
 
 } // namespace FairyTapes::HappyEnding

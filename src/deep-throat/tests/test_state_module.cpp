@@ -7,7 +7,9 @@
  *   - the processor tells its peer the decor after setState and on connect, and adopts the decor the controller sends;
  *   - the controller receives the decor through notify, generates a seed only when it has none and sends it to its peer;
  *   - LATENCY (state v3, spec 9b): the processor applies it when prepared (latency 0 in LIVE, D in MIX; a v2 state is
- *     MIX) and the controller asks the host for restartComponent(kLatencyChanged) once per change.
+ *     MIX) and the controller asks the host for restartComponent(kLatencyChanged) once per change;
+ *   - a project load takes the RECALL MARKS mode from the user's Common.prefs (a scratch $XDG_CONFIG_HOME, never the
+ *     user's), not from the state, and getState writes the user's mode.
  * Exits 77 (skipped) when the module has not been built.
  */
 
@@ -25,8 +27,14 @@
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
 #include <vector>
 #include <sys/stat.h>
 #include <dlfcn.h>
@@ -41,6 +49,7 @@ using namespace FairyTapes::DeepThroat;
 
 namespace {
 constexpr int kSkip = 77;
+std::filesystem::path g_configHome;   // the scratch $XDG_CONFIG_HOME of the module
 int g_failed = 0;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
 
@@ -267,8 +276,9 @@ void test_processor_state(Module& m) {
   comp->release();
 }
 
-// Recall marks (state v4): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
-// peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
+// Recall marks (state v4): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the mode
+// is the user's (Common.prefs), the one saved in the state is ignored and getState writes the user's; the peer (the
+// controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
 void test_processor_recall_marks(Module& m) {
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
   CHECK(comp && comp->initialize(&g_host) == kResultOk);
@@ -285,14 +295,23 @@ void test_processor_recall_marks(Module& m) {
   s.seed = 99;
   s.recall.valid = true;
   s.recall.values.fill(0.9);
-  MemStream autoState = streamOf(stateBytes(p, s));   // Auto (default)
+  s.behaviour.recallMode = 1;   // saved in MANUAL; no Common.prefs: Auto
+  MemStream autoState = streamOf(stateBytes(p, s));
   peer.got.clear();
   CHECK(comp->setState(&autoState) == kResultOk);
   Decor a = decorOf(savedBytes(comp));
-  CHECK(a.recall.valid && a.recall.values[kTone] == 0.25);
+  CHECK(a.recall.valid && a.recall.values[kTone] == 0.25 && a.behaviour.recallMode == 0);
   CHECK(!peer.got.empty() && peer.got.back().recall.valid && peer.got.back().recall.values[kTone] == 0.25);
 
-  s.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  // The user chooses MANUAL (in any plug-in): the saved marks stay, even from a state saved in AUTO. The module's cache looks
+  // at the file at most once a second.
+  std::filesystem::create_directories(g_configHome / "FairyTapes");
+  std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
+  // Must exceed the module cache's re-check interval (common_prefs_detail::cacheRecheckMillis, 1000 ms): if that
+  // interval grows, this wait has to grow with it.
+  constexpr auto kPastCacheRecheck = std::chrono::milliseconds(1100);
+  std::this_thread::sleep_for(kPastCacheRecheck);
+  s.behaviour.recallMode = 0;
   MemStream manualState = streamOf(stateBytes(p, s));
   CHECK(comp->setState(&manualState) == kResultOk);
   a = decorOf(savedBytes(comp));
@@ -520,6 +539,13 @@ int main() {
     std::printf("module not built (%s): skipped\n", DEEP_THROAT_MODULE);
     return kSkip;
   }
+  char scratch[] = "/tmp/deep_throat_state_module_XXXXXX";   // the module's preferences: never the user's
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  g_configHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   Module m;
   if (!m.open()) {
     std::fprintf(stderr, "cannot open the module\n");
@@ -531,6 +557,8 @@ int main() {
   test_controller_latency_restart(m);
   test_processor_recall_marks(m);
   m.close();
+  std::error_code ec;
+  std::filesystem::remove_all(g_configHome, ec);
   std::printf("deep_throat_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

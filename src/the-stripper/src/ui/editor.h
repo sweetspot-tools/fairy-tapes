@@ -2,6 +2,16 @@
 // Every control is bound to one parameter through the layout table (ui/layout.h). User gestures reach the
 // controller as beginEdit / performEdit / endEdit; host-side changes (automation, presets, undo) are picked up
 // by polling the controller on the UI timer, so no parameter listener can outlive the editor.
+// Preferences (spec 2026-12-18-common-prefs-design.md): WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, RECALL MARKS and the NAM
+// model folders are the user's preferences common to the suite, in Common.prefs (fairy_ui/common_prefs.h); METER HOLD,
+// METER RELEASE and the last tab of the back are The Stripper's own, in TheStripper.prefs (preferences.h). Common.prefs is
+// read when the editor is made and when it opens (loadCommon: loadCommonPrefsMigrated, so the choices of older versions, the
+// model folders included, are taken over for each key still absent from Common.prefs) and followed while the editor lives:
+// about once a second (kCommonPollTicks timer ticks) a CommonPrefsWatcher looks at the file and what another instance or
+// plug-in changed is applied (pollCommon).
+// A choice on the back writes only its own key (changeCommon: updateCommonPrefs over the file as it is now) and applies to
+// this editor even when the file cannot be written. RECALL MARKS never reaches the controller (the project is not marked
+// modified); the next project load (Controller::setState) uses the new mode.
 #pragma once
 
 #include "params.h"
@@ -10,6 +20,7 @@
 #include "ui/layout.h"
 #include "ui/tape_kit.h"
 
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/flip_view.h"
 #include "fairy_ui/model_browser.h"
 
@@ -21,6 +32,7 @@
 #include "vstgui/lib/cvstguitimer.h"
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <chrono>
@@ -46,9 +58,12 @@ class Controller;
 
 namespace FairyTapes::TheStripper::Ui {
 
-// The model folders of The Stripper live in its preferences file (modelFolders), valid for every instance.
+// The model folders live in the suite's Common.prefs (modelFolders, valid for every instance, project and plug-in): read with
+// loadCommonPrefs, saved with updateCommonPrefs over the file as it is now, so nothing else in it is lost.
 FairyTapes::Ui::ModelFolderStore modelFolderStore();
 
+struct BackActions;
+struct EditorTest;   // editor tests without a window (tests/test_editor.cpp)
 class ModelStrip;
 class RecallMarksView;
 class TapePieceView;
@@ -59,6 +74,8 @@ class Editor : public Steinberg::Vst::VSTGUIEditor,
 public:
   static constexpr int kWidth = kEditorWidth;
   static constexpr int kHeight = kEditorHeight;
+  // The timer looks at Common.prefs every this many ticks: about once a second at its 30 ms.
+  static constexpr int kCommonPollTicks = 33;
 
   explicit Editor(Controller* controller);
   ~Editor() override;
@@ -90,7 +107,13 @@ public:
 
 private:
   friend struct EditorPreview;   // tools/render_editor.cpp draws the views offscreen
+  friend struct EditorTest;
   void createViews(VSTGUI::CViewContainer* parent);
+  // The back of the panel (hidden until the panel is turned), added to `host`; its rows call backActions().
+  void createBack(VSTGUI::CViewContainer* host);
+  BackActions backActions();
+  // The views are gone (close(), or a test's container): no pointer to them is kept.
+  void forgetViews();
   void onTimer();
   // Copies controller values into the controls (all of them when `force`), then refreshes dimming and mode.
   void syncFromController(bool force);
@@ -98,13 +121,27 @@ private:
   void updateMeters();
   void updateModel();      // model strip and Drive dimming from the controller's model status
   void openBrowser();
-  void applyAppearance(const Preferences& prefs);   // wear, fonts, meter settings: live, from the back panel
+  // Wear, fonts, notes layer (common_) and meter settings (prefs_) on the views: when the editor opens, live from the back
+  // panel and when Common.prefs changes.
+  void applyAppearance();
   void updateRecallMarks();                       // current and recalled values of the knobs, for the pen marks
   void placeScrews(bool useSavedAngles);          // the four screws of the current seed, at their saved angles or the initial ones
   void screwsTurned();                            // a screw was turned: save the four angles
   void rebuildPieces();                           // the pieces of tape of the current seed, in their place in the layers
   void startFlip(bool toBack);
+  // METER HOLD, METER RELEASE, the tab of the back: The Stripper's own file only (re-read, changed, saved), then applied.
   void changePreference(const std::function<void(Preferences&)>& mutate);
+  // A common preference from the back: `mutate` sets only the field of its row. It is applied to a fresh read of Common.prefs
+  // (updateCommonPrefs), so what another plug-in changed since the last poll stays, and to this editor at once (a failed
+  // write is ignored).
+  void changeCommon(const std::function<void(FairyTapes::Ui::CommonPrefs&)>& mutate);
+  // Common.prefs at commonPrefsPath() (the per-plug-in files taken over for each key still absent there; any problem: the
+  // defaults) read and applied. The watcher starts in step with the file, so its first poll changes nothing.
+  void loadCommon();
+  // From the timer (and the tests): when the watcher saw Common.prefs change, what differs from this editor is applied.
+  void pollCommon();
+  // `c` becomes the editor's common preferences: the rows of the back follow, and the look is redrawn only when it changed.
+  void applyCommon(const FairyTapes::Ui::CommonPrefs& c);
   void editValue(const ControlSpec& spec);   // opens the text field over the printed value of a knob
   void closeValueEdit();
   void commitValue(const ControlSpec& spec, double paramNorm);   // a value typed in (same path as turning the knob)
@@ -125,7 +162,13 @@ private:
   VSTGUI::CViewContainer* front_ = nullptr;          // the front of the panel (all views of createViews), owned by the frame
   FairyTapes::Ui::BackView* backView_ = nullptr;     // the back, owned by the frame (hidden until the panel is turned)
   FairyTapes::Ui::PanelFlip flip_;                   // the turn of the panel (snapshots, FlipView, timing), shared/ui
-  Preferences prefs_;
+  Preferences prefs_;                                // The Stripper's own preferences (meters, back tab)
+  // The common preferences, as loaded, followed and changed on the back; commonFile_ is Common.prefs (empty when the folder is
+  // not known: the choices apply to this editor only).
+  std::filesystem::path commonFile_;
+  FairyTapes::Ui::CommonPrefs common_;
+  FairyTapes::Ui::CommonPrefsWatcher commonWatcher_{std::filesystem::path()};   // follows commonFile_ (made by loadCommon)
+  int commonTicks_ = 0;                              // timer ticks since the last look at commonFile_
   FairyTapes::Ui::WearView* wearView_ = nullptr;     // owned by front_
   FairyTapes::Ui::SilkscreenView* silk_ = nullptr;   // owned by the frame
   bool tapeValues_ = false;                // the values under the knobs are handwritten (preference)

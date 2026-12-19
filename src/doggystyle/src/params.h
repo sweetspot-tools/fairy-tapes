@@ -83,6 +83,15 @@ constexpr double kDefaultNamBypass = 1.0;
 constexpr double kDefaultNamDrive = 0.3;
 constexpr double kDefaultOutput = 0.5;         // 0 dB
 
+// NAM is bypassed for now and cannot be switched on (owner decision, 2026-12-19). The code stays compiled and the parameter
+// stays (NAM Bypass, default 1.0, state format unchanged), but while this is false the chain never runs the NAM stage, the
+// processor loads no model, the IN button and the model strip ignore clicks and FOLDERS... on the back is disabled.
+// Turning NAM back on is this one line (and the tests gated on it).
+inline constexpr bool kNamEnabled = false;
+
+// Whether the NAM stage runs for a NAM Bypass value: never while NAM is unavailable, whatever the parameter or the state says.
+constexpr bool namStageOn(double namBypassNorm) { return kNamEnabled && namBypassNorm < 0.5; }
+
 inline void fillDefaultParams(double* p) {
   p[kBypass] = kDefaultBypass;
   p[kInput] = kDefaultInput;

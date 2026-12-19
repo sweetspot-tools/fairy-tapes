@@ -27,7 +27,7 @@ default attack and release. Other time settings change how much gets through, an
 
 **From the panel.** Click the paper-tape strip in the NAM box: the model browser opens over the panel, with the folders
 you added (**FOLDERS...** on the back, under SETTINGS, NAM MODELS, adds, removes and lists them; they are kept for you in
-`Doggystyle.prefs`, not in the project). Pick a `.nam` file and press LOAD, then turn the **IN** button of the NAM box
+the suite's `Common.prefs`, not in the project). Pick a `.nam` file and press LOAD, then turn the **IN** button of the NAM box
 on. The strip shows the model name; `Loading...` while it loads; `No model`; or the error (for example a file that is not
 a NAM model). With an error or no model the NAM stage passes the signal through. The model path is saved with the
 project.

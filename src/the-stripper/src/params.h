@@ -134,6 +134,16 @@ constexpr Steinberg::Vst::ParamValue kDefaultDriveAmount = 0.0;   // unity (colo
 constexpr Steinberg::Vst::ParamValue kDefaultLimiterPound = 0.5;
 constexpr Steinberg::Vst::ParamValue kDefaultGateThreshold = 0.0;
 constexpr Steinberg::Vst::ParamValue kDefaultDriveNamOn = 1.0;   // NAM on, as before the switch existed
+
+// NAM is bypassed for now and cannot be switched on (owner decision, 2026-12-19). The code stays compiled and the parameter
+// stays (Drive NAM, default 1.0, state format unchanged), but while this is false the Drive never runs the NAM stage, the
+// processor loads no model, the NAM switch and the model strip ignore clicks and MODEL FOLDERS > MANAGE... is disabled.
+// Turning NAM back on is this one line (and the tests gated on it).
+inline constexpr bool kNamEnabled = false;
+
+// Whether the Drive's NAM stage runs for a Drive NAM value: never while NAM is unavailable, whatever the parameter or the
+// state says.
+constexpr bool namStageOn(double driveNamOnNorm) { return kNamEnabled && driveNamOnNorm >= 0.5; }
 constexpr Steinberg::Vst::ParamValue kDefaultDriveTapeOn = 1.0;      // TAPE on for a new instance (states saved before v12 load it off)
 constexpr Steinberg::Vst::ParamValue kDefaultDriveTapeAmount = 0.0;  // tape colour only, no slam
 

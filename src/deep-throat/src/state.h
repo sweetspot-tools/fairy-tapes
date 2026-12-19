@@ -16,7 +16,9 @@
  * on the audio thread, and saves it with the next getState) and the behaviour gets MIX (the latency they were saved with).
  * v1 to v3 have no stored marks and mode Auto. The marks of a project load are set by applyRecallOnLoad (processor
  * setState and controller setComponentState, as The Stripper's controller): Auto marks the values just loaded, Manual
- * keeps them.
+ * keeps them. Since 2026-12-18 the mode is the user's choice in the suite's Common.prefs (fairy_ui/common_prefs.h,
+ * commonRecallMode()): the mode stored in v4 is read and replaced by it at a load, and getState writes the common value, so
+ * the format and the version do not change and an older version still reads the field.
  * Everything read is sanitized: parameters clamped to [0,1] (a non-finite parameter refuses the whole state);
  * non-finite angles become 0 and the others wrap to [0,360); tape texts keep printable ASCII only, trimmed, at most
  * kMaxTapeChars each and kMaxTapeTexts in all (one per tape slot); an unknown latency index becomes MIX; an unknown recall
@@ -61,7 +63,8 @@ constexpr size_t kMaxStateBytes =
 // parameters, never automated. LATENCY (spec 9b) is applied by the processor when the host prepares it.
 struct Behaviour {
   LatencyMode latency = LatencyMode::Mix;
-  uint32_t recallMode = 0;   // RECALL MARKS: 0 = Auto, 1 = Manual (FairyTapes::Ui::RecallMode; state v4)
+  uint32_t recallMode = 0;   // RECALL MARKS: 0 = Auto, 1 = Manual (FairyTapes::Ui::RecallMode; state v4); stored only: the
+                             // user's choice lives in Common.prefs
 };
 
 inline LatencyMode latencyFromIndex(uint32_t index) {
@@ -273,8 +276,12 @@ inline bool deserializeState(const uint8_t* data, size_t size, double* values, D
   return true;
 }
 
-// A project load (processor setState, controller setComponentState): RECALL MARKS Auto marks the parameter values just
-// loaded, Manual keeps the marks saved with the project (none if it never had any). The Stripper's rule.
-inline void applyRecallOnLoad(const double* values, Decor& d) { d.recall.projectLoaded(recallModeOf(d.behaviour), values); }
+// A project load (processor setState, controller setComponentState) with the user's RECALL MARKS mode (Common.prefs,
+// FairyTapes::Ui::commonRecallMode()): the mode saved in the state is replaced by it, then Auto marks the parameter values
+// just loaded, Manual keeps the marks saved with the project (none if it never had any). The Stripper's rule.
+inline void applyRecallOnLoad(const double* values, Decor& d, FairyTapes::Ui::RecallMode mode) {
+  d.behaviour.recallMode = static_cast<uint32_t>(FairyTapes::Ui::recallModeIndex(mode));
+  d.recall.projectLoaded(mode, values);
+}
 
 } // namespace FairyTapes::DeepThroat

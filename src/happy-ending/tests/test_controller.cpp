@@ -16,9 +16,13 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstmessage.h"
+#include "fairy_ui/common_prefs.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -30,6 +34,15 @@ namespace {
 
 int g_failed = 0;
 int g_passed = 0;
+std::filesystem::path g_scratch;   // the scratch folder of this run: Common.prefs never comes from the user's own folder
+
+// Makes commonPrefsPath() return `file` for the life of the guard.
+struct PathOverride {
+  explicit PathOverride(const std::filesystem::path& file) { FairyTapes::Ui::setCommonPrefsPathOverride(file); }
+  ~PathOverride() { FairyTapes::Ui::setCommonPrefsPathOverride(g_scratch / "none" / "Common.prefs"); }
+  PathOverride(const PathOverride&) = delete;
+  PathOverride& operator=(const PathOverride&) = delete;
+};
 
 #define ASSERT_TRUE(expr) do { \
   if (!(expr)) { \
@@ -556,6 +569,44 @@ void testComponentStateAdoptsTheDecor() {
   ASSERT_TRUE(g.c.decor().seed != 0);
 }
 
+// A project load takes the RECALL MARKS mode from the user's Common.prefs and replaces the mode saved in the state with it:
+// Auto marks the values just loaded, Manual keeps the saved marks. The path override stands for the user's folder.
+void testComponentStateTakesTheMarksModeFromCommonPrefs() {
+  namespace fs = std::filesystem;
+  using FairyTapes::Ui::RecallMode;
+  const fs::path file = g_scratch / "marks_mode" / "FairyTapes" / "Common.prefs";
+  fs::create_directories(file.parent_path());
+  PathOverride guard(file);   // restored when the test ends, a failed ASSERT included
+  double norm[kNumParams];
+  loadDefaults(norm);
+  norm[kTilt] = 0.2;
+  Decor saved;
+  saved.seed = 5;
+  saved.recall.valid = true;
+  saved.recall.values.fill(0.7);
+  for (int mode = 0; mode < 2; ++mode) {
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << (mode == 1 ? "recallMarks=Manual\n" : "recallMarks=Auto\n");
+    FairyTapes::Ui::invalidateCommonPrefsCache();
+    saved.behaviour.recallMode = 1u - static_cast<std::uint32_t>(mode);   // the state says the other mode
+    Fixture f;
+    VecStream s;
+    serializeState(norm, saved, s.data);
+    ASSERT_TRUE(f.c.setComponentState(&s) == Steinberg::kResultOk);
+    const Decor d = f.c.decor();
+    ASSERT_TRUE(d.recall.valid && d.behaviour.recallMode == static_cast<std::uint32_t>(mode));
+    ASSERT_TRUE(d.recall.values[kTilt] == (mode == 0 ? 0.2 : 0.7));
+  }
+  // no file: Auto
+  fs::remove(file);
+  FairyTapes::Ui::invalidateCommonPrefsCache();
+  saved.behaviour.recallMode = 1;
+  Fixture g;
+  VecStream s;
+  serializeState(norm, saved, s.data);
+  ASSERT_TRUE(g.c.setComponentState(&s) == Steinberg::kResultOk);
+  ASSERT_TRUE(g.c.decor().recall.values[kTilt] == 0.2 && g.c.decor().behaviour.recallMode == 0);
+}
+
 // The texts under the editor's controls (ui/value_text.h) are the host's: same string for every parameter, every step and
 // both HI PASS scales, and the same position for every typed text.
 void test_value_text_matches_controller() {
@@ -591,6 +642,11 @@ void test_value_text_matches_controller() {
 } // namespace
 
 int main() {
+  // The state loads below read the user's RECALL MARKS mode: a scratch folder (no file in it: Auto), never the user's own.
+  std::error_code ec;
+  g_scratch = std::filesystem::temp_directory_path(ec) / ("happy_ending_controller_test_" + std::to_string(std::random_device{}()));
+  std::filesystem::create_directories(g_scratch, ec);
+  FairyTapes::Ui::setCommonPrefsPathOverride(g_scratch / "none" / "Common.prefs");
   RUN_TEST(testParameterStrings);
   RUN_TEST(testLimitReleaseShowsTheStyleMilliseconds);
   RUN_TEST(testHiPassFrequencyFollowsItsMsPosition);
@@ -608,6 +664,9 @@ int main() {
   RUN_TEST(testEditDecorKeepsSanitisesAndBumpsRevision);
   RUN_TEST(testEditDecorSendsOneMessageAndSetsDirty);
   RUN_TEST(testComponentStateAdoptsTheDecor);
+  RUN_TEST(testComponentStateTakesTheMarksModeFromCommonPrefs);
+  FairyTapes::Ui::setCommonPrefsPathOverride({});
+  std::filesystem::remove_all(g_scratch, ec);
   std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
   return g_failed ? 1 : 0;
 }

@@ -24,12 +24,6 @@ int g_failed = 0, g_passed = 0;
 
 const TapeFontId kFonts[] = {TapeFontId::Zeyada, TapeFontId::RockSalt, TapeFontId::HomemadeApple};
 
-void test_font_preference_maps_to_the_shared_font() {
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::Zeyada) == TapeFontId::Zeyada);
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::RockSalt) == TapeFontId::RockSalt);
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::HomemadeApple) == TapeFontId::HomemadeApple);
-}
-
 void test_text_of_a_slot() {
   Decor d;
   ASSERT_TRUE(tapeTextFor(d, 0).empty());          // never written: blank paper
@@ -96,7 +90,6 @@ void test_ink_never_leaves_the_tape() {
 }  // namespace
 
 int main() {
-  RUN_TEST(test_font_preference_maps_to_the_shared_font);
   RUN_TEST(test_text_of_a_slot);
   RUN_TEST(test_writing_on_a_slot);
   RUN_TEST(test_look_is_seeded_per_slot);

@@ -4,7 +4,9 @@
  * hostclasses: IHostApplication + IMessage) and a fake peer that records the decor messages:
  *   - a fresh processor, a v1 state and a v2 state with seed 0 all end with a non-zero seed, kept by getState;
  *   - the processor tells its peer the decor after setState and on connect, and adopts the decor the controller sends;
- *   - the controller, given a state without a seed, generates one only when it has none and sends it to its peer.
+ *   - the controller, given a state without a seed, generates one only when it has none and sends it to its peer;
+ *   - a project load takes the RECALL MARKS mode from the user's Common.prefs (a scratch $XDG_CONFIG_HOME, never the
+ *     user's), not from the state.
  * Exits 77 (skipped) when the module has not been built.
  */
 
@@ -22,8 +24,14 @@
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
 #include <vector>
 #include <sys/stat.h>
 #include <dlfcn.h>
@@ -38,6 +46,7 @@ using namespace FairyTapes::PillowTalk;
 
 namespace {
 constexpr int kSkip = 77;
+std::filesystem::path g_configHome;   // the scratch $XDG_CONFIG_HOME of the module
 int g_failed = 0;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
 
@@ -238,7 +247,8 @@ void test_processor_seed_and_state(Module& m) {
 }
 
 // Recall marks (state v4): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
-// peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
+// mode is the user's (Common.prefs), the one saved in the state is ignored and getState writes the user's; the peer (the
+// controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
 void test_processor_recall_marks(Module& m) {
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
   CHECK(comp && comp->initialize(&g_host) == kResultOk);
@@ -255,15 +265,24 @@ void test_processor_recall_marks(Module& m) {
   s.decor.recall.valid = true;
   s.decor.recall.values.fill(0.9);
   std::vector<uint8_t> bytes;
-  serializeState(s, bytes);   // Auto (default)
+  s.decor.behaviour.recallMode = 1;   // saved in MANUAL; no Common.prefs: Auto
+  serializeState(s, bytes);
   MemStream autoState = streamOf(bytes);
   peer.got.clear();
   CHECK(comp->setState(&autoState) == kResultOk);
   PluginState a = readBack(comp);
-  CHECK(a.decor.recall.valid && a.decor.recall.values[kMix] == 0.25);
+  CHECK(a.decor.recall.valid && a.decor.recall.values[kMix] == 0.25 && a.decor.behaviour.recallMode == 0);
   CHECK(!peer.got.empty() && peer.got.back().recall.valid && peer.got.back().recall.values[kMix] == 0.25);
 
-  s.decor.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  // The user chooses MANUAL (in any plug-in): the saved marks stay, even from a state saved in AUTO. The module's cache
+  // looks at the file at most once a second.
+  std::filesystem::create_directories(g_configHome / "FairyTapes");
+  std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
+  // Must exceed the module cache's re-check interval (common_prefs_detail::cacheRecheckMillis, 1000 ms): if that
+  // interval grows, this wait has to grow with it.
+  constexpr auto kPastCacheRecheck = std::chrono::milliseconds(1100);
+  std::this_thread::sleep_for(kPastCacheRecheck);
+  s.decor.behaviour.recallMode = 0;
   serializeState(s, bytes);
   MemStream manualState = streamOf(bytes);
   CHECK(comp->setState(&manualState) == kResultOk);
@@ -358,6 +377,13 @@ int main() {
     std::printf("module not built (%s): skipped\n", PILLOW_TALK_MODULE);
     return kSkip;
   }
+  char scratch[] = "/tmp/pillow_talk_state_module_XXXXXX";   // the module's preferences: never the user's
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  g_configHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   Module m;
   if (!m.open()) {
     std::fprintf(stderr, "cannot open the module\n");
@@ -367,6 +393,8 @@ int main() {
   test_controller_seed(m);
   test_processor_recall_marks(m);
   m.close();
+  std::error_code ec;
+  std::filesystem::remove_all(g_configHome, ec);
   std::printf("pillow_talk_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

@@ -5,11 +5,17 @@
 // beginEdit / performEdit / endEdit; host-side changes (automation, presets, undo) arrive as Parameter dependents and are
 // applied on the UI timer, which also reads the processor's display parameters (peaks, clip flags).
 // Wear: the seed comes from the instance decor (Controller::decor, saved in the state), the level from the user
-// preferences (ui/prefs.h, read when the editor opens; any problem -> defaults). The panel marks and the control wear
-// (caps and faces, fairy_ui/control_wear.h) are regenerated only when one of the two changes (the timer polls
-// Controller::decorRevision); setWearLevel changes the level live (the SETTINGS tab of Task 8b calls it).
+// preferences common to the suite (Common.prefs, fairy_ui/common_prefs.h, read when the editor is made and opens; any
+// problem -> defaults). The panel marks and the control wear (caps and faces, fairy_ui/control_wear.h) are regenerated only
+// when one of the two changes (the timer polls Controller::decorRevision); setWearLevel changes the level live.
+// Common preferences (spec 2026-12-18-common-prefs-design.md): wear, notes layer, tape font, values font and RECALL MARKS
+// are read from Common.prefs (loadCommon: loadCommonPrefsMigrated, so the choices of older versions are taken over for
+// each key still absent from Common.prefs) and followed while the editor lives: about once a second (kCommonPollTicks
+// timer ticks) a CommonPrefsWatcher looks at the file and what another instance or plug-in changed is applied (pollCommon).
+// A choice on the back writes only its own
+// key (updateCommonPrefs) and applies to this editor even when the file cannot be written.
 // Paper tapes (between the wear and the screws): placed by layoutFromSeed (ui/decor.h) for the seed and the Wear level,
-// written in the tape font of the preferences; a click opens a text field (at most 14 characters, Enter or leaving the
+// written in the tape font of the common preferences; a click opens a text field (at most 14 characters, Enter or leaving the
 // field confirms, Escape cancels) and the text goes to the instance decor (Controller::editDecor).
 // Corner screws (over the wear and the tapes, below the controls): look from the seed (ui/screw_angles.h, the same as the
 // other plug-ins'), the missing one shows only its hole; dragging turns a screw and the end of the drag stores the
@@ -17,13 +23,15 @@
 // The back of the panel (SETTINGS, DEVICES, ROUTING, CREDITS; shared FairyTapes::Ui::BackView, contents from ui/back_settings.h)
 // sits beside the front in the frame. "BACK ->" at the right of the header turns the panel (FairyTapes::Ui::PanelFlip, about
 // 0.8 s), "<- BACK" turns it again; only the side that is shown takes clicks. The back has its own wear (the seed with another
-// salt, the same level) and the four corner screws (turning one turns it on both sides). WEAR and TAPE FONT of SETTINGS are
-// stored in the user preferences (ui/prefs.h) and applied live; the last tab is remembered while the editor is open.
+// salt, the same level) and the four corner screws (turning one turns it on both sides). The appearance rows of SETTINGS and
+// RECALL MARKS are stored in the common preferences and applied live, SIZE in this plug-in's own (ui/prefs.h); the last tab
+// is remembered while the editor is open.
 // Recall marks (shared FairyTapes::Ui::RecallMarksView, over the wear and below the tapes, screws and controls; mandatory
 // for every plug-in, DESIGN_SYSTEM.md 2026-12-04; model: Pillow Talk's editor): a blue pen mark on the scale of every knob
 // that moved by 2 % or more from the value it had at the project load (RECALL MARKS AUTO) or at the last MARK NOW (back,
 // BEHAVIOUR); the marks live in the instance decor (Controller::decor, state v3), MARK NOW stores the current values there
-// (Controller::editDecor). Knobs only. NOTES LAYER (APPEARANCE, a preference) shows or hides them. Alt/Ctrl + double click
+// (Controller::editDecor). Knobs only. NOTES LAYER (APPEARANCE, a common preference) shows or hides them; RECALL MARKS is a
+// common preference too (the mode the processor and the controller use at the next project load, never the instance's). Alt/Ctrl + double click
 // on a knob returns it to its mark while the mark shows (AnalogKnob::altDoubleClickTarget), else the plain double click
 // gives the default.
 // Window: 1000 x 470 logical px times the host's content scale factor (IPlugViewContentScaleSupport) times the SIZE of
@@ -31,7 +39,7 @@
 // view is made; the frame is zoomed by the same factor, so the views keep their logical coordinates. checkSizeConstraint
 // accepts only that size. A new host factor, or a new SIZE chosen on the back, while the views are shown asks the host for
 // the new window (IPlugFrame::resizeView); if the host refuses, the window keeps its size and zoom (SIZE: the choice is
-// still saved and applies the next time the editor is made). open() reads the other preferences again, never SIZE.
+// still saved and applies the next time the editor is made). open() reads the common preferences again, never SIZE.
 // Model: Deep Throat's and Happy Ending's editors.
 #pragma once
 
@@ -41,6 +49,7 @@
 #include "ui/layout.h"
 #include "ui/prefs.h"
 
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/flip_view.h"
 #include "fairy_ui/skin.h"
 #include "fairy_ui/tape_font.h"
@@ -97,6 +106,8 @@ public:
   // Wear used when the controller is not Hotline's (cannot happen in the plug-in) or before open().
   static constexpr uint32_t kFallbackWearSeed = FairyTapes::Ui::kDefaultWearSeed;
   static constexpr int kNumScrewViews = 4;   // one per kScrewPos (checked against the state in editor.cpp)
+  // The timer looks at Common.prefs every this many ticks: about once a second at its 30 ms.
+  static constexpr int kCommonPollTicks = 33;
 
   explicit Editor(Steinberg::Vst::EditController* controller);
   ~Editor() override;
@@ -177,22 +188,29 @@ private:
   // The back of the panel, hidden, in `host` (the frame; the render tool passes its own container).
   void buildBack(VSTGUI::CViewContainer* host);
   void startFlip(bool toBack);
-  // A choice on the back: stored in the user preferences (APPEARANCE) or the instance behaviour (BEHAVIOUR) and applied.
+  // A choice on the back: stored in the common preferences (wear, notes layer, fonts, RECALL MARKS: only the key of its row)
+  // or in this plug-in's own (SIZE), and applied.
   void changeSetting(int key, int index);
-  // The behaviour settings of the decor on the back (a state, undo, another editor).
-  void applyBehaviour(const Behaviour& b);
   // Recall marks: MARK NOW (the current values into the instance decor), the pen marks of every knob, NOTES LAYER.
   void markRecallNow();
   void updateRecallMarks();
   void applyNotesLayer();
   double currentNorm(Steinberg::Vst::ParamID id) const;
   void applyBackWear();
-  // Reads the preferences in `file` (any problem: the defaults) and applies them; with `withSize` also SIZE (the window).
-  // The constructor passes prefsPath() with SIZE; open() reads the rest again (reloadAppearanceOnOpen). Choices made on
-  // the back are written to `file`.
+  // Reads this plug-in's preferences in `file` (any problem: the defaults); with `withSize` applies SIZE (the window).
+  // The constructor passes prefsPath() with SIZE; open() reads it again without (reloadAppearanceOnOpen). SIZE chosen on
+  // the back is written to `file`.
   void loadAppearance(const std::filesystem::path& file, bool withSize = true);
-  // The preferences again when the view opens: Wear and the fonts may have changed in another instance since this editor
-  // was made; SIZE is not read again (the host was told the window size, it changes only from the back).
+  // The common preferences (Common.prefs at commonPrefsPath(); the per-plug-in files taken over for each key still absent
+  // there; any problem: the defaults) read and applied: wear, tape font, values font, notes layer and the rows of the back.
+  // The watcher starts in step with the file, so its first poll changes nothing.
+  void loadCommon();
+  // From the timer (and the tests): when the watcher saw Common.prefs change, what differs from this editor is applied.
+  void pollCommon();
+  // `c` becomes the editor's common preferences; only what differs is applied (no redraw for an unchanged value).
+  void applyCommon(const FairyTapes::Ui::CommonPrefs& c);
+  // The preferences again when the view opens: the common ones may have changed since this editor was made; SIZE is not
+  // read again (the host was told the window size, it changes only from the back).
   void reloadAppearanceOnOpen();
   // The window for a host factor and a SIZE: the reported size (setRect), the frame's zoom and, while the views are
   // shown, a request to the host (IPlugFrame::resizeView). The host may refuse: then everything stays as it was and false
@@ -205,14 +223,17 @@ private:
 
   double scale_ = 1.0;  // sanitized content scale factor
   EditorSize size_ = EditorSize::S100;   // the SIZE the window has (prefs_.size may be ahead of it when the host refused)
-  std::filesystem::path prefsFile_;      // where the preferences were read and the back's choices are written
+  std::filesystem::path prefsFile_;      // where this plug-in's preferences were read and SIZE is written
+  std::filesystem::path commonFile_;     // Common.prefs (empty when the folder is not known)
+  FairyTapes::Ui::CommonPrefs common_;   // the common preferences, as loaded, followed and changed on the back
+  FairyTapes::Ui::CommonPrefsWatcher commonWatcher_{std::filesystem::path()};   // follows commonFile_ (made by loadCommon)
+  int commonTicks_ = 0;                  // timer ticks since the last look at commonFile_
   FairyTapes::Ui::Skin skin_;
   std::array<FairyTapes::Ui::NormalizedControl*, kNumParams> controls_{};  // views are owned by the frame
   FairyTapes::Ui::SilkscreenView* silk_ = nullptr;
   FairyTapes::Ui::WearView* wear_ = nullptr;
   FairyTapes::Ui::RecallMarksView* recallView_ = nullptr;   // the pen marks, owned by the front
   RecallMarks recall_;                                       // the decor's recall marks, as last seen
-  Behaviour behaviour_;                                      // the decor's behaviour settings, as last seen
   VSTGUI::CViewContainer* root_ = nullptr;   // the container the views were created in (the front)
   VSTGUI::CViewContainer* front_ = nullptr;  // the front side, owned by the frame
   FairyTapes::Ui::BackView* back_ = nullptr; // the back side, owned by the frame (hidden until the panel is turned)
@@ -228,7 +249,7 @@ private:
   std::array<FairyTapes::Ui::ClipLed*, kClipCount> clips_{};
   ModuleState state_{};
 
-  Prefs prefs_;   // the user preferences, as loaded and changed on the back
+  Prefs prefs_;   // this plug-in's preferences (SIZE), as loaded and changed on the back
   FairyTapes::Ui::TapeFontId tapeFont_ = FairyTapes::Ui::TapeFontId::Zeyada;
   bool handwrittenValues_ = true;
   std::vector<FairyTapes::Ui::WearMark> marks_;

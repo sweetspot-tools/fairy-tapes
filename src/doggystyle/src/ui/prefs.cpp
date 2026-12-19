@@ -3,7 +3,6 @@
 
 #include "fairy_ui/user_dirs.h"
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -31,22 +30,12 @@ std::string trim(const std::string& s) {
   return s.substr(a, b - a);
 }
 
-const char* name(WearLevel v) { return v == WearLevel::Off ? "Off" : v == WearLevel::Heavy ? "Heavy" : "Light"; }
-const char* name(TapeFont v) {
-  return v == TapeFont::RockSalt ? "RockSalt" : v == TapeFont::HomemadeApple ? "HomemadeApple" : "Zeyada";
-}
-
 #if !defined(_WIN32)
 std::string env(const char* key) {
   const char* v = std::getenv(key);
   return v ? std::string(v) : std::string();
 }
 #endif
-
-// A folder line the preferences accept: not empty, at most kMaxFolderBytes, no line break and no byte 0.
-bool usableFolder(const std::string& f) {
-  return !f.empty() && f.size() <= kMaxFolderBytes && f.find_first_of(std::string("\n\r\0", 3)) == std::string::npos;
-}
 
 // The temporary file of one save, next to the target: "<file>.<process>.<count>.<random>.tmp", so two saves (two editors,
 // two hosts of the same user) never write the same temporary file and a leftover one never blocks a save.
@@ -79,30 +68,9 @@ Prefs parsePrefs(const std::string& text) {
     const auto eq = line.find('=');
     if (eq == std::string::npos || eq == 0) continue;
     const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
-    if (key == "wear") {
-      if (value == "Off") p.wear = WearLevel::Off;
-      else if (value == "Light") p.wear = WearLevel::Light;
-      else if (value == "Heavy") p.wear = WearLevel::Heavy;
-    } else if (key == "notes") {
-      if (value == "Show") p.notes = true;
-      else if (value == "Hide") p.notes = false;
-    } else if (key == "tapeFont") {
-      if (value == "Zeyada") p.tapeFont = TapeFont::Zeyada;
-      else if (value == "RockSalt") p.tapeFont = TapeFont::RockSalt;
-      else if (value == "HomemadeApple") p.tapeFont = TapeFont::HomemadeApple;
-    } else if (key == "valuesFont") {
-      if (value == "Tape") p.handwrittenValues = true;
-      else if (value == "Standard") p.handwrittenValues = false;
-    } else if (key == "size") {
+    if (key == "size") {   // the keys of older versions (wear, notes, tapeFont, valuesFont, modelFolders) are ignored
       EditorSize z = EditorSize::S100;
       if (FairyTapes::Ui::parseSizeLabel(value, z)) p.size = z;
-    } else if (key == "modelFolders") {
-      if (value == "set") p.modelFoldersConfigured = true;
-    } else if (key == "modelFolder") {
-      // A folder already listed is not listed again (the first line gives the order).
-      if (usableFolder(value) && p.modelFolders.size() < kMaxModelFolders &&
-          std::find(p.modelFolders.begin(), p.modelFolders.end(), value) == p.modelFolders.end())
-        p.modelFolders.push_back(value);
     }
   }
   return p;
@@ -111,20 +79,7 @@ Prefs parsePrefs(const std::string& text) {
 std::string serializePrefs(const Prefs& p) {
   std::ostringstream out;
   out << "# Fairy Tapes - Doggystyle user preferences (safe to delete: defaults are used)\n";
-  out << "wear=" << name(p.wear) << "\n";
-  out << "notes=" << (p.notes ? "Show" : "Hide") << "\n";
-  out << "tapeFont=" << name(p.tapeFont) << "\n";
-  out << "valuesFont=" << (p.handwrittenValues ? "Tape" : "Standard") << "\n";
   out << "size=" << FairyTapes::Ui::sizeKey(p.size) << "\n";
-  if (p.modelFoldersConfigured) {
-    out << "modelFolders=set\n";
-    std::vector<std::string> written;
-    for (const auto& f : p.modelFolders)
-      if (usableFolder(f) && written.size() < kMaxModelFolders && std::find(written.begin(), written.end(), f) == written.end()) {
-        written.push_back(f);
-        out << "modelFolder=" << f << "\n";
-      }
-  }
   return out.str();
 }
 
