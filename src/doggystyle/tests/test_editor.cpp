@@ -542,7 +542,7 @@ void test_slap_ratio_faces_follow_steps() {
 // NAM is available (kNamEnabled): otherwise test_nam_in_is_inert.
 void test_nam_in_is_inverse_of_nam_bypass() {
   if constexpr (!kNamEnabled) {
-    std::fprintf(stderr, "  NAM unavailable (kNamEnabled false): the inverse button is covered by test_nam_in_is_inert\n");
+    std::printf("  SKIP test_nam_in_is_inverse_of_nam_bypass: only with NAM available (kNamEnabled false); see test_nam_in_is_inert\n");
     return;
   }
   resetAll();
@@ -574,7 +574,10 @@ void test_nam_in_is_inverse_of_nam_bypass() {
 // default, a host change, a project saved with NAM on), it takes no mouse, and a click that still reaches it sends nothing
 // and leaves the parameter alone. The NAM box (Drive, the model strip, its tag) stays dimmed.
 void test_nam_in_is_inert() {
-  if constexpr (kNamEnabled) return;
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_nam_in_is_inert: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
   resetAll();
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
@@ -860,6 +863,8 @@ void test_model_strip_states() {
     ASSERT_TRUE(foldersItem.onPress);
     foldersItem.onPress();
     ASSERT_TRUE(EditorTest::browser(ed) != nullptr && frame->isChild(EditorTest::browser(ed)));
+  } else {
+    std::printf("  SKIP test_model_strip_states, FOLDERS... opens the browser: only with NAM available (kNamEnabled false)\n");
   }
   EditorTest::destroy(ed, root);
   ASSERT_TRUE(EditorTest::browser(ed) == nullptr);

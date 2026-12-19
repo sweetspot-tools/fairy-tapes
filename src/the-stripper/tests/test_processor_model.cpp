@@ -337,7 +337,10 @@ void test_nam_keeps_the_channels_apart() {
 // delay it by 3 samples), and getState keeps what the project saved (the switch and the path).
 void test_nam_unavailable_passes_the_signal() {
   using namespace FairyTapes::TheStripper;
-  if constexpr (kNamEnabled) return;
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_nam_unavailable_passes_the_signal: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
   Plugin p; CHECK(p.open());
   PluginState st; fillDefaultParams(st.params);
   for (auto id : {kBypassLPHP, kBypassEQ, kBypassCompression, kBypassLimiter, kBypassGate}) st.params[id] = 1.0;
@@ -456,12 +459,13 @@ int main() {
   } else {
     // NAM unavailable (kNamEnabled, params.h): these load a model and come back with the constant. Model loading itself stays
     // covered by the shared NamDrive tests (nam_drive_tests).
-    std::printf("NAM unavailable: model-load tests skipped (load, missing file, saved and restored, channels apart)\n");
+    std::printf("  SKIP test_load_message_loads_and_reports_status, test_missing_file_reports_failed_and_empty_path_unloads, "
+                "test_model_path_is_saved_and_restored, test_nam_keeps_the_channels_apart: only with NAM available (kNamEnabled false)\n");
   }
   test_controller_state_keeps_seed_and_tape();
   test_controller_gate_threshold_text();
   if constexpr (FairyTapes::TheStripper::kNamEnabled) test_nam_keeps_the_channels_apart();
-  else test_nam_unavailable_passes_the_signal();
+  test_nam_unavailable_passes_the_signal();   // prints its own skip line while NAM is available
   test_model_path_vs_get_state();
   std::error_code ec;
   std::filesystem::remove_all(g_configHome, ec);

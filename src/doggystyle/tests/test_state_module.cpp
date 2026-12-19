@@ -389,7 +389,10 @@ void test_controller_seed(Module& m) {
 // with NAM on and a model, or a "LoadModel" message, never starts a load (no NAM worker, every status says "no model"); the
 // project keeps what it saved (the switch and the path come back from getState, the state format is unchanged).
 void test_processor_nam_stays_off(Module& m) {
-  if constexpr (kNamEnabled) return;
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_processor_nam_stays_off: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
   CHECK(comp && comp->initialize(&g_host) == kResultOk);
   if (!comp) return;

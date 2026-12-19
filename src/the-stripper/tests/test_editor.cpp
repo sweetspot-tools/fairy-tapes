@@ -610,7 +610,10 @@ void test_back_text_fits() {
 // Drive NAM says (its default is on), takes no mouse, and a click that still reaches it leaves the parameter alone; the model
 // strip takes no click and MODEL FOLDERS > MANAGE... is disabled, so the browser never opens.
 void test_nam_switch_and_strip_are_inert() {
-  if constexpr (kNamEnabled) return;
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_nam_switch_and_strip_are_inert: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
   Controller ctl;
   ctl.initialize(nullptr);
   Editor ed(&ctl);
