@@ -19,7 +19,7 @@ sound by ear, and the Windows, macOS and CUDA builds (the first two run in the C
 ![Doggystyle panel](docs/images/panel.png)
 
 *The panel, drawn by the editor itself (`doggystyle_render`, see "Render tool"), with sample meter values, a model name
-and two tapes.*
+and two tapes. The NAM box is dimmed: NAM is disabled for now.*
 
 ## When to use it
 
