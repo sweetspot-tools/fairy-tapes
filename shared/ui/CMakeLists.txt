@@ -109,8 +109,10 @@ add_library(fairy_ui_widgets STATIC src/controls.cpp src/skin.cpp src/meters.cpp
   src/browser_widgets.cpp src/model_browser.cpp)
 target_include_directories(fairy_ui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fairy_ui_widgets PUBLIC fairy_ui vstgui_support)
-# Linked into plugin modules (shared objects).
-set_target_properties(fairy_ui_widgets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Linked into plugin modules (shared objects). Hidden like the modules themselves, so its symbols and statics stay private
+# to each plug-in binary (no STB_GNU_UNIQUE objects shared with another Fairy Tapes plug-in in the same Linux host).
+set_target_properties(fairy_ui_widgets PROPERTIES POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 # VSTGUI headers use multi-character constants; the SDK silences this only in its own directories.
 target_compile_options(fairy_ui_widgets PUBLIC $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-multichar>)
 

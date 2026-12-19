@@ -89,6 +89,11 @@ endif()
 # Generator expressions ("$<1:...>") stop multi-config generators (Visual Studio, Xcode) from appending /<CONFIG>.
 set(THE_STRIPPER_BUNDLE "${SUITE_DIST_DIR}/TheStripper.vst3")
 set_target_properties(the_stripper PROPERTIES OUTPUT_NAME "TheStripper" PREFIX "")
+# Hidden by default: only the entry points marked SMTG_EXPORT_SYMBOL (GetPluginFactory, ModuleEntry/ModuleExit,
+# bundleEntry/bundleExit, InitDll/ExitDll) leave the module. On Linux this also keeps the statics of the shared headers
+# (fairy_ui/common_prefs.h and the others) private to this binary instead of merging them, as STB_GNU_UNIQUE
+# objects, with those of another Fairy Tapes plug-in loaded in the same host.
+set_target_properties(the_stripper PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
   # CMake creates "<OUTPUT_NAME>.<BUNDLE_EXTENSION>" INSIDE LIBRARY_OUTPUT_DIRECTORY:
   # dist/TheStripper.vst3/Contents/{MacOS/TheStripper, Info.plist}.

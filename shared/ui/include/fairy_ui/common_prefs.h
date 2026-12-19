@@ -16,8 +16,11 @@
  * Reading never throws. Writing (updateCommonPrefs) reads the file again right before it writes, changes only the keys
  * the caller changed, keeps the keys it does not know (a newer plug-in's) and replaces the file atomically, so two
  * plug-ins changing different keys at about the same time do not undo each other. A failed write is reported, never fatal.
- * CommonPrefsWatcher follows the file for an open editor; commonPrefsCached() / commonRecallMode() give the process-wide
- * view for code with no editor (a project being loaded). Nothing here is meant for the audio thread.
+ * CommonPrefsWatcher follows the file for an open editor; commonPrefsCached() / commonRecallMode() give this plug-in
+ * binary's view for code with no editor (a project being loaded). The statics below (the cache, its generation, the test
+ * path, the temporary-name counter) exist once per plug-in binary: the modules are built with hidden visibility, so on
+ * Linux they are not merged (STB_GNU_UNIQUE) with those of another Fairy Tapes plug-in in the same host, whatever version
+ * of this header that plug-in was built with. Nothing here is meant for the audio thread.
  */
 
 #pragma once
@@ -80,7 +83,7 @@ struct CommonPrefsRead {
 };
 
 namespace common_prefs_detail {
-/// Bumped by invalidateCommonPrefsCache(); the process-wide cache remembers the value it was loaded under. An atomic, not
+/// Bumped by invalidateCommonPrefsCache(); the cache (one per plug-in binary) remembers the value it was loaded under. An atomic, not
 /// a lock, because the cache itself calls updateCommonPrefs (the migration) while it holds its own mutex.
 inline std::atomic<unsigned>& cacheGeneration() {
   static std::atomic<unsigned> generation{0};
@@ -592,9 +595,9 @@ inline CacheState& cacheState() {
 } // namespace common_prefs_detail
 
 /**
- * The preferences as the process last saw them, for code that has no editor to poll from (a project being loaded in the
- * processor or the controller). The mutex makes it safe from any thread but the audio one: it may read the disk. The first
- * call for a file, and the first one after the test path changes, reads it with loadCommonPrefsMigrated; the following ones
+ * The preferences as this plug-in binary last saw them (one cache per binary, see the top of this file), for code that has
+ * no editor to poll from (a project being loaded in the processor or the controller). The mutex makes it safe from any
+ * thread but the audio one: it may read the disk. The first call for a file, and the first one after the test path changes, reads it with loadCommonPrefsMigrated; the following ones
  * look at the file again (a stat) at most once a second and read it only when it changed, and a write made here through
  * updateCommonPrefs is seen at once. On any error: the defaults. Never throws.
  */

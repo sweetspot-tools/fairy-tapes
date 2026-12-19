@@ -65,6 +65,11 @@ endif()
 # Bundle layout as the other plug-ins, written straight into dist/.
 set(DOGGYSTYLE_BUNDLE "${SUITE_DIST_DIR}/Doggystyle.vst3")
 set_target_properties(doggystyle PROPERTIES OUTPUT_NAME "Doggystyle" PREFIX "")
+# Hidden by default: only the entry points marked SMTG_EXPORT_SYMBOL (GetPluginFactory, ModuleEntry/ModuleExit,
+# bundleEntry/bundleExit, InitDll/ExitDll) leave the module. On Linux this also keeps the statics of the shared headers
+# (fairy_ui/common_prefs.h and the others) private to this binary instead of merging them, as STB_GNU_UNIQUE
+# objects, with those of another Fairy Tapes plug-in loaded in the same host.
+set_target_properties(doggystyle PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
   set_target_properties(doggystyle PROPERTIES
     BUNDLE TRUE
