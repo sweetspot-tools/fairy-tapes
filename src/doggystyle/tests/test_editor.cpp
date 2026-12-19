@@ -272,6 +272,17 @@ struct CommonPathOverride {
   CommonPathOverride(const CommonPathOverride&) = delete;
   CommonPathOverride& operator=(const CommonPathOverride&) = delete;
 };
+// Removes `path` (a file or a folder with what it holds) when the guard goes, also after a failed ASSERT.
+struct RemoveOnExit {
+  std::filesystem::path path;
+  explicit RemoveOnExit(std::filesystem::path p) : path(std::move(p)) {}
+  ~RemoveOnExit() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+  RemoveOnExit(const RemoveOnExit&) = delete;
+  RemoveOnExit& operator=(const RemoveOnExit&) = delete;
+};
 
 #define ASSERT_TRUE(expr) do { \
   if (!(expr)) { \
@@ -1064,14 +1075,13 @@ void test_wear_change_writes_common_file() {
   ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && back->selected(kSetWear) == 2);
   ASSERT_TRUE(FairyTapes::Ui::loadCommonPrefs(commonFile()).wear == FairyTapes::Ui::WearLevel::Heavy);
   ASSERT_TRUE(fileText(commonFile()).find("notes=") == std::string::npos);   // the keys never chosen are not written
-  ASSERT_TRUE(fileText(userPrefsFile()).find("wear=") == std::string::npos);
+  ASSERT_TRUE(!std::filesystem::exists(userPrefsFile()));   // the plug-in's own file is not written
   EditorTest::changeSetting(ed, kSetTapeFont, 2);
   ASSERT_TRUE(chooseOption(back, kSetValuesFont, 0) && chooseOption(back, kSetNotes, 0));
   const FairyTapes::Ui::CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(commonFile());
   ASSERT_TRUE(c.tapeFont == FairyTapes::Ui::TapeFontId::HomemadeApple && !c.handwrittenValues && !c.notesShown);
   ASSERT_TRUE(ed.tapeFont() == FairyTapes::Ui::TapeFontId::HomemadeApple && !ed.handwrittenValues());
-  const std::string own = fileText(userPrefsFile());
-  for (const char* key : {"wear=", "notes=", "tapeFont=", "valuesFont=", "modelFolder"}) ASSERT_TRUE(own.find(key) == std::string::npos);
+  ASSERT_TRUE(!std::filesystem::exists(userPrefsFile()));
   EditorTest::destroy(ed, root);
 }
 
@@ -1115,14 +1125,15 @@ void test_editor_follows_the_file() {
 }
 
 // Two plug-ins change different keys almost together: B writes, A has not polled since (its view of the file is stale) and
-// writes another key. A's write changes only its own key, so B's choice stays in the file, and A picks it up at its next
-// poll. Two variants: wear and notes layer, then the tape font and the RECALL MARKS mode.
+// writes another key. A's write changes only its own key, so B's choice stays in the file, and A shows it as soon as it
+// has written. Two variants: wear and notes layer, then the tape font and the RECALL MARKS mode.
 void test_stale_editor_does_not_overwrite_another_plugin_change() {
   using FairyTapes::Ui::loadCommonPrefs;
   {
     Editor a(g_ctl), b(g_ctl);
     EditorTest::changeSetting(b, kSetWear, 2);    // B: HEAVY
-    EditorTest::changeSetting(a, kSetNotes, 0);   // A, not polled: still sees LIGHT
+    EditorTest::changeSetting(a, kSetNotes, 0);   // A, not polled since B wrote
+    ASSERT_TRUE(EditorTest::common(a).wear == FairyTapes::Ui::WearLevel::Heavy);   // shown at once: the file as written
     const FairyTapes::Ui::CommonPrefs c = loadCommonPrefs(commonFile());
     ASSERT_TRUE(c.wear == FairyTapes::Ui::WearLevel::Heavy && !c.notesShown);
     EditorTest::pollCommon(a);
@@ -1132,7 +1143,8 @@ void test_stale_editor_does_not_overwrite_another_plugin_change() {
   {
     Editor a(g_ctl), b(g_ctl);
     EditorTest::changeSetting(b, kSetTapeFont, 1);     // B: Rock Salt
-    EditorTest::changeSetting(a, kSetRecallMode, 1);   // A, not polled: still sees Zeyada
+    EditorTest::changeSetting(a, kSetRecallMode, 1);   // A, not polled since B wrote
+    ASSERT_TRUE(EditorTest::common(a).tapeFont == FairyTapes::Ui::TapeFontId::RockSalt);   // shown at once
     const FairyTapes::Ui::CommonPrefs c = loadCommonPrefs(commonFile());
     ASSERT_TRUE(c.tapeFont == FairyTapes::Ui::TapeFontId::RockSalt && c.recallMarks == FairyTapes::Ui::RecallMode::Manual);
     EditorTest::pollCommon(a);
@@ -1185,6 +1197,7 @@ void test_recall_row_reads_common() {
 // this editor, without an exception, and a poll does not take it back.
 void test_unknown_folder_still_applies() {
   const auto blocker = g_prefsHome / "blocker";
+  const RemoveOnExit cleanup(blocker);
   writePrefs(blocker, "a file, not a folder");
   const CommonPathOverride guard(blocker / "FairyTapes" / "Common.prefs");
   {
@@ -1203,8 +1216,6 @@ void test_unknown_folder_still_applies() {
   ASSERT_TRUE(!store.load().has_value());
   store.save({"/models"});
   ASSERT_TRUE(!store.load().has_value());
-  std::error_code ec;
-  std::filesystem::remove(blocker, ec);
 }
 
 // The NAM model folders live in Common.prefs, shared with the other plug-ins: saving them from the browser writes

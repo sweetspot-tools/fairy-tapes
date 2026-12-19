@@ -656,16 +656,24 @@ void Editor::changeSetting(int key, int index) {
     setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
     return;
   }
+  bool written = false;
   try {
     // Only the key of this row is written, over the file as it is now: what another plug-in changed since the last poll
     // stays.
-    FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
+    written = FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
       Prefs ownPrefs;
       applySetting(key, index, x, ownPrefs);
     });
   } catch (...) {
   }
-  applyCommon(c);
+  if (written) {
+    // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+    // step so the next poll does not apply it again.
+    commonWatcher_.poll();
+    applyCommon(commonWatcher_.prefs());
+  } else {
+    applyCommon(c);
+  }
 }
 
 // ---- Recall marks (shared fairy_ui/recall_marks.h; The Stripper's rules) --------------------------------------------

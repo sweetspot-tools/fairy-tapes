@@ -522,11 +522,19 @@ void Editor::changeCommon(const std::function<void(FairyTapes::Ui::CommonPrefs&)
   // Only the field of the row is written, over the file as it is now, so what another plug-in changed since the last poll stays
   // (and the model folders the browser saved). A failed write is ignored: the choice still applies to this editor. The
   // controller is not touched (RECALL MARKS does not mark the project modified).
+  bool written = false;
   try {
-    FairyTapes::Ui::updateCommonPrefs(commonFile_, mutate);
+    written = FairyTapes::Ui::updateCommonPrefs(commonFile_, mutate);
   } catch (...) {
   }
-  applyCommon(c);
+  if (written) {
+    // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+    // step so the next poll does not apply it again.
+    commonWatcher_.poll();
+    applyCommon(commonWatcher_.prefs());
+  } else {
+    applyCommon(c);
+  }
 }
 
 void Editor::loadCommon() {

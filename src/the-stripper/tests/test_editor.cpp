@@ -146,6 +146,17 @@ struct CommonPathOverride {
   CommonPathOverride(const CommonPathOverride&) = delete;
   CommonPathOverride& operator=(const CommonPathOverride&) = delete;
 };
+// Removes `path` (a file or a folder with what it holds) when the guard goes, also after a failed ASSERT.
+struct RemoveOnExit {
+  std::filesystem::path path;
+  explicit RemoveOnExit(std::filesystem::path p) : path(std::move(p)) {}
+  ~RemoveOnExit() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+  RemoveOnExit(const RemoveOnExit&) = delete;
+  RemoveOnExit& operator=(const RemoveOnExit&) = delete;
+};
 
 // Every test starts with no preferences files (the defaults): what an earlier test chose never leaks into the next one.
 #define RUN_TEST(fn) do { resetCommon(); const int before = g_failed; fn(); if (g_failed == before) ++g_passed; else std::fprintf(stderr, "  in %s\n", #fn); } while(0)
@@ -358,13 +369,14 @@ void test_editor_follows_the_file() {
 }
 
 // Two plug-ins change different keys almost together: B writes, A has not polled since (its view of the file is stale) and
-// writes another key. A's write changes only its own key, so B's choice stays in the file, and A picks it up at its next poll.
-// Two variants, each run on its own (a failure in the first does not hide the second): wear and notes layer, then the tape
-// font and the RECALL MARKS mode.
+// writes another key. A's write changes only its own key, so B's choice stays in the file, and A shows it as soon as it has
+// written. Two variants, each run on its own (a failure in the first does not hide the second): wear and notes layer, then
+// the tape font and the RECALL MARKS mode.
 void staleWearAndNotes(Controller& ctl) {
   Editor a(&ctl), b(&ctl);
   ASSERT_TRUE(EditorTest::setRow(b, kKeyWear, 2));    // B: HEAVY
-  ASSERT_TRUE(EditorTest::setRow(a, kKeyNotes, 0));   // A, not polled: still sees LIGHT
+  ASSERT_TRUE(EditorTest::setRow(a, kKeyNotes, 0));   // A, not polled since B wrote
+  ASSERT_TRUE(EditorTest::common(a).wear == FairyTapes::Ui::WearLevel::Heavy);   // shown at once: the file as written
   const CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(commonFile());
   ASSERT_TRUE(c.wear == WearLevel::Heavy && !c.notesShown);
   EditorTest::pollCommon(a);
@@ -373,7 +385,8 @@ void staleWearAndNotes(Controller& ctl) {
 void staleTapeFontAndRecall(Controller& ctl) {
   Editor a(&ctl), b(&ctl);
   ASSERT_TRUE(EditorTest::setRow(b, kKeyTapeFont, 1));   // B: Rock Salt
-  ASSERT_TRUE(EditorTest::setRow(a, kKeyRecall, 1));     // A, not polled: still sees Zeyada
+  ASSERT_TRUE(EditorTest::setRow(a, kKeyRecall, 1));     // A, not polled since B wrote
+  ASSERT_TRUE(EditorTest::common(a).tapeFont == FairyTapes::Ui::TapeFontId::RockSalt);   // shown at once
   const CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(commonFile());
   ASSERT_TRUE(c.tapeFont == TapeFontId::RockSalt && c.recallMarks == RecallMode::Manual);
   EditorTest::pollCommon(a);
@@ -433,6 +446,7 @@ void test_recall_row_reads_common() {
 // this editor, without an exception, and a poll does not take it back; the model folders read nothing and write nothing.
 void test_unknown_folder_still_applies() {
   const auto blocker = g_prefsHome / "blocker";
+  const RemoveOnExit cleanup(blocker);
   writeFile(blocker, "a file, not a folder");
   {
     const CommonPathOverride guard(blocker / "FairyTapes" / "Common.prefs");
@@ -455,8 +469,6 @@ void test_unknown_folder_still_applies() {
     ASSERT_TRUE(!store.load().has_value());
     ctl.terminate();
   }
-  std::error_code ec;
-  std::filesystem::remove(blocker, ec);
 }
 
 // ---- NAM model folders ---------------------------------------------------------------------------------------------

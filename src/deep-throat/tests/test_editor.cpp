@@ -216,6 +216,25 @@ void writeCommon(const std::string& text) {
   std::ofstream(commonFile(), std::ios::binary | std::ios::trunc) << text;
   FairyTapes::Ui::invalidateCommonPrefsCache();
 }
+// Makes commonPrefsPath() return `file` for the life of the guard (an empty path removes the override): a failed ASSERT
+// leaves nothing behind.
+struct CommonPathOverride {
+  explicit CommonPathOverride(const std::filesystem::path& file) { FairyTapes::Ui::setCommonPrefsPathOverride(file); }
+  ~CommonPathOverride() { FairyTapes::Ui::setCommonPrefsPathOverride({}); }
+  CommonPathOverride(const CommonPathOverride&) = delete;
+  CommonPathOverride& operator=(const CommonPathOverride&) = delete;
+};
+// Removes `path` (a file or a folder with what it holds) when the guard goes, also after a failed ASSERT.
+struct RemoveOnExit {
+  std::filesystem::path path;
+  explicit RemoveOnExit(std::filesystem::path p) : path(std::move(p)) {}
+  ~RemoveOnExit() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+  RemoveOnExit(const RemoveOnExit&) = delete;
+  RemoveOnExit& operator=(const RemoveOnExit&) = delete;
+};
 
 #define ASSERT_TRUE(expr) do { \
   if (!(expr)) { \
@@ -2073,10 +2092,11 @@ void test_settings_fonts_and_reroll_apply() {
 void test_settings_failed_write_is_ignored() {
   namespace fs = std::filesystem;
   const fs::path dir = scratchPrefsDir("dt_settings_ro");
+  const RemoveOnExit cleanup(dir);
   fs::create_directories(dir);
   { std::ofstream(dir / "blocker") << "x"; }
   const fs::path file = dir / "blocker" / "FairyTapes" / "Common.prefs";
-  FairyTapes::Ui::setCommonPrefsPathOverride(file);
+  const CommonPathOverride unwritable(file);
   ASSERT_TRUE(!FairyTapes::Ui::updateCommonPrefs(file, [](FairyTapes::Ui::CommonPrefs&) {}));   // the write really fails
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
@@ -2094,9 +2114,6 @@ void test_settings_failed_write_is_ignored() {
   EditorTest::destroy(ed, root);
   ed.setWearLevel(WearLevel::Light);
   ed.setValuesFont(true);
-  FairyTapes::Ui::setCommonPrefsPathOverride({});
-  std::error_code ec;
-  fs::remove_all(dir, ec);
 }
 
 // The tab links, left to right: SETTINGS, MODES, ROUTING, CREDITS; a click shows the tab (its name is the big title)
@@ -2708,14 +2725,15 @@ void test_editor_follows_the_file() {
 }
 
 // Two plug-ins change different keys almost together: B writes, A has not polled since (its view of the file is stale) and
-// writes another key. A's write changes only its own key, so B's choice stays in the file, and A picks it up at its next
-// poll. Two variants: two appearance keys, then the tape font and the RECALL MARKS mode.
+// writes another key. A's write changes only its own key, so B's choice stays in the file, and A shows it as soon as it
+// has written. Two variants: two appearance keys, then the tape font and the RECALL MARKS mode.
 void test_stale_editor_does_not_overwrite_another_plugin_change() {
   using FairyTapes::Ui::loadCommonPrefs;
   {
     Editor a(g_ctl), b(g_ctl);
     EditorTest::changeSetting(b, kSetWear, 2);    // B: HEAVY
-    EditorTest::changeSetting(a, kSetNotes, 0);   // A, not polled: still sees LIGHT
+    EditorTest::changeSetting(a, kSetNotes, 0);   // A, not polled since B wrote
+    ASSERT_TRUE(EditorTest::common(a).wear == FairyTapes::Ui::WearLevel::Heavy);   // shown at once: the file as written
     const FairyTapes::Ui::CommonPrefs c = loadCommonPrefs(commonFile());
     ASSERT_TRUE(c.wear == WearLevel::Heavy && !c.notesShown);
     EditorTest::pollCommon(a);
@@ -2725,7 +2743,8 @@ void test_stale_editor_does_not_overwrite_another_plugin_change() {
   {
     Editor a(g_ctl), b(g_ctl);
     EditorTest::changeSetting(b, kSetTapeFont, 1);     // B: Rock Salt
-    EditorTest::changeSetting(a, kSetRecallMode, 1);   // A, not polled: still sees Zeyada
+    EditorTest::changeSetting(a, kSetRecallMode, 1);   // A, not polled since B wrote
+    ASSERT_TRUE(EditorTest::common(a).tapeFont == FairyTapes::Ui::TapeFontId::RockSalt);   // shown at once
     const FairyTapes::Ui::CommonPrefs c = loadCommonPrefs(commonFile());
     ASSERT_TRUE(c.tapeFont == TapeFont::RockSalt && c.recallMarks == FairyTapes::Ui::RecallMode::Manual);
     EditorTest::pollCommon(a);
@@ -2751,8 +2770,9 @@ void test_poll_applies_removal() {
 // to this editor, without an exception, and a poll does not take it back.
 void test_unknown_folder_still_applies() {
   const auto blocker = g_prefsHome / "blocker";
+  const RemoveOnExit cleanup(blocker);
   writePrefs(blocker, "a file, not a folder");
-  FairyTapes::Ui::setCommonPrefsPathOverride(blocker / "FairyTapes" / "Common.prefs");
+  const CommonPathOverride unwritable(blocker / "FairyTapes" / "Common.prefs");
   {
     Editor ed(g_ctl);
     auto root = EditorTest::buildSides(ed);
@@ -2764,8 +2784,31 @@ void test_unknown_folder_still_applies() {
     ASSERT_TRUE(EditorTest::back(ed)->selected(kSetRecallMode) == 1);
     EditorTest::destroy(ed, root);
   }
-  FairyTapes::Ui::setCommonPrefsPathOverride({});
-  std::filesystem::remove(blocker);
+}
+
+// An old DeepThroat.prefs with appearance choices and no Common.prefs (a user coming from a version before the common
+// preferences): an editor that opens shows the old choices, Common.prefs now holds them, and the plug-in's file is left as
+// it was.
+void test_open_migrates_old_plugin_file() {
+  resetCommon();
+  const std::string old = "size=90\nwear=Heavy\ntapeFont=RockSalt\nnotes=Hide\n";
+  const RemoveOnExit cleanup(userPrefsFile());
+  writePrefs(userPrefsFile(), old);
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    ASSERT_TRUE(ed.wearLevel() == WearLevel::Heavy && ed.tapeFont() == TapeFont::RockSalt && !EditorTest::common(ed).notesShown);
+    ASSERT_TRUE(EditorTest::back(ed)->selected(kSetWear) == 2 && EditorTest::back(ed)->selected(kSetTapeFont) == 1 &&
+                EditorTest::back(ed)->selected(kSetNotes) == 0);
+    const FairyTapes::Ui::CommonPrefs file = FairyTapes::Ui::loadCommonPrefs(commonFile());
+    ASSERT_TRUE(file.wear == WearLevel::Heavy && file.tapeFont == TapeFont::RockSalt && !file.notesShown);
+    ASSERT_TRUE(EditorTest::common(ed) == file);
+    for (int i = 0; i < 3; ++i) EditorTest::pollCommon(ed);
+    ASSERT_TRUE(EditorTest::common(ed) == file);
+    EditorTest::destroy(ed, root);
+  }
+  ASSERT_TRUE(fileText(userPrefsFile()) == old);
+  resetCommon();
 }
 
 // SETTINGS: every label (13 px) and hint (10 px, bold Arial as BackView draws them) ends before its row's control.
@@ -2875,6 +2918,7 @@ int main() {
   RUN_TEST(test_stale_editor_does_not_overwrite_another_plugin_change);
   RUN_TEST(test_poll_applies_removal);
   RUN_TEST(test_unknown_folder_still_applies);
+  RUN_TEST(test_open_migrates_old_plugin_file);
   RUN_TEST(test_settings_text_fits_the_label_column);
   RUN_TEST(test_window_size_from_prefs_and_host_factor);
   RUN_TEST(test_created_view_reads_size);

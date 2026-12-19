@@ -466,19 +466,28 @@ void Editor::changeSetting(int key, int index) {
   Prefs p = prefs_;
   Behaviour b = behaviour_;
   switch (applySetting(key, index, c, p, b)) {
-  case SettingTarget::Common:
+  case SettingTarget::Common: {
+    bool written = false;
     try {
       // Only the key of this row is written, over the file as it is now: what another plug-in changed since the last poll
       // stays. A failed write is ignored: the setting still applies to this editor.
-      FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
+      written = FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
         Prefs ownPrefs;
         Behaviour ownBehaviour;
         applySetting(key, index, x, ownPrefs, ownBehaviour);
       });
     } catch (...) {
     }
-    applyCommon(c);
+    if (written) {
+      // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+      // step so the next poll does not apply it again.
+      commonWatcher_.poll();
+      applyCommon(commonWatcher_.prefs());
+    } else {
+      applyCommon(c);
+    }
     break;
+  }
   case SettingTarget::Prefs:
     prefs_ = p;
     try {

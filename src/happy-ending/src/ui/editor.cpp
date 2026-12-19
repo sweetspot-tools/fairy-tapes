@@ -1246,14 +1246,22 @@ void Editor::changeSetting(int key, int index) {
   // A common preference: only the key of this row is written, over the file as it is now, so what another plug-in changed
   // since the last poll stays. A failed write is ignored: the choice still applies to this editor. The instance decor is not
   // touched (the project is not marked modified).
+  bool written = false;
   try {
-    FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
+    written = FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
       Prefs ownPrefs;
       applySetting(key, index, x, ownPrefs);
     });
   } catch (...) {
   }
-  applyCommon(c);
+  if (written) {
+    // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+    // step so the next poll does not apply it again.
+    commonWatcher_.poll();
+    applyCommon(commonWatcher_.prefs());
+  } else {
+    applyCommon(c);
+  }
 }
 
 void Editor::applyRecallRow(FairyTapes::Ui::RecallMode mode) {
