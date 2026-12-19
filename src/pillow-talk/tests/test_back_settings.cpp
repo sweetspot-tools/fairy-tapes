@@ -53,12 +53,12 @@ void test_settings_are_the_preview_ones() {
       {kSetTapeFont, BackColumn::Appearance, BackItemKind::Stepper, "TAPE FONT", {"Zeyada", "Rock Salt", "Homemade Apple"}},
       {kSetValuesFont, BackColumn::Appearance, BackItemKind::Choice, "VALUES FONT", {"STANDARD", "TAPE FONT"}},
       {kSetLook, BackColumn::Appearance, BackItemKind::Button, "LOOK", {"RE-ROLL"}},
-      {kSetSize, BackColumn::Appearance, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
+      {kSetRecallMode, BackColumn::Appearance, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},   // Common.prefs
       {kSetDisplayWindow, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY WINDOW", {"3 S", "6 S", "12 S"}},
       {kSetDisplayPeaks, BackColumn::Behaviour, BackItemKind::Choice, "DISPLAY PEAKS", {"OFF", "1.5 S", "3 S"}},
       {kSetTempoFallback, BackColumn::Behaviour, BackItemKind::Choice, "TEMPO FALLBACK", {"90", "100", "120", "140"}},
-      {kSetRecallMode, BackColumn::Behaviour, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},   // The Stripper's
       {kSetMarkNow, BackColumn::Behaviour, BackItemKind::Button, "MARK NOW", {"MARK NOW"}},
+      {kSetSize, BackColumn::ThisPlugin, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
   };
   ASSERT_TRUE(c.items.size() == rows.size());
   for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -75,6 +75,12 @@ void test_settings_are_the_preview_ones() {
   ASSERT_TRUE(item(c, kSetTempoFallback)->hint == "BPM if the host sends none" && item(c, kSetMarkNow)->hint == "marks at the current values");
   ASSERT_TRUE(item(c, kSetRecallMode)->cellWidth == 84 && item(c, kSetMarkNow)->cellWidth == 120);
   ASSERT_TRUE(c.notes.size() == 4);
+  ASSERT_TRUE(c.notes[0] == FairyTapes::Ui::Back::kOwnershipNote);
+  ASSERT_TRUE(c.notes[1] == "DISPLAY WINDOW, DISPLAY PEAKS, TEMPO FALLBACK, RE-ROLL, the tape writing and MARK NOW are saved in "
+                            "the project, with the parameters.");
+  // RECALL MARKS ends APPEARANCE (row 5); BEHAVIOUR has four rows, then the THIS PLUGIN title (row 4) and SIZE (row 5)
+  ASSERT_TRUE(FairyTapes::Ui::itemRow(c.items, 5) == 5 && FairyTapes::Ui::thisPluginTitleRow(c.items) == 4);
+  ASSERT_TRUE(FairyTapes::Ui::itemRow(c.items, 10) == 5);
   ASSERT_TRUE(c.notes[3].find("Alt + double-click returns it to the recalled value") != std::string::npos);
   ASSERT_TRUE(c.credits.title == "PILLOW TALK");
 }
@@ -167,7 +173,7 @@ void test_common_keys_target_common() {
   ASSERT_TRUE(applySetting(kSetSize, 1, c, p, b) == SettingTarget::Prefs && p.size == FairyTapes::Ui::EditorSize::S90 && c == before);
 }
 
-// SIZE (DESIGN_SYSTEM, every plug-in its own): the sixth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
+// SIZE (DESIGN_SYSTEM, every plug-in its own): the THIS PLUGIN row, under BEHAVIOUR, 75 / 90 / 100 / 125 %, the preference of this
 // plug-in (Prefs::size, key size= in PillowTalk.prefs, default 100); a click changes only that field, never the behaviour.
 void test_size_row() {
   using FairyTapes::Ui::EditorSize;
@@ -179,8 +185,8 @@ void test_size_row() {
     p.size = sizes[i];
     const auto c = backContent(CommonPrefs{}, p, Behaviour{});
     const auto* it = item(c, kSetSize);
-    ASSERT_TRUE(it != nullptr && c.items[5].key == kSetSize);   // right after LOOK
-    ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::Appearance);
+    ASSERT_TRUE(it != nullptr && c.items.back().key == kSetSize);   // the last item, alone in THIS PLUGIN
+    ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::ThisPlugin);
     ASSERT_TRUE(it->hint == "editor size of this plugin" && it->cellWidth == 63);
     ASSERT_TRUE(it->selected == i && selectedFor(kSetSize, CommonPrefs{}, p, Behaviour{}) == i);
     const auto problems = FairyTapes::Ui::backContentProblems(c, kBackLayout);
@@ -209,7 +215,8 @@ void test_size_row() {
 }
 
 // The back geometry of Pillow Talk (ui/back_layout.h): the short template (Back::kShort) with room for six APPEARANCE rows
-// (SIZE is the sixth): taller SETTINGS columns, a row every 34 px, NOTES lower; CREDITS and ROUTING as kShort.
+// (RECALL MARKS is the sixth; on the right four BEHAVIOUR rows, the THIS PLUGIN title and SIZE): taller SETTINGS columns,
+// a row every 36 px, NOTES lower; CREDITS and ROUTING as kShort.
 void test_back_layout_fits_six_rows() {
   using namespace FairyTapes::Ui;
   const BackLayout& L = kBackLayout;

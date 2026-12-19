@@ -10,10 +10,11 @@
  * spec 2026-12-18-common-prefs-design.md); SIZE (75 / 90 / 100 / 125 %, the editor of this plug-in only) is this plug-in's own
  * preference (ui/prefs.h); LOOK > RE-ROLL (a new seed for the instance) and OVERSAMPLING (OFF / 2x / 4x: the stored parameter
  * kOversampling, the controller messages the processor and asks the host to read the latency again; its note is under it, two
- * text lines, so it goes last and never meets a row) stay in the project. The preview's METER HOLD and METER RELEASE rows
- * change nothing there: they are not offered. BEHAVIOUR also has The Stripper's recall marks items (mandatory for every
- * plug-in): RECALL MARKS and the MARK NOW button (the marks at the current values, which the project keeps; the state still
- * carries the mode, written with the common value). BUTTONS is a custom tab (ui/buttons_text.h, drawn by the editor); ROUTING
+ * text lines, so it keeps the row under it free: BackItem::extraRows) stay in the project. The preview's METER HOLD and
+ * METER RELEASE rows change nothing there: they are not offered. The Stripper's recall marks items (mandatory for every
+ * plug-in): RECALL MARKS, last in APPEARANCE since 2026-12-19 (a common preference), and the MARK NOW button, first in
+ * BEHAVIOUR (the marks at the current values, which the project keeps; the state still carries the mode, written with the
+ * common value). Under BEHAVIOUR, THIS PLUGIN holds SIZE (2026-12-19). BUTTONS is a custom tab (ui/buttons_text.h, drawn by the editor); ROUTING
  * (ui/routing_diagram.h) and CREDITS (ui/credits.h) are filled here.
  */
 #pragma once
@@ -38,11 +39,11 @@ enum SettingKey : int {
   kSetTapeFont,      //             Zeyada / Rock Salt / Homemade Apple (stepper) -> CommonPrefs::tapeFont
   kSetValuesFont,    //             STANDARD / TAPE FONT                       -> CommonPrefs::handwrittenValues
   kSetLook,          //             RE-ROLL (button): new seed, screws and tapes cleared (instance decor, not a preference)
-  kSetSize,          //             75 % / 90 % / 100 % / 125 %                -> Prefs::size
+  kSetSize,          // THIS PLUGIN: 75 % / 90 % / 100 % / 125 %               -> Prefs::size
   kSetOversampling,  // BEHAVIOUR:  OFF / 2x / 4x                              -> the stored parameter kOversampling
   kSetNotes,         // APPEARANCE: HIDE / SHOW                                 -> CommonPrefs::notesShown (the recall marks)
-  kSetRecallMode,    // BEHAVIOUR:  AUTO / MANUAL                               -> CommonPrefs::recallMarks (the user's, not the decor)
-  kSetMarkNow,       //             MARK NOW (button): the recall marks at the current values (the editor)
+  kSetRecallMode,    // APPEARANCE: AUTO / MANUAL                               -> CommonPrefs::recallMarks (the user's, not the decor)
+  kSetMarkNow,       // BEHAVIOUR:  MARK NOW (button): the recall marks at the current values (the editor)
 };
 
 // Indices of the tabs in backContent().tabs.
@@ -121,7 +122,7 @@ inline bool oversamplingStepFor(int key, int index, int& step) {
 // widths from the preview (happy_ending_rack.html).
 inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const FairyTapes::Ui::CommonPrefs& cp, const Prefs& p, int oversamplingIndex) {
   using namespace FairyTapes::Ui;
-  const auto A = BackColumn::Appearance, B = BackColumn::Behaviour;
+  const auto A = BackColumn::Appearance, B = BackColumn::Behaviour, P = BackColumn::ThisPlugin;
   std::vector<BackItem> items;
   items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, cp, p, 0), 84));
   items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", cp.notesShown));
@@ -129,16 +130,18 @@ inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const FairyTapes::Ui:
                               selectedFor(kSetTapeFont, cp, p, 0), true));
   items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the knobs", "STANDARD", "TAPE FONT", cp.handwrittenValues, 118));
   items.push_back(buttonItem(kSetLook, A, "LOOK", "RE-ROLL", "new wear, dirt and screws"));
-  std::vector<std::string> sizes;
-  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
-  items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p, 0), 63));
-  items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
+  items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
                              selectedFor(kSetRecallMode, cp, p, oversamplingIndex)));
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";
   items.push_back(mark);
-  items.push_back(choiceItem(kSetOversampling, B, "OVERSAMPLING", "CLIP, TUBE, FINAL, METALHEAD", {"OFF", "2\xC3\x97", "4\xC3\x97"},
-                             selectedFor(kSetOversampling, cp, p, oversamplingIndex), 63));
+  BackItem oversampling = choiceItem(kSetOversampling, B, "OVERSAMPLING", "CLIP, TUBE, FINAL, METALHEAD", {"OFF", "2\xC3\x97", "4\xC3\x97"},
+                                     selectedFor(kSetOversampling, cp, p, oversamplingIndex), 63);
+  oversampling.extraRows = 1;   // its note (oversamplingNote) is drawn in the row under it
+  items.push_back(oversampling);
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  items.push_back(choiceItem(kSetSize, P, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p, 0), 63));
   return items;
 }
 
@@ -146,16 +149,16 @@ inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const FairyTapes::Ui:
 inline const char* oversamplingNote() {
   return "linear phase; the latency is reported to the host and changes only with this setting";
 }
-// OVERSAMPLING is the third BEHAVIOUR row (after RECALL MARKS and MARK NOW): its note 50 px under the row top, under the
-// hint (32 px), as the preview had it under the first row (196 = 146 + 50).
-constexpr int kOversamplingRow = 2;
+// OVERSAMPLING is the second BEHAVIOUR row (after MARK NOW; the third until RECALL MARKS moved to APPEARANCE on 2026-12-19):
+// its note 50 px under the row top, under the hint (32 px), as the preview had it under the first row (196 = 146 + 50).
+constexpr int kOversamplingRow = 1;
 constexpr double kOversamplingNoteBaseline = kBackLayout.firstRowY + kBackLayout.rowStep * kOversamplingRow + 50;
 
 // The NOTES box of SETTINGS (the preview's notes, one line each).
 inline std::vector<std::string> settingsNotes() {
   return {
-      "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.",
-      "OVERSAMPLING and the marks set by MARK NOW are saved in the project, together with the parameters.",
+      FairyTapes::Ui::Back::kOwnershipNote,
+      FairyTapes::Ui::projectNote("OVERSAMPLING, RE-ROLL, the tape writing and MARK NOW"),
       "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.",
       "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).",
   };

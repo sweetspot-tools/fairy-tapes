@@ -192,8 +192,8 @@ void test_back_layout_matches_the_editor_height() {
   ASSERT_TRUE(kBackLayout.height == kEditorHeight && kBackLayout.width == kEditorWidth);
 }
 
-// Doggystyle's back geometry (ui/back_layout.h, the numbers of the preview): APPEARANCE has five rows, BEHAVIOUR three
-// (RECALL MARKS, MARK NOW, NAM MODELS), a row every 36 px, every row and hint inside its box, the boxes apart, ROUTING as kShort,
+// Doggystyle's back geometry (ui/back_layout.h, the numbers of the preview): APPEARANCE has six rows (the last two RECALL
+// MARKS and NAM MODELS), the right column three (MARK NOW, the THIS PLUGIN title, SIZE), a row every 36 px, every row and hint inside its box, the boxes apart, ROUTING as kShort,
 // CREDITS with nine component rows.
 void test_back_layout_fits_the_settings() {
   using FairyTapes::Ui::Back::kShort;
@@ -210,7 +210,8 @@ void test_back_layout_fits_the_settings() {
     const double y = FairyTapes::Ui::itemRowY(row, L);
     ASSERT_TRUE(y >= L.subtitleBaseline + 8 && y + 32 + 6 <= box.y + box.h);   // the hint's descenders off the border
   }
-  ASSERT_TRUE(rows[0] == 5 && rows[1] == 3 && L.maxRows >= 5);
+  // left: the five common rows and NAM MODELS; right: MARK NOW, the THIS PLUGIN title, SIZE (2026-12-19)
+  ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && L.maxRows >= 6 && FairyTapes::Ui::thisPluginTitleRow(c.items) == 1);
   // the numbers of the preview
   ASSERT_TRUE(L.appearance.x == 24 && L.appearance.y == 102 && L.appearance.w == 462 && L.appearance.h == 254);
   ASSERT_TRUE(L.behaviour.x == 514 && L.behaviour.y == 102 && L.behaviour.w == 462 && L.behaviour.h == 254);
@@ -280,10 +281,10 @@ void test_settings_rows_and_size_options() {
       {kSetNotes, BackColumn::Appearance, BackItemKind::Choice, "NOTES LAYER", {"HIDE", "SHOW"}},
       {kSetTapeFont, BackColumn::Appearance, BackItemKind::Stepper, "TAPE FONT", {"Zeyada", "Rock Salt", "Homemade Apple"}},
       {kSetValuesFont, BackColumn::Appearance, BackItemKind::Choice, "VALUES FONT", {"STANDARD", "TAPE FONT"}},
-      {kSetSize, BackColumn::Appearance, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
-      {kSetRecallMode, BackColumn::Behaviour, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},
+      {kSetRecallMode, BackColumn::Appearance, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},
+      {kSetModelFolders, BackColumn::Appearance, BackItemKind::Button, "NAM MODELS", {"FOLDERS\xE2\x80\xA6"}},   // Common.prefs
       {kSetMarkNow, BackColumn::Behaviour, BackItemKind::Button, "MARK NOW", {"MARK NOW"}},
-      {kSetModelFolders, BackColumn::Behaviour, BackItemKind::Button, "NAM MODELS", {"FOLDERS\xE2\x80\xA6"}},
+      {kSetSize, BackColumn::ThisPlugin, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
   };
   ASSERT_TRUE(c.items.size() == rows.size());
   for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -394,8 +395,8 @@ void test_settings_notes_in_english() {
   ASSERT_TRUE(c.notes.size() == 4);
   // the first note: what is the user's (every project, every plug-in); the second: what the project keeps
   ASSERT_TRUE(c.notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
-  ASSERT_TRUE(contains(c.notes[1], "MARK NOW") && contains(c.notes[1], "saved in the project") && contains(c.notes[1], "NAM model folders") &&
-              contains(c.notes[1], "preferences"));
+  ASSERT_TRUE(c.notes[0] == FairyTapes::Ui::Back::kOwnershipNote);   // NAM MODELS is in APPEARANCE: the user's too
+  ASSERT_TRUE(c.notes[1] == "The tape writing and MARK NOW are saved in the project, with the parameters.");
   ASSERT_TRUE(!contains(c.notes[1], "Behaviour settings"));   // Doggystyle keeps no behaviour setting in the project
   ASSERT_TRUE(contains(c.notes[3], "Alt + double-click to the recalled value"));
 }

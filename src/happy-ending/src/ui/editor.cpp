@@ -1199,7 +1199,7 @@ void Editor::buildBack(CViewContainer* host) {
   cb.tabChanged = [this](int tab) { backTab_ = tab; };
   back_ = new BackView(CRect(0, 0, kWidth, kHeight), &skin_, std::move(content), std::move(cb), backTab_, kBackLayout);
   back_->setCustomDrawer(kTabButtons, [](CDrawContext* ctx, const CRect& area) { drawButtonsTab(ctx, area); });
-  // The line under OVERSAMPLING (its third row), in the BEHAVIOUR box.
+  // The line under OVERSAMPLING (in the row it keeps free), in the BEHAVIOUR box.
   const double x = FairyTapes::Ui::labelX(FairyTapes::Ui::BackColumn::Behaviour, kBackLayout);
   const double right = kBackLayout.behaviour.x + kBackLayout.behaviour.w - FairyTapes::Ui::Back::kLabelInset;
   oversamplingNote_ = new BackNote(CRect(x, kOversamplingNoteBaseline - 12, right, kOversamplingNoteBaseline + 4), back_,

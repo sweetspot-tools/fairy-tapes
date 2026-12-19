@@ -272,6 +272,45 @@ void test_word_wrap() {
 }
 } // namespace
 
+// THIS PLUGIN: the settings kept for this plug-in only, in the right column under the BEHAVIOUR rows after one row for
+// the group's title and subtitle. An item can keep rows free under it (a line of text the plug-in draws there).
+void test_this_plugin_group() {
+  CHECK(std::string(Back::kThisPluginTitle) == "THIS PLUGIN");
+  CHECK(std::string(Back::kThisPluginSubtitle) == "saved for this plugin only");
+  BackContent c = sample();
+  CHECK(thisPluginTitleRow(c.items) == -1);   // no group, no title
+  c.items.push_back(choiceItem(6, BackColumn::ThisPlugin, "SIZE", "editor size", {"75 %", "100 %"}, 1, 63));
+  c.items.push_back(choiceItem(7, BackColumn::Behaviour, "LATENCY", "", {"MIX", "LIVE"}, 0));
+  c.items.push_back(choiceItem(8, BackColumn::ThisPlugin, "HOLD", "", {"OFF", "ON"}, 0, 63));
+  CHECK(thisPluginTitleRow(c.items) == 2);    // two BEHAVIOUR rows, then the title
+  CHECK(itemRow(c.items, 5) == 3 && itemRow(c.items, 6) == 1 && itemRow(c.items, 7) == 4);
+  CHECK(itemRow(c.items, 4) == 0 && itemRow(c.items, 0) == 0);
+  CHECK(&columnBox(BackColumn::ThisPlugin) == &columnBox(BackColumn::Behaviour));
+  CHECK(labelX(BackColumn::ThisPlugin) == labelX(BackColumn::Behaviour));
+  CHECK(itemControlBox(c.items[5], 3).x == 514 + Back::kControlInset && itemControlBox(c.items[5], 3).y == itemRowY(3));
+  CHECK(backContentProblems(c).empty());
+  // rows kept free under an item move what follows in its column, the title too
+  c.items[6].extraRows = 1;
+  CHECK(thisPluginTitleRow(c.items) == 3 && itemRow(c.items, 5) == 4 && itemRow(c.items, 7) == 5);
+  CHECK(backContentProblems(c).empty());
+  c.items[6].extraRows = 3;                   // the last THIS PLUGIN row would be row 7: past kTall's seven rows
+  CHECK(hasProblem(c, "too many rows"));
+  BackContent free = sample();                 // rows kept free past the last row are a problem too
+  free.items[4].extraRows = 7;
+  CHECK(hasProblem(free, "too many rows"));
+}
+
+// The first two NOTES lines of SETTINGS are the same scheme in every plug-in: who owns the APPEARANCE settings, then what
+// is saved in the project (only the list changes from plug-in to plug-in).
+void test_settings_notes_scheme() {
+  CHECK(std::string(Back::kOwnershipNote) ==
+        "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
+  CHECK(projectNote("LATENCY, RE-ROLL and MARK NOW") == "LATENCY, RE-ROLL and MARK NOW are saved in the project, with the parameters.");
+  CHECK(projectNote("the tape writing and MARK NOW") ==
+        "The tape writing and MARK NOW are saved in the project, with the parameters.");   // a capital first
+  CHECK(projectNote("") == "");
+}
+
 int main() {
   test_header_links_follow_the_template();
   test_back_layouts_unchanged();
@@ -284,6 +323,8 @@ int main() {
   test_hit_tests();
   test_lookup();
   test_word_wrap();
+  test_this_plugin_group();
+  test_settings_notes_scheme();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }
   std::puts("test_back_panel: ok");
   return 0;

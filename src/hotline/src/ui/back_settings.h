@@ -8,8 +8,9 @@
  * load, since 2026-12-18) are the preferences common to the whole suite (FairyTapes::Ui::CommonPrefs, Common.prefs, spec
  * 2026-12-18-common-prefs-design.md); SIZE (75 / 90 / 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md) is
  * this plug-in's own preference (ui/prefs.h). Nothing on SETTINGS is stored in the project any more: the button MARK NOW
- * (the recall marks at the current values, which the project does keep) is the only other BEHAVIOUR item. There is no
- * RE-ROLL (not requested for this plug-in). Five APPEARANCE rows: the back has its own geometry (ui/back_layout.h). Labels
+ * (the recall marks at the current values, which the project does keep) is the only BEHAVIOUR item. Since 2026-12-19
+ * RECALL MARKS ends APPEARANCE and SIZE sits under MARK NOW in THIS PLUGIN. There is no RE-ROLL (not requested for this
+ * plug-in). Five APPEARANCE rows: the back has its own geometry (ui/back_layout.h). Labels
  * and hints stay inside the label column (measured in tests/test_editor.cpp). Pure, unit tested (tests/test_back.cpp); the
  * editor adds the callbacks, writes the stores and applies the changes.
  */
@@ -33,10 +34,10 @@ enum SettingKey : int {
   kSetWear = 1,        // APPEARANCE: OFF / LIGHT / HEAVY              -> CommonPrefs::wear
   kSetTapeFont,        //             Zeyada / Rock Salt / Homemade Apple (stepper) -> CommonPrefs::tapeFont
   kSetValuesFont,      //             STANDARD / TAPE FONT            -> CommonPrefs::handwrittenValues
-  kSetSize,            //             75 % / 90 % / 100 % / 125 %     -> Prefs::size
-  kSetNotes,           //             HIDE / SHOW                     -> CommonPrefs::notesShown (the recall marks)
-  kSetRecallMode,      // BEHAVIOUR:  AUTO / MANUAL                   -> CommonPrefs::recallMarks
-  kSetMarkNow,         //             MARK NOW (button): the recall marks at the current values (the editor)
+  kSetSize,            // THIS PLUGIN: 75 % / 90 % / 100 % / 125 %    -> Prefs::size
+  kSetNotes,           // APPEARANCE: HIDE / SHOW                     -> CommonPrefs::notesShown (the recall marks)
+  kSetRecallMode,      // APPEARANCE: AUTO / MANUAL                   -> CommonPrefs::recallMarks
+  kSetMarkNow,         // BEHAVIOUR:  MARK NOW (button): the recall marks at the current values (the editor)
 };
 
 // Index of the DEVICES tab in backContent().tabs (the custom drawer is registered for it).
@@ -110,22 +111,23 @@ inline FairyTapes::Ui::BackContent backContent(const FairyTapes::Ui::CommonPrefs
   c.routing = hotlineRouting();
   const auto A = BackColumn::Appearance;
   const auto B = BackColumn::Behaviour;
+  const auto P = BackColumn::ThisPlugin;
   c.items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, cp, p), 84));
   c.items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", cp.notesShown));
   c.items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
                                 selectedFor(kSetTapeFont, cp, p), true));
   c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", cp.handwrittenValues, 118));
-  std::vector<std::string> sizes;
-  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
-  c.items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
-  c.items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
+  c.items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
                                selectedFor(kSetRecallMode, cp, p)));
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";
   c.items.push_back(mark);
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  c.items.push_back(choiceItem(kSetSize, P, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
   c.notes = {
-      "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.",
-      "MARK NOW saves the recall marks in the project, together with the parameters.",
+      Back::kOwnershipNote,
+      projectNote("the tape writing and MARK NOW"),
       "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.",
       "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).",
   };

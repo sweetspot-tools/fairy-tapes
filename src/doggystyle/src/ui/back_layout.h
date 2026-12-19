@@ -1,9 +1,9 @@
 /**
  * Fairy Tapes · Doggystyle — the geometry of the back of the panel for the shared template (fairy_ui/back_panel.h).
  * Every plug-in has its own panel size, the back too: Doggystyle is 1000 x 470, the short template (Back::kShort) with the
- * changes of Hotline's back (APPEARANCE has five rows: WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, SIZE; a row every 36 px from
- * y 138, two columns 254 px tall, the NOTES box 14 px lower) and these of its own: BEHAVIOUR has three rows (RECALL MARKS,
- * MARK NOW, NAM MODELS) and CREDITS lists nine components (the NAM stage and its two dependencies, the transformer and tube
+ * changes of Hotline's back (a row every 36 px from y 138, two columns 254 px tall, the NOTES box 14 px lower) and these of
+ * its own: APPEARANCE has six rows (WEAR, NOTES LAYER, TAPE FONT, VALUES FONT, RECALL MARKS, NAM MODELS), the right column
+ * three (MARK NOW, the THIS PLUGIN title, SIZE; since 2026-12-19) and CREDITS lists nine components (the NAM stage and its two dependencies, the transformer and tube
  * stages): the plug-in box is 68 px tall, COMPONENTS AND LICENSES 184 with rows every 17.5 px from baseline 212 and the author
  * column at x 520 (the longest name is 49 characters), NOTICES 74. ROUTING is kShort's with a legend of 86 px (two note lines). The numbers are those of the preview
  * (docs/mockups/doggystyle_rack.html, back). Pure data (no VSTGUI), unit tested (tests/test_back.cpp).

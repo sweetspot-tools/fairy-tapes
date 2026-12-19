@@ -7,11 +7,12 @@
  * LAYER (Hide / Show: the recall marks), TAPE FONT and VALUES FONT (live) and RECALL MARKS (AUTO / MANUAL, since 2026-12-18) are
  * the user's preferences common to the whole suite (FairyTapes::Ui::CommonPrefs, Common.prefs, spec
  * 2026-12-18-common-prefs-design.md); SIZE (75 / 90 / 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md) is this
- * plug-in's own preference (ui/prefs.h). There is no RE-ROLL. BEHAVIOUR also has the MARK NOW button (the recall marks at the
- * current values, which the project keeps; the state still carries the RECALL MARKS mode, written with the common value) and
- * NAM MODELS, a FOLDERS... button that opens the model browser on its folder list; the folders are per user, in Common.prefs
- * (CommonPrefs::modelFolders, written by the browser, not by a row): here it is an item without a preference behind it, and the
- * editor wires the button to the browser. Labels and hints stay inside the label column (measured in the editor tests). Pure,
+ * plug-in's own preference (ui/prefs.h). There is no RE-ROLL. APPEARANCE ends with RECALL MARKS and NAM MODELS, a FOLDERS...
+ * button that opens the model browser on its folder list; the folders are per user, in Common.prefs (CommonPrefs::modelFolders,
+ * written by the browser, not by a row): here it is an item without a preference behind it, and the editor wires the button to
+ * the browser. BEHAVIOUR holds only the MARK NOW button (the recall marks at the current values, which the project keeps; the
+ * state still carries the RECALL MARKS mode, written with the common value); under it THIS PLUGIN holds SIZE. (Layout of
+ * 2026-12-19: before, RECALL MARKS and NAM MODELS were in BEHAVIOUR and SIZE in APPEARANCE.) Labels and hints stay inside the label column (measured in the editor tests). Pure,
  * unit tested (tests/test_back.cpp); the editor adds the callbacks, writes the stores and applies the changes.
  */
 #pragma once
@@ -33,11 +34,11 @@ enum SettingKey : int {
   kSetWear = 1,        // APPEARANCE: OFF / LIGHT / HEAVY              -> CommonPrefs::wear
   kSetTapeFont,        //             Zeyada / Rock Salt / Homemade Apple (stepper) -> CommonPrefs::tapeFont
   kSetValuesFont,      //             STANDARD / TAPE FONT            -> CommonPrefs::handwrittenValues
-  kSetSize,            //             75 % / 90 % / 100 % / 125 %     -> Prefs::size
-  kSetNotes,           //             HIDE / SHOW                     -> CommonPrefs::notesShown (the recall marks)
-  kSetRecallMode,      // BEHAVIOUR:  AUTO / MANUAL                   -> CommonPrefs::recallMarks
-  kSetMarkNow,         //             MARK NOW (button): the recall marks at the current values (the editor)
-  kSetModelFolders,    //             FOLDERS... (button): the model browser on the folder list (the editor)
+  kSetSize,            // THIS PLUGIN: 75 % / 90 % / 100 % / 125 %    -> Prefs::size
+  kSetNotes,           // APPEARANCE: HIDE / SHOW                     -> CommonPrefs::notesShown (the recall marks)
+  kSetRecallMode,      // APPEARANCE: AUTO / MANUAL                   -> CommonPrefs::recallMarks
+  kSetMarkNow,         // BEHAVIOUR:  MARK NOW (button): the recall marks at the current values (the editor)
+  kSetModelFolders,    // APPEARANCE: FOLDERS... (button): the model browser on the folder list (the editor)
 };
 
 namespace detail {
@@ -112,26 +113,26 @@ inline FairyTapes::Ui::BackContent backContent(const FairyTapes::Ui::CommonPrefs
   c.routing = doggystyleRouting();
   const auto A = BackColumn::Appearance;
   const auto B = BackColumn::Behaviour;
+  const auto P = BackColumn::ThisPlugin;
   c.items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, cp, p), 84));
   c.items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", cp.notesShown));
   c.items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
                                 selectedFor(kSetTapeFont, cp, p), true));
   c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", cp.handwrittenValues, 118));
-  std::vector<std::string> sizes;
-  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
-  c.items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
-  c.items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
+  c.items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
                                selectedFor(kSetRecallMode, cp, p)));
+  BackItem folders = buttonItem(kSetModelFolders, A, "NAM MODELS", "FOLDERS\xE2\x80\xA6", "");
+  folders.hint = "folders for every project";
+  c.items.push_back(folders);
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";
   c.items.push_back(mark);
-  BackItem folders = buttonItem(kSetModelFolders, B, "NAM MODELS", "FOLDERS\xE2\x80\xA6", "");
-  folders.hint = "folders for every project";
-  c.items.push_back(folders);
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  c.items.push_back(choiceItem(kSetSize, P, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
   c.notes = {
-      "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.",
-      "The marks set by MARK NOW are saved in the project, with the parameters; the NAM model folders are kept in your preferences, "
-      "not in the project.",
+      Back::kOwnershipNote,
+      projectNote("the tape writing and MARK NOW"),
       "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.",
       "Double-click on a knob returns it to its default, Alt + double-click to the recalled value (blue mark). Wheel: 2 % a notch, "
       "Shift for fine steps.",

@@ -12,8 +12,10 @@
  * (ui/prefs.h); LOOK > RE-ROLL (a new seed for the instance) and BEHAVIOUR > LATENCY: MIX / LIVE (spec 9b, state v3) stay
  * in the instance decor (state.h Behaviour, saved with the project). The recall marks items (2026-12-04, mandatory for
  * every plug-in, state v4) are RECALL MARKS and the MARK NOW button; the state still carries the mode, written with the
- * common value. Six and three rows fit the kTall template (seven rows a column). The notes go in the template's NOTES box
- * (at most four lines).
+ * common value. Since 2026-12-19 RECALL MARKS ends APPEARANCE (a common preference), BEHAVIOUR holds only what is saved in
+ * the project (LATENCY, MARK NOW) and SIZE sits under it in THIS PLUGIN. Six rows on the left, four on the right (two
+ * BEHAVIOUR rows, the THIS PLUGIN title, SIZE) fit the kTall template (seven rows a column). The notes go in the template's
+ * NOTES box (at most four lines).
  * ROUTING (ui/routing_diagram.h) and CREDITS (ui/credits.h) are filled here; MODES is a custom tab the editor draws from
  * ui/back_modes.h.
  */
@@ -38,11 +40,11 @@ enum SettingKey : int {
   kSetTapeFont,    //             Zeyada / Rock Salt / Homemade Apple (stepper) -> CommonPrefs::tapeFont
   kSetValuesFont,  //             STANDARD / TAPE FONT                       -> CommonPrefs::handwrittenValues
   kSetLook,        //             RE-ROLL (button): new seed, screws and tapes cleared (instance decor, not Prefs)
-  kSetSize,        //             75 % / 90 % / 100 % / 125 %                -> Prefs::size
+  kSetSize,        // THIS PLUGIN: 75 % / 90 % / 100 % / 125 %               -> Prefs::size
   kSetLatency,     // BEHAVIOUR:  MIX / LIVE                                  -> Behaviour::latency (instance decor)
   kSetNotes,       // APPEARANCE: HIDE / SHOW                                 -> CommonPrefs::notesShown (the recall marks)
-  kSetRecallMode,  // BEHAVIOUR:  AUTO / MANUAL                               -> CommonPrefs::recallMarks (the user's, not the decor)
-  kSetMarkNow,     //             MARK NOW (button): the recall marks at the current values (the editor)
+  kSetRecallMode,  // APPEARANCE: AUTO / MANUAL                               -> CommonPrefs::recallMarks (the user's, not the decor)
+  kSetMarkNow,     // BEHAVIOUR:  MARK NOW (button): the recall marks at the current values (the editor)
 };
 
 // Indices of the tabs in backContent().tabs.
@@ -121,7 +123,7 @@ inline bool applyBehaviourSetting(int key, int index, Behaviour& b) {
 inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const FairyTapes::Ui::CommonPrefs& cp, const Prefs& p,
                                                            const Behaviour& b = {}) {
   using namespace FairyTapes::Ui;
-  const auto A = BackColumn::Appearance, B = BackColumn::Behaviour;
+  const auto A = BackColumn::Appearance, B = BackColumn::Behaviour, P = BackColumn::ThisPlugin;
   std::vector<BackItem> items;
   items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, cp, p), 84));
   items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", cp.notesShown));
@@ -129,24 +131,24 @@ inline std::vector<FairyTapes::Ui::BackItem> settingsItems(const FairyTapes::Ui:
                               selectedFor(kSetTapeFont, cp, p), true));
   items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the knobs", "STANDARD", "TAPE FONT", cp.handwrittenValues, 118));
   items.push_back(buttonItem(kSetLook, A, "LOOK", "RE-ROLL", "new wear, dirt and screws"));
-  std::vector<std::string> sizes;
-  for (EditorSize s : detail::kSizes) sizes.emplace_back(FairyTapes::Ui::sizeLabel(s));
-  items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
+  items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
+                             selectedFor(kSetRecallMode, cp, p, b)));
   items.push_back(choiceItem(kSetLatency, B, "LATENCY", "LIVE: no delay", {"MIX", "LIVE"},
                              selectedFor(kSetLatency, cp, p, b)));
-  items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
-                             selectedFor(kSetRecallMode, cp, p, b)));
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";
   items.push_back(mark);
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(FairyTapes::Ui::sizeLabel(s));
+  items.push_back(choiceItem(kSetSize, P, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
   return items;
 }
 
 // The NOTES box of SETTINGS (the preview's notes, one line each).
 inline std::vector<std::string> settingsNotes() {
   return {
-      "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.",
-      "LATENCY is saved in the project: MIX looks about 100 ms ahead (host compensated), LIVE has no delay but reduces breaths late.",
+      FairyTapes::Ui::Back::kOwnershipNote,
+      FairyTapes::Ui::projectNote("LATENCY, RE-ROLL, the tape writing and MARK NOW"),
       "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed: RE-ROLL gives a new one.",
       "Double-click a knob for its default, Alt + double-click for the recalled value (the blue mark); click a clip LED to clear it.",
   };

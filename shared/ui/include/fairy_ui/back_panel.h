@@ -56,6 +56,11 @@ constexpr double kArrowWidth = 24, kArrowGap = 2;                         // ste
 constexpr double kNoteGap = 12;                                           // between a control and its note
 constexpr double kNotesFirstBaseline = 522, kNotesStep = 22;
 constexpr int kMaxNotes = 4;
+// THIS PLUGIN: the settings kept for this plug-in only (editor size, meter behaviour), in the BEHAVIOUR box under its rows.
+// The title takes one row: a line across the box broken by the title, the subtitle under it (as a box title and subtitle).
+constexpr const char* kThisPluginTitle = "THIS PLUGIN";
+constexpr const char* kThisPluginSubtitle = "saved for this plugin only";
+constexpr double kThisPluginLineY = 4, kThisPluginSubtitleY = 30;      // from the top of the title row
 
 constexpr BackBox kCreditsTitleBox{24, 102, 952, 118};
 constexpr double kVersionBaseline = 140, kLicenseFirstBaseline = 164, kLicenseStep = 20;
@@ -132,7 +137,9 @@ inline BackBox frontBackLinkBox(const BackLayout& L) { return backLinkBox(L); }
 inline BackBox frontBackLinkBox() { return backLinkBox(); }
 
 // ---- What a plug-in supplies -----------------------------------------------------------------------------------------
-enum class BackColumn { Appearance, Behaviour };
+// APPEARANCE: the user's preferences common to the suite (Common.prefs); BEHAVIOUR: saved with the project; THIS PLUGIN:
+// this plug-in's own preferences, drawn in the BEHAVIOUR box under its rows (see thisPluginTitleRow).
+enum class BackColumn { Appearance, Behaviour, ThisPlugin };
 enum class BackItemKind {
   Choice,    // a row of exclusive options (a toggle is a choice of two); onChange(index)
   Stepper,   // "<" name ">", wraps around; onChange(index)
@@ -151,6 +158,7 @@ struct BackItem {
   std::string note;          // dim, 10 px, right of the control (e.g. "new wear, dirt and screws")
   bool enabled = true;       // a disabled item is drawn at 40 % and ignores clicks
   bool tapeFontOptions = false;   // Stepper: option i is written in tape font i (Zeyada, Rock Salt, Homemade Apple)
+  int extraRows = 0;         // rows kept free under the item (a line the plug-in draws there); later rows move down
   std::function<void(int)> onChange;
   std::function<void()> onPress;
 };
@@ -212,19 +220,52 @@ struct BackContent {
   BackRouting routing;                 // the ROUTING tab: SIGNAL FLOW and LEGEND
 };
 
+// ---- The first two NOTES lines of SETTINGS (one scheme for every plug-in) ----------------------------------------------
+namespace Back {
+// Who owns the APPEARANCE settings (Common.prefs: every project, every plug-in); the first line of NOTES.
+constexpr const char* kOwnershipNote =
+    "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.";
+} // namespace Back
+// The second line of NOTES: "<what> are saved in the project, with the parameters." Only `what` changes from
+// plug-in to plug-in (its BEHAVIOUR rows, RE-ROLL, the tape writing, MARK NOW); the first letter is
+// made a capital. Empty `what`: an empty line.
+inline std::string projectNote(std::string what) {
+  if (what.empty()) return {};
+  if (what[0] >= 'a' && what[0] <= 'z') what[0] = static_cast<char>(what[0] - 'a' + 'A');
+  return what + " are saved in the project, with the parameters.";
+}
+
 // ---- Geometry of the items ---------------------------------------------------------------------------------------
 inline const BackBox& columnBox(BackColumn c, const BackLayout& L = Back::kTall) {
-  return c == BackColumn::Behaviour ? L.behaviour : L.appearance;
+  return c == BackColumn::Appearance ? L.appearance : L.behaviour;   // THIS PLUGIN sits in the BEHAVIOUR box
 }
 inline double labelX(BackColumn c, const BackLayout& L = Back::kTall) { return columnBox(c, L).x + Back::kLabelInset; }
 inline double itemRowY(int row, const BackLayout& L = Back::kTall) { return L.firstRowY + L.rowStep * row; }
 
-// The row of items[index] within its column (items are laid out in order, one row each).
+namespace detail {
+// The rows the items of `column` before `end` take (one each, plus the rows kept free under them).
+inline int rowsTaken(const std::vector<BackItem>& items, BackColumn column, std::size_t end) {
+  int rows = 0;
+  for (std::size_t i = 0; i < end && i < items.size(); ++i)
+    if (items[i].column == column) rows += 1 + std::max(0, items[i].extraRows);
+  return rows;
+}
+} // namespace detail
+
+// The row of the THIS PLUGIN title in the BEHAVIOUR box (right after the BEHAVIOUR rows), or -1 without THIS PLUGIN items.
+inline int thisPluginTitleRow(const std::vector<BackItem>& items) {
+  bool any = false;
+  for (const BackItem& it : items) any = any || it.column == BackColumn::ThisPlugin;
+  return any ? detail::rowsTaken(items, BackColumn::Behaviour, items.size()) : -1;
+}
+
+// The row of items[index] within its column (items are laid out in order, one row each plus their extraRows); THIS PLUGIN
+// rows follow the BEHAVIOUR rows and the title row.
 inline int itemRow(const std::vector<BackItem>& items, std::size_t index) {
-  int row = 0;
-  for (std::size_t i = 0; i < index && i < items.size(); ++i)
-    if (items[i].column == items[index].column) ++row;
-  return row;
+  if (index >= items.size()) return 0;
+  const BackColumn col = items[index].column;
+  const int row = detail::rowsTaken(items, col, index);
+  return col == BackColumn::ThisPlugin ? thisPluginTitleRow(items) + 1 + row : row;
 }
 
 inline double itemControlWidth(const BackItem& it) {
@@ -308,7 +349,7 @@ inline std::vector<std::string> backContentProblems(const BackContent& c, const 
     else if (it.kind != BackItemKind::Button && (it.selected < 0 || it.selected >= static_cast<int>(it.options.size())))
       out.push_back(name + ": selected out of range");
     const int row = itemRow(c.items, i);
-    if (row >= L.maxRows) out.push_back(name + ": too many rows in the column");
+    if (row + std::max(0, it.extraRows) >= L.maxRows) out.push_back(name + ": too many rows in the column");
     const BackBox b = itemControlBox(it, row, L), col = columnBox(it.column, L);
     if (b.x + b.w > col.x + col.w - 10 || b.y + b.h > col.y + col.h - 8) out.push_back(name + ": the control leaves its box");
   }

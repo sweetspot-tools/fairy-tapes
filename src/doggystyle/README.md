@@ -103,14 +103,14 @@ purpose). When the host stops processing, the meters go back to neutral after ab
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
 - **SETTINGS, Appearance** (saved in your preferences, for every project): WEAR Off / Light / Heavy, NOTES LAYER Hide /
-  Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple and VALUES FONT Standard / Tape font (the values
-  under the knobs, plain or handwritten) are shared by every Fairy Tapes plug-in: a choice made in one applies to all of
-  them, to every instance and to the ones opened later, and an editor that is already open follows within about a second.
-  SIZE 75 / 90 / 100 / 125 % (the editor window) is for Doggystyle only: the other plug-ins keep their own size.
-- **SETTINGS, Behaviour:** RECALL MARKS Auto / Manual (Auto: the marks are set at every project load; Manual: only with
-  MARK NOW, and the marks saved with the project are kept; it sits in this column but is one of your preferences, the
-  same for every project and every Fairy Tapes plug-in), **MARK NOW** (the marks at the current values, saved with the
-  project) and **NAM MODELS: FOLDERS...** (the model folders, in your preferences, not in the project).
+  Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values
+  under the knobs, plain or handwritten), RECALL MARKS Auto / Manual (Auto: the marks are set at every project load;
+  Manual: only with MARK NOW, and the marks saved with the project are kept) and **NAM MODELS: FOLDERS...** (the model
+  folders) are shared by every Fairy Tapes plug-in: a choice made in one applies to all of them, to every instance and to
+  the ones opened later, and an editor that is already open follows within about a second.
+- **SETTINGS, Behaviour** (saved in the project): **MARK NOW** (the marks at the current values).
+- **SETTINGS, This plugin** (saved for Doggystyle only): SIZE 75 / 90 / 100 / 125 % (the editor window); the other
+  plug-ins keep their own size.
 - **ROUTING:** the signal flow diagram above, with its legend.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
 

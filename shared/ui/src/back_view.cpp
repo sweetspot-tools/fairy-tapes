@@ -212,6 +212,22 @@ void BackView::drawSettings(CDrawContext* ctx, const CPoint& o) {
   text(ctx, kAppearanceSubtitle, o.x + a.x + a.w / 2, o.y + L.subtitleBaseline, f10_, kDimWhite, 1);
   text(ctx, kBehaviourSubtitle, o.x + b.x + b.w / 2, o.y + L.subtitleBaseline, f10_, kDimWhite, 1);
 
+  // THIS PLUGIN: a line across the BEHAVIOUR box, broken by the title as a box border is, and the subtitle under it
+  const int titleRow = thisPluginTitleRow(content_.items);
+  if (titleRow >= 0) {
+    const double ly = o.y + itemRowY(titleRow, L) + Back::kThisPluginLineY;
+    const double cx = o.x + b.x + b.w / 2;
+    ctx->setFont(f14_);
+    const double half = ctx->getStringWidth(Back::kThisPluginTitle) / 2 + 13;   // the gap of drawTitledBox
+    ctx->setFrameColor(kWhite);
+    ctx->setLineWidth(2);
+    ctx->setLineStyle(CLineStyle(CLineStyle::kLineCapRound, CLineStyle::kLineJoinRound));
+    ctx->drawLine(CPoint(o.x + b.x, ly), CPoint(cx - half, ly));
+    ctx->drawLine(CPoint(cx + half, ly), CPoint(o.x + b.x + b.w, ly));
+    text(ctx, Back::kThisPluginTitle, cx, ly + 5, f14_, kWhite, 1);
+    text(ctx, Back::kThisPluginSubtitle, cx, o.y + itemRowY(titleRow, L) + Back::kThisPluginSubtitleY, f10_, kDimWhite, 1);
+  }
+
   for (std::size_t i = 0; i < content_.items.size(); ++i) {
     const BackItem& it = content_.items[i];
     const int row = itemRow(content_.items, i);

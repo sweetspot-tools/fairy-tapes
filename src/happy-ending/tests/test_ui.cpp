@@ -1492,16 +1492,16 @@ void test_settings_items_reflect_prefs() {
             p.size = sizes[s];
             const auto items = settingsItems(c, p, o);
             ASSERT_TRUE(items.size() == 9);
-            const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook, kSetSize, kSetRecallMode, kSetMarkNow,
-                                kSetOversampling};
-            const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK", "SIZE", "RECALL MARKS", "MARK NOW",
-                                    "OVERSAMPLING"};
+            const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook, kSetRecallMode, kSetMarkNow,
+                                kSetOversampling, kSetSize};
+            const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK", "RECALL MARKS", "MARK NOW",
+                                    "OVERSAMPLING", "SIZE"};
             const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice,
-                                          BackItemKind::Button, BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Button,
+                                          BackItemKind::Button, BackItemKind::Choice, BackItemKind::Button, BackItemKind::Choice,
                                           BackItemKind::Choice};
             for (std::size_t i = 0; i < 9; ++i) {
               ASSERT_TRUE(items[i].key == keys[i] && items[i].label == labels[i] && items[i].kind == kinds[i]);
-              ASSERT_TRUE(items[i].column == (i >= 6 ? BackColumn::Behaviour : BackColumn::Appearance));
+              ASSERT_TRUE(items[i].column == (i == 8 ? BackColumn::ThisPlugin : i >= 6 ? BackColumn::Behaviour : BackColumn::Appearance));
               if (kinds[i] != BackItemKind::Button) ASSERT_TRUE(items[i].selected == selectedFor(keys[i], c, p, o));
             }
             ASSERT_TRUE(items[0].selected == w && (items[0].options == std::vector<std::string>{"OFF", "LIGHT", "HEAVY"}));
@@ -1511,31 +1511,35 @@ void test_settings_items_reflect_prefs() {
                         (items[2].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
             ASSERT_TRUE(items[3].selected == v && (items[3].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
             ASSERT_TRUE(items[4].options == std::vector<std::string>{"RE-ROLL"} && items[4].note == "new wear, dirt and screws");
-            ASSERT_TRUE(items[5].selected == s && items[5].hint == "editor size of this plugin" && items[5].cellWidth == 63);
-            ASSERT_TRUE((items[5].options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
-            ASSERT_TRUE(items[6].selected == (c.recallMarks == RecallMode::Manual ? 1 : 0) && items[6].hint == "same for all projects" &&
-                        items[6].cellWidth == 84);
-            ASSERT_TRUE((items[6].options == std::vector<std::string>{"AUTO", "MANUAL"}));
-            ASSERT_TRUE(items[7].options == std::vector<std::string>{"MARK NOW"} && items[7].hint == "marks at the current values");
-            ASSERT_TRUE(items[8].selected == o && items[8].hint == "CLIP, TUBE, FINAL, METALHEAD" && items[8].cellWidth == 63);
-            ASSERT_TRUE((items[8].options == std::vector<std::string>{"OFF", "2\xC3\x97", "4\xC3\x97"}));
+            ASSERT_TRUE(items[8].selected == s && items[8].hint == "editor size of this plugin" && items[8].cellWidth == 63);
+            ASSERT_TRUE((items[8].options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
+            ASSERT_TRUE(items[5].selected == (c.recallMarks == RecallMode::Manual ? 1 : 0) && items[5].hint == "same for all projects" &&
+                        items[5].cellWidth == 84);
+            ASSERT_TRUE((items[5].options == std::vector<std::string>{"AUTO", "MANUAL"}));
+            ASSERT_TRUE(items[6].options == std::vector<std::string>{"MARK NOW"} && items[6].hint == "marks at the current values");
+            ASSERT_TRUE(items[7].selected == o && items[7].hint == "CLIP, TUBE, FINAL, METALHEAD" && items[7].cellWidth == 63);
+            ASSERT_TRUE((items[7].options == std::vector<std::string>{"OFF", "2\xC3\x97", "4\xC3\x97"}));
+            ASSERT_TRUE(items[7].extraRows == 1);   // the row under OVERSAMPLING is its note
             ASSERT_TRUE(selectedFor(kSetOversampling, c, p, o) == o && selectedFor(kSetLook, c, p, o) == 0);
           }
   // an index out of range is limited, never trusted
-  ASSERT_TRUE(settingsItems({}, Prefs{}, 7)[8].selected == 2 && settingsItems({}, Prefs{}, -3)[8].selected == 0);
+  ASSERT_TRUE(settingsItems({}, Prefs{}, 7)[7].selected == 2 && settingsItems({}, Prefs{}, -3)[7].selected == 0);
   // the default OVERSAMPLING is the parameter's (2x)
-  ASSERT_TRUE(kParams[kOversampling].defaultIndex == 1 && settingsItems({}, Prefs{}, kParams[kOversampling].defaultIndex)[8].selected == 1);
+  ASSERT_TRUE(kParams[kOversampling].defaultIndex == 1 && settingsItems({}, Prefs{}, kParams[kOversampling].defaultIndex)[7].selected == 1);
   // RECALL MARKS shows the user's common choice (the instance decor has no say)
   CommonPrefs manual;
   manual.recallMarks = RecallMode::Manual;
-  ASSERT_TRUE(settingsItems(manual, Prefs{}, 1)[6].selected == 1 && selectedFor(kSetRecallMode, manual, Prefs{}, 1) == 1);
+  ASSERT_TRUE(settingsItems(manual, Prefs{}, 1)[5].selected == 1 && selectedFor(kSetRecallMode, manual, Prefs{}, 1) == 1);
   ASSERT_TRUE(selectedFor(kSetRecallMode, CommonPrefs{}, Prefs{}, 1) == 0);
   // The BEHAVIOUR rows and the OVERSAMPLING note (two text lines under its row: the hint, then the note) never meet: the
-  // note sits under the OVERSAMPLING row, after the two recall rows, inside the box.
+  // note sits under the OVERSAMPLING row, after MARK NOW, inside the box, in the row OVERSAMPLING keeps free; then the THIS
+  // PLUGIN title and SIZE (2026-12-19).
   {
     const auto all = settingsItems({}, Prefs{}, 1);
-    const int osRow = FairyTapes::Ui::itemRow(all, 8);
-    ASSERT_TRUE(osRow == 2 && FairyTapes::Ui::itemRow(all, 6) == 0 && FairyTapes::Ui::itemRow(all, 7) == 1);
+    const int osRow = FairyTapes::Ui::itemRow(all, 7);
+    ASSERT_TRUE(osRow == 1 && osRow == kOversamplingRow && FairyTapes::Ui::itemRow(all, 6) == 0);
+    ASSERT_TRUE(FairyTapes::Ui::thisPluginTitleRow(all) == 3 && FairyTapes::Ui::itemRow(all, 8) == 4);
+    ASSERT_TRUE(kOversamplingNoteBaseline + 6 <= FairyTapes::Ui::itemRowY(3, kBackLayout));   // the note above the title
     ASSERT_TRUE(kOversamplingNoteBaseline == FairyTapes::Ui::itemRowY(osRow, kBackLayout) + 50);
     ASSERT_TRUE(kOversamplingNoteBaseline + 6 <= kBackLayout.behaviour.y + kBackLayout.behaviour.h);
     int rows[2] = {0, 0};
@@ -1543,7 +1547,7 @@ void test_settings_items_reflect_prefs() {
       const int col = all[i].column == BackColumn::Appearance ? 0 : 1;
       rows[col] = std::max(rows[col], FairyTapes::Ui::itemRow(all, i) + 1);
     }
-    ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && rows[0] <= kBackLayout.maxRows);
+    ASSERT_TRUE(rows[0] == 6 && rows[1] == 5 && rows[1] <= kBackLayout.maxRows);
   }
 
   // The whole back: tabs, header, notes, the template accepts it (SETTINGS, the ROUTING diagram and CREDITS).
@@ -1562,7 +1566,7 @@ void test_settings_items_reflect_prefs() {
   const auto notes = settingsNotes();
   ASSERT_TRUE(notes.size() == 4 && content.notes == notes);
   ASSERT_TRUE(notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
-  ASSERT_TRUE(notes[1] == "OVERSAMPLING and the marks set by MARK NOW are saved in the project, together with the parameters.");
+  ASSERT_TRUE(notes[1] == "OVERSAMPLING, RE-ROLL, the tape writing and MARK NOW are saved in the project, with the parameters.");
   ASSERT_TRUE(notes[2] == "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.");
   ASSERT_TRUE(notes[3] == "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).");
   ASSERT_TRUE(std::string(oversamplingNote()) == "linear phase; the latency is reported to the host and changes only with this setting");

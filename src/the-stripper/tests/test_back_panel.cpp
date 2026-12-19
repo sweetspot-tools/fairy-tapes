@@ -188,8 +188,31 @@ void test_rows_show_the_preferences_and_the_recall_mode() {
   // RECALL MARKS is the user's, the same for all projects (spec 2026-12-18-common-prefs-design.md §10)
   CHECK(c.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(c, kKeyRecall))].hint == "same for all projects");
   CHECK(c.notes.size() == 4 && c.notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
-  CHECK(contains(c.notes[1], "RE-ROLL") && contains(c.notes[1], "MARK NOW") && contains(c.notes[1], "saved in the project, together with the parameters"));
-  CHECK(contains(c.notes[1], "meter"));   // what stays in The Stripper's own preferences file
+  CHECK(c.notes[0] == FairyTapes::Ui::Back::kOwnershipNote);
+  CHECK(c.notes[1] == "RE-ROLL, the tape writing and MARK NOW are saved in the project, with the parameters.");
+}
+
+// The columns (2026-12-19): APPEARANCE has the common preferences, RECALL MARKS and MODEL FOLDERS (Common.prefs), then LOOK
+// (no hint: the last row has no room under it for one);
+// BEHAVIOUR NAM INFERENCE and MARK NOW; THIS PLUGIN, under them, METER HOLD and METER RELEASE (The Stripper's own file).
+void test_rows_are_in_their_groups() {
+  using FairyTapes::Ui::BackColumn;
+  const auto c = content();
+  auto at = [&](int key) { return static_cast<std::size_t>(FairyTapes::Ui::findItem(c, key)); };
+  for (int key : {kKeyWear, kKeyNotes, kKeyTapeFont, kKeyValuesFont, kKeyReroll, kKeyRecall, kKeyFolders})
+    CHECK(c.items[at(key)].column == BackColumn::Appearance);
+  for (int key : {kKeyInference, kKeyMarkNow}) CHECK(c.items[at(key)].column == BackColumn::Behaviour);
+  for (int key : {kKeyHold, kKeyRelease}) CHECK(c.items[at(key)].column == BackColumn::ThisPlugin);
+  CHECK(FairyTapes::Ui::itemRow(c.items, at(kKeyRecall)) == 4 && FairyTapes::Ui::itemRow(c.items, at(kKeyFolders)) == 5);
+  CHECK(FairyTapes::Ui::itemRow(c.items, at(kKeyReroll)) == 6 && c.items[at(kKeyReroll)].hint.empty());
+  // every hint (baseline 32 px under its row) above the bottom border of its box
+  const auto& L = FairyTapes::Ui::Back::kTall;
+  for (std::size_t i = 0; i < c.items.size(); ++i)
+    if (!c.items[i].hint.empty())
+      CHECK(FairyTapes::Ui::itemRowY(FairyTapes::Ui::itemRow(c.items, i), L) + 32 + 6 <=
+            FairyTapes::Ui::columnBox(c.items[i].column, L).y + FairyTapes::Ui::columnBox(c.items[i].column, L).h);
+  CHECK(FairyTapes::Ui::thisPluginTitleRow(c.items) == 2);
+  CHECK(FairyTapes::Ui::itemRow(c.items, at(kKeyHold)) == 3 && FairyTapes::Ui::itemRow(c.items, at(kKeyRelease)) == 4);
 }
 
 void test_what_is_not_available_yet_is_dimmed() {
@@ -292,6 +315,7 @@ int main() {
   test_tabs();
   test_the_content_fits_the_common_template();
   test_rows_show_the_preferences_and_the_recall_mode();
+  test_rows_are_in_their_groups();
   test_what_is_not_available_yet_is_dimmed();
   test_changing_a_row_changes_the_preferences_and_presses_call_the_editor();
   test_routing_matches_the_engine_and_the_panel();

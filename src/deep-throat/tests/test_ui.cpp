@@ -1182,8 +1182,8 @@ void test_settings_size_row() {
     p.size = sizes[i];
     const auto items = settingsItems(CommonPrefs{}, p);
     ASSERT_TRUE(items.size() == 9);
-    const auto& it = items[5];
-    ASSERT_TRUE(it.key == kSetSize && it.label == "SIZE" && it.kind == BackItemKind::Choice && it.column == BackColumn::Appearance);
+    const auto& it = items[8];   // the last item, alone in THIS PLUGIN (2026-12-19)
+    ASSERT_TRUE(it.key == kSetSize && it.label == "SIZE" && it.kind == BackItemKind::Choice && it.column == BackColumn::ThisPlugin);
     ASSERT_TRUE((it.options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}) && !it.hint.empty());
     ASSERT_TRUE(it.selected == i && selectedFor(kSetSize, CommonPrefs{}, p) == i);
     const auto problems = FairyTapes::Ui::backContentProblems(backContent(CommonPrefs{}, p), FairyTapes::Ui::backLayoutFor(kEditorHeight));
@@ -1230,14 +1230,14 @@ void test_settings_latency_row() {
     b.latency = m;
     const auto items = settingsItems(CommonPrefs{}, Prefs{}, b);
     ASSERT_TRUE(items.size() == 9);
-    const auto& it = items[6];
+    const auto& it = items[6];   // the first BEHAVIOUR row
     ASSERT_TRUE(it.key == kSetLatency && it.label == "LATENCY" && it.kind == BackItemKind::Choice);
     ASSERT_TRUE(it.column == BackColumn::Behaviour && !it.hint.empty());
     ASSERT_TRUE((it.options == std::vector<std::string>{"MIX", "LIVE"}));
     ASSERT_TRUE(it.selected == (m == LatencyMode::Live ? 1 : 0) && selectedFor(kSetLatency, CommonPrefs{}, Prefs{}, b) == it.selected);
     for (const auto& other : items)
-      if (other.key != kSetLatency && other.key != kSetRecallMode && other.key != kSetMarkNow)
-        ASSERT_TRUE(other.column == BackColumn::Appearance);
+      if (other.key != kSetLatency && other.key != kSetMarkNow && other.key != kSetSize)
+        ASSERT_TRUE(other.column == BackColumn::Appearance);   // RECALL MARKS too, since 2026-12-19
     const auto content = backContent(CommonPrefs{}, Prefs{}, b);
     const auto problems = FairyTapes::Ui::backContentProblems(content, FairyTapes::Ui::backLayoutFor(kEditorHeight));
     for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
@@ -1253,26 +1253,25 @@ void test_settings_latency_row() {
   for (int key : {(int)kSetWear, (int)kSetTapeFont, (int)kSetValuesFont, (int)kSetLook, (int)kSetSize, (int)kSetRecallMode, 0})
     ASSERT_TRUE(!applyBehaviourSetting(key, 1, b));   // RECALL MARKS is not an instance setting any more
   ASSERT_TRUE(!applySetting(kSetLatency, 1, c, p));   // not a preference
-  // The notes say what the setting does (one line of the box each).
-  std::string notes;
-  for (const auto& n : settingsNotes()) notes += n + "\n";
-  ASSERT_TRUE(notes.find("LATENCY") != std::string::npos && notes.find("LIVE") != std::string::npos);
+  // The second note says LATENCY is saved in the project (the scheme of every plug-in, 2026-12-19); the hint says LIVE.
+  ASSERT_TRUE(settingsNotes()[1] == "LATENCY, RE-ROLL, the tape writing and MARK NOW are saved in the project, with the parameters.");
+  ASSERT_TRUE(settingsNotes()[0] == FairyTapes::Ui::Back::kOwnershipNote);
 }
 
-// The recall marks (DESIGN_SYSTEM, 2026-12-04, mandatory for every plug-in; The Stripper's items): BEHAVIOUR has RECALL
-// MARKS AUTO / MANUAL (a common preference since 2026-12-18, Common.prefs: the same for every project, instance and plug-in) and
-// the MARK NOW button under LATENCY; the fourth
-// note tells the double click and the Alt + double click; the template (kTall rows) takes the six APPEARANCE rows and the
-// three BEHAVIOUR rows with every hint off the bottom border.
+// The recall marks (DESIGN_SYSTEM, 2026-12-04, mandatory for every plug-in; The Stripper's items): APPEARANCE ends with
+// RECALL MARKS AUTO / MANUAL (a common preference since 2026-12-18, Common.prefs: the same for every project, instance and
+// plug-in; in APPEARANCE since 2026-12-19), BEHAVIOUR has the MARK NOW button under LATENCY; the fourth note tells the
+// double click and the Alt + double click; the template (kTall rows) takes the six APPEARANCE rows and, on the right, the
+// two BEHAVIOUR rows, the THIS PLUGIN title and SIZE, with every hint off the bottom border.
 void test_settings_recall_rows() {
   using FairyTapes::Ui::BackColumn;
   using FairyTapes::Ui::BackItemKind;
   const auto items = settingsItems(CommonPrefs{}, Prefs{}, Behaviour{});
   ASSERT_TRUE(items.size() == 9);
-  const auto& mode = items[7];
-  const auto& mark = items[8];
+  const auto& mode = items[5];
+  const auto& mark = items[7];
   ASSERT_TRUE(mode.key == kSetRecallMode && mode.label == "RECALL MARKS" && mode.kind == BackItemKind::Choice);
-  ASSERT_TRUE(mode.column == BackColumn::Behaviour && mode.hint == "same for all projects" && mode.cellWidth == 84);
+  ASSERT_TRUE(mode.column == BackColumn::Appearance && mode.hint == "same for all projects" && mode.cellWidth == 84);
   ASSERT_TRUE((mode.options == std::vector<std::string>{"AUTO", "MANUAL"}) && mode.selected == 0);   // Auto by default
   ASSERT_TRUE(mark.key == kSetMarkNow && mark.label == "MARK NOW" && mark.kind == BackItemKind::Button);
   ASSERT_TRUE(mark.column == BackColumn::Behaviour && mark.hint == "marks at the current values" && mark.cellWidth == 120);
@@ -1282,12 +1281,12 @@ void test_settings_recall_rows() {
   Prefs p;
   Behaviour b;
   ASSERT_TRUE(applySetting(kSetRecallMode, 1, c, p) && c.recallMarks == RecallMode::Manual && b.recallMode == 0);
-  ASSERT_TRUE(selectedFor(kSetRecallMode, c, p, b) == 1 && settingsItems(c, p, b)[7].selected == 1);
+  ASSERT_TRUE(selectedFor(kSetRecallMode, c, p, b) == 1 && settingsItems(c, p, b)[5].selected == 1);
   ASSERT_TRUE(!applySetting(kSetRecallMode, 2, c, p) && !applySetting(kSetRecallMode, -1, c, p) && c.recallMarks == RecallMode::Manual);
   ASSERT_TRUE(!applyBehaviourSetting(kSetRecallMode, 1, b) && !applyBehaviourSetting(kSetMarkNow, 0, b) && b.recallMode == 0);
   b.recallMode = 1;   // what the state says does not move the row
   c.recallMarks = RecallMode::Auto;
-  ASSERT_TRUE(selectedFor(kSetRecallMode, c, p, b) == 0 && settingsItems(c, p, b)[7].selected == 0);
+  ASSERT_TRUE(selectedFor(kSetRecallMode, c, p, b) == 0 && settingsItems(c, p, b)[5].selected == 0);
   b.recallMode = 7;
   ASSERT_TRUE(selectedFor(kSetRecallMode, c, p, b) == 0);
   const auto notes = settingsNotes();
@@ -1303,7 +1302,8 @@ void test_settings_recall_rows() {
     const auto& box = col == 0 ? L.appearance : L.behaviour;
     ASSERT_TRUE(FairyTapes::Ui::itemRowY(row, L) + 32 + 6 <= box.y + box.h);   // the hint's descenders off the border
   }
-  ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && L.rowStep - 32 >= 4);
+  ASSERT_TRUE(rows[0] == 6 && rows[1] == 4 && L.rowStep - 32 >= 4);   // right: LATENCY, MARK NOW, the title, SIZE
+  ASSERT_TRUE(FairyTapes::Ui::thisPluginTitleRow(items) == 2);
   const auto problems = FairyTapes::Ui::backContentProblems(backContent(c, p, b), L);
   for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
   ASSERT_TRUE(problems.empty());

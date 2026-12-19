@@ -188,7 +188,7 @@ void test_back_layout_matches_the_editor_height() {
 }
 
 // Hotline's own back geometry (ui/back_layout.h, since the recall marks): APPEARANCE has five rows (WEAR, NOTES LAYER, TAPE
-// FONT, VALUES FONT, SIZE), BEHAVIOUR two (RECALL MARKS, MARK NOW). A row every 36 px, so a hint (baseline 32 px under its
+// FONT, VALUES FONT, RECALL MARKS), the right column three (MARK NOW, the THIS PLUGIN title, SIZE; 2026-12-19). A row every 36 px, so a hint (baseline 32 px under its
 // row top) clears the next row; every row and hint inside its box; the boxes apart; DEVICES, ROUTING and CREDITS as kShort.
 void test_back_layout_fits_the_settings() {
   using FairyTapes::Ui::Back::kShort;
@@ -205,7 +205,7 @@ void test_back_layout_fits_the_settings() {
     const double y = FairyTapes::Ui::itemRowY(row, L);
     ASSERT_TRUE(y >= L.subtitleBaseline + 8 && y + 32 + 6 <= box.y + box.h);   // the hint's descenders off the border
   }
-  ASSERT_TRUE(rows[0] == 5 && rows[1] == 2 && L.maxRows >= 5);
+  ASSERT_TRUE(rows[0] == 5 && rows[1] == 3 && L.maxRows >= 5 && FairyTapes::Ui::thisPluginTitleRow(c.items) == 1);
   ASSERT_TRUE(L.appearance.y + L.appearance.h + 8 <= L.notes.y && L.behaviour.h == L.appearance.h);
   ASSERT_TRUE(L.notes.y + L.notes.h <= L.height - 12);
   ASSERT_TRUE(L.notesFirstBaseline + L.notesStep * (static_cast<double>(c.notes.size()) - 1) + 6 <= L.notes.y + L.notes.h);
@@ -314,9 +314,9 @@ void test_settings_rows_and_recall_marks() {
       {kSetNotes, BackColumn::Appearance, BackItemKind::Choice, "NOTES LAYER", {"HIDE", "SHOW"}},
       {kSetTapeFont, BackColumn::Appearance, BackItemKind::Stepper, "TAPE FONT", {"Zeyada", "Rock Salt", "Homemade Apple"}},
       {kSetValuesFont, BackColumn::Appearance, BackItemKind::Choice, "VALUES FONT", {"STANDARD", "TAPE FONT"}},
-      {kSetSize, BackColumn::Appearance, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
-      {kSetRecallMode, BackColumn::Behaviour, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},
+      {kSetRecallMode, BackColumn::Appearance, BackItemKind::Choice, "RECALL MARKS", {"AUTO", "MANUAL"}},
       {kSetMarkNow, BackColumn::Behaviour, BackItemKind::Button, "MARK NOW", {"MARK NOW"}},
+      {kSetSize, BackColumn::ThisPlugin, BackItemKind::Choice, "SIZE", {"75 %", "90 %", "100 %", "125 %"}},
   };
   ASSERT_TRUE(c.items.size() == rows.size());
   for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -338,7 +338,7 @@ void test_settings_rows_and_recall_marks() {
 
 // SIZE (DESIGN_SYSTEM, every plug-in its own): the fourth APPEARANCE row, 75 / 90 / 100 / 125 %, the preference of this
 // plug-in (Prefs::size, key size= in Hotline.prefs, default 100); a click changes only that field. The short back
-// (ui/back_layout.h, five APPEARANCE rows) takes it.
+// (ui/back_layout.h) takes it in THIS PLUGIN, under MARK NOW (2026-12-19).
 void test_settings_size_row() {
   using FairyTapes::Ui::EditorSize;
   const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
@@ -348,18 +348,19 @@ void test_settings_size_row() {
     Prefs p;
     p.size = sizes[i];
     const auto c = backContent(CommonPrefs{}, p);
-    ASSERT_TRUE(c.items[4].key == kSetSize);   // the last APPEARANCE row
+    ASSERT_TRUE(c.items.back().key == kSetSize);   // the last item, alone in THIS PLUGIN
     const auto* it = item(c, kSetSize);
-    ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::Appearance);
+    ASSERT_TRUE(it->label == "SIZE" && it->kind == BackItemKind::Choice && it->column == BackColumn::ThisPlugin);
     ASSERT_TRUE((it->options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
     ASSERT_TRUE(it->hint == "editor size of this plugin" && it->cellWidth == 63);
     ASSERT_TRUE(it->selected == i && selectedFor(kSetSize, CommonPrefs{}, p) == i);
     const auto problems = FairyTapes::Ui::backContentProblems(c, kBackLayout);
     for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
     ASSERT_TRUE(problems.empty());
-    // the row and its hint (32 px under the row top) inside the APPEARANCE box
+    // the row (the third on the right) and its hint (32 px under the row top) inside the BEHAVIOUR box
     const auto& L = kBackLayout;
-    ASSERT_TRUE(FairyTapes::Ui::itemRowY(4, L) + 32 + 6 <= L.appearance.y + L.appearance.h);
+    ASSERT_TRUE(FairyTapes::Ui::itemRow(c.items, c.items.size() - 1) == 2);
+    ASSERT_TRUE(FairyTapes::Ui::itemRowY(2, L) + 32 + 6 <= L.behaviour.y + L.behaviour.h);
     CommonPrefs common;
     common.wear = WearLevel::Heavy;
     common.tapeFont = TapeFontId::RockSalt;
@@ -385,9 +386,10 @@ void test_settings_notes_in_english() {
   std::string all;
   for (const auto& n : c.notes) all += n + "\n";
   // nothing on SETTINGS is stored in the project any more except the marks MARK NOW makes
-  ASSERT_TRUE(c.notes[1] == "MARK NOW saves the recall marks in the project, together with the parameters.");
+  ASSERT_TRUE(c.notes[1] == "The tape writing and MARK NOW are saved in the project, with the parameters.");
   ASSERT_TRUE(!contains(all, "Behaviour settings"));
   ASSERT_TRUE(c.notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
+  ASSERT_TRUE(c.notes[0] == FairyTapes::Ui::Back::kOwnershipNote);
   ASSERT_TRUE(c.notes.size() == 4 && contains(c.notes[3], "Alt + double-click returns it to the recalled value"));
 }
 

@@ -126,18 +126,17 @@ IN/OUT meters and the clip LEDs stay lit. Dimmed controls still respond (on purp
 
 **Back panel.** Click **BACK →** at the top right to turn the panel (about 0.8 s); **← BACK** turns it to the front.
 
-- **SETTINGS, Appearance** (saved in your preferences, for every project and every Fairy Tapes plug-in, except SIZE):
-  WEAR Off / Light / Heavy; NOTES LAYER Hide /
-  Show (the recall marks); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT Standard / Tape
-  font (the yellow values under the knobs); LOOK **Re-roll** (a new seed: new wear, tapes and screws; screw rotations
-  back to 0 and blank tapes); SIZE 75 / 90 / 100 / 125 % (the editor window, for Pillow Talk only: the other plug-ins
-  keep their own size).
+- **SETTINGS, Appearance** (saved in your preferences, for every project and every Fairy Tapes plug-in): WEAR Off /
+  Light / Heavy; NOTES LAYER Hide / Show (the recall marks); TAPE FONT Zeyada / Rock Salt / Homemade Apple; VALUES FONT
+  Standard / Tape font (the yellow values under the knobs); LOOK **Re-roll** (a new seed, saved with the project: new
+  wear, tapes and screws; screw rotations back to 0 and blank tapes); RECALL MARKS Auto / Manual (Auto: the marks are set
+  at every project load; Manual: only with MARK NOW). A project saved in Manual and opened while your choice is Auto
+  starts from Auto: its saved marks are replaced by the values just loaded.
 - **SETTINGS, Behaviour** (saved in the project): DISPLAY WINDOW 3 / 6 / 12 s; DISPLAY PEAKS Off / 1.5 / 3 s (default
   1.5 s); TEMPO FALLBACK 90 / 100 / 120 / 140 BPM (default 120: the tempo used for note values when the host sends none);
-  **MARK NOW** (the marks at the current values, kept with the project). RECALL MARKS Auto / Manual sits in this column
-  but is one of your preferences, the same for every project and every Fairy Tapes plug-in (Auto: the marks are set at
-  every project load; Manual: only with MARK NOW). A project saved in Manual and opened while your choice is Auto starts
-  from Auto: its saved marks are replaced by the values just loaded.
+  **MARK NOW** (the marks at the current values, kept with the project).
+- **SETTINGS, This plugin** (saved for Pillow Talk only): SIZE 75 / 90 / 100 / 125 % (the editor window); the other
+  plug-ins keep their own size.
 - **ROUTING:** the signal flow diagram shown above.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.
 

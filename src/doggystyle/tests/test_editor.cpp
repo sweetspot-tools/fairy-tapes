@@ -1615,6 +1615,15 @@ void test_settings_text_fits_the_label_column() {
       fits = false;
     }
   }
+  // every NOTES line (12 px bold) inside the NOTES box, with the label inset on both sides
+  ctx->setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Arial", 12, VSTGUI::kBoldFace));
+  for (const std::string& note : content.notes) {
+    const double room = kBackLayout.notes.w - 2 * FairyTapes::Ui::Back::kLabelInset, w = ctx->getStringWidth(note.c_str());
+    if (w > room) {
+      std::fprintf(stderr, "  note %.0f px, room %.0f px: %s\n", w, room, note.c_str());
+      fits = false;
+    }
+  }
   ctx->endDraw();
   ASSERT_TRUE(fits);
 }

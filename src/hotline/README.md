@@ -124,15 +124,14 @@ LED dims. Dimmed controls still respond (on purpose).
 
 **Back panel.** Click **BACK →** at the top right to turn the panel; **← BACK** turns it to the front.
 
-- **SETTINGS, Appearance** (saved in your preferences, for every project and every Fairy Tapes plug-in, except SIZE): WEAR
-  Off / Light / Heavy, NOTES LAYER Hide / Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES
-  FONT Standard / Tape font (the values under the knobs, handwritten or plain) and SIZE 75 / 90 / 100 / 125 % (the editor
-  window, for Hotline only: the other plug-ins keep their own size).
-- **SETTINGS, Behaviour:** RECALL MARKS Auto / Manual (Auto: the marks are set at every project load; Manual: only with
-  MARK NOW, and the marks saved with the project are kept). It sits in this column but is one of your preferences, the
-  same for every project and every Fairy Tapes plug-in. A project saved in Manual and opened while your choice is Auto
-  starts from Auto: its saved marks are replaced by the values just loaded. **MARK NOW** (the marks at the current values,
-  saved with the project).
+- **SETTINGS, Appearance** (saved in your preferences, for every project and every Fairy Tapes plug-in): WEAR Off / Light /
+  Heavy, NOTES LAYER Hide / Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard /
+  Tape font (the values under the knobs, handwritten or plain) and RECALL MARKS Auto / Manual (Auto: the marks are set at
+  every project load; Manual: only with MARK NOW, and the marks saved with the project are kept). A project saved in
+  Manual and opened while your choice is Auto starts from Auto: its saved marks are replaced by the values just loaded.
+- **SETTINGS, Behaviour** (saved in the project): **MARK NOW** (the marks at the current values).
+- **SETTINGS, This plugin** (saved for Hotline only): SIZE 75 / 90 / 100 / 125 % (the editor window); the other plug-ins
+  keep their own size.
 - **DEVICES:** the block values of the six devices (the table above).
 - **ROUTING:** the signal flow diagram.
 - **CREDITS:** version, licence, third-party components with author and licence, legal notices.

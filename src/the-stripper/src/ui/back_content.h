@@ -5,6 +5,8 @@
  * TAPE FONT, VALUES FONT and RECALL MARKS are the suite's common preferences (Common.prefs): each change goes through
  * `changeCommon` with a mutation that sets only the field of its row. METER HOLD, METER RELEASE (and the tab, from the editor)
  * are The Stripper's own preferences and go through `changePreference`. The editor saves, applies and refreshes the rows.
+ * Groups (2026-12-19): APPEARANCE holds the common preferences, RECALL MARKS and MODEL FOLDERS (all in Common.prefs), then
+ * LOOK; BEHAVIOUR NAM INFERENCE (dimmed) and MARK NOW; THIS PLUGIN, under BEHAVIOUR, METER HOLD and METER RELEASE.
  */
 
 #pragma once
@@ -21,8 +23,8 @@ namespace FairyTapes::TheStripper::Ui {
 
 // The keys of the rows (BackItem::key), used to refresh a row from outside.
 enum BackKey : int {
-  kKeyWear = 1, kKeyNotes, kKeyTapeFont, kKeyValuesFont, kKeyHold, kKeyRelease, kKeyReroll,   // APPEARANCE
-  kKeyInference, kKeyRecall, kKeyMarkNow, kKeyFolders,                       // BEHAVIOUR
+  kKeyWear = 1, kKeyNotes, kKeyTapeFont, kKeyValuesFont, kKeyHold, kKeyRelease, kKeyReroll,   // APPEARANCE (HOLD, RELEASE: THIS PLUGIN)
+  kKeyInference, kKeyRecall, kKeyMarkNow, kKeyFolders,                       // BEHAVIOUR (RECALL, FOLDERS: APPEARANCE)
 };
 
 // What the editor wires to the rows.
@@ -54,7 +56,7 @@ inline FairyTapes::Ui::BackContent makeBackContent(const FairyTapes::Ui::CommonP
     };
   };
 
-  // APPEARANCE (kept for the user, valid in every project and every Fairy Tapes plug-in; METER HOLD and RELEASE: The Stripper's)
+  // APPEARANCE (kept for the user, valid in every project and every Fairy Tapes plug-in)
   BackItem wear = choiceItem(kKeyWear, BackColumn::Appearance, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, wearIndex(common));
   wear.onChange = commonChange(setWearIndex);
   BackItem notes = choiceItem(kKeyNotes, BackColumn::Appearance, "NOTES LAYER", "tape and pen marks on the values", {"HIDE", "SHOW"}, notesIndex(common));
@@ -65,32 +67,32 @@ inline FairyTapes::Ui::BackContent makeBackContent(const FairyTapes::Ui::CommonP
   BackItem values = choiceItem(kKeyValuesFont, BackColumn::Appearance, "VALUES FONT", "values under the knobs", {"STANDARD", "TAPE FONT"},
                                valuesFontIndex(common), 118);
   values.onChange = commonChange(setValuesFontIndex);
-  BackItem hold = choiceItem(kKeyHold, BackColumn::Appearance, "METER HOLD", "peak marker of the level meters", {"OFF", "1.5 S", "3 S", "INF"},
+  // THIS PLUGIN (The Stripper's own file)
+  BackItem hold = choiceItem(kKeyHold, BackColumn::ThisPlugin, "METER HOLD", "peak marker of the level meters", {"OFF", "1.5 S", "3 S", "INF"},
                              holdIndex(prefs), 63);
   hold.onChange = prefChange(setHoldIndex);
-  BackItem release = choiceItem(kKeyRelease, BackColumn::Appearance, "METER RELEASE", "fall of the peak marker", {"SLOW", "NORMAL", "FAST"},
+  BackItem release = choiceItem(kKeyRelease, BackColumn::ThisPlugin, "METER RELEASE", "fall of the peak marker", {"SLOW", "NORMAL", "FAST"},
                                 releaseIndex(prefs));
   release.onChange = prefChange(setReleaseIndex);
   BackItem look = buttonItem(kKeyReroll, BackColumn::Appearance, "LOOK", "RE-ROLL", "new wear, dirt and writing");
   look.onPress = act.reroll;
 
-  // BEHAVIOUR: NAM INFERENCE and the rest of what is not available yet are dimmed. RECALL MARKS is a common preference (the
-  // same for all projects and plug-ins), MARK NOW acts on this instance (saved with the project).
+  // BEHAVIOUR: NAM INFERENCE and the rest of what is not available yet are dimmed; MARK NOW acts on this instance (saved
+  // with the project). RECALL MARKS and MODEL FOLDERS are common preferences (the same for all projects and plug-ins): APPEARANCE.
   BackItem inference = choiceItem(kKeyInference, BackColumn::Behaviour, "NAM INFERENCE", "needs the GPU build", {"AUTO", "GPU", "CPU"}, 0);
   inference.enabled = false;
-  BackItem recall = choiceItem(kKeyRecall, BackColumn::Behaviour, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"}, recallIndex(common));
+  BackItem recall = choiceItem(kKeyRecall, BackColumn::Appearance, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"}, recallIndex(common));
   recall.onChange = commonChange(setRecallIndex);
   BackItem mark = buttonItem(kKeyMarkNow, BackColumn::Behaviour, "MARK NOW", "MARK NOW", "");
   mark.hint = "set the marks to the current values";
   mark.onPress = act.markNow;
-  BackItem folders = buttonItem(kKeyFolders, BackColumn::Behaviour, "MODEL FOLDERS", "MANAGE...", "");
+  BackItem folders = buttonItem(kKeyFolders, BackColumn::Appearance, "MODEL FOLDERS", "MANAGE...", "");
   folders.hint = "where the picker looks for models";
   folders.onPress = act.manageFolders;
 
-  c.items = {wear, notes, tape, values, hold, release, look, inference, recall, mark, folders};
-  c.notes = {"Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.",
-             "RE-ROLL, MARK NOW and the tape writing are saved in the project, together with the parameters; the meter settings "
-             "are for The Stripper only.",
+  // LOOK last on the left: it has no hint, and the seventh row of the box has no room under it for one
+  c.items = {wear, notes, tape, values, recall, folders, look, inference, mark, hold, release};
+  c.notes = {Back::kOwnershipNote, projectNote("RE-ROLL, the tape writing and MARK NOW"),
              "The wear (scratches, tape, screws) is made once per instance from a saved seed and never changes by itself.",
              "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark)."};
 
