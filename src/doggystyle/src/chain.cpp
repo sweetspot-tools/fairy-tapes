@@ -40,7 +40,7 @@ void Chain::setParams(const double* p) {
   active_.set(p[kBypass] >= 0.5 ? 0.0f : 1.0f);
   inputGain_.set(static_cast<float>(dbToLinear(gainDbFromNorm(p[kInput]))));
   outputGain_.set(static_cast<float>(dbToLinear(gainDbFromNorm(p[kOutput]))));
-  namOn_ = p[kNamBypass] < 0.5;
+  namOn_ = namStageOn(p[kNamBypass]);   // never while NAM is unavailable (kNamEnabled, params.h)
   namDrive_ = static_cast<float>(p[kNamDrive]);
   parallel_.setParams(toParallelParams(p));
 }

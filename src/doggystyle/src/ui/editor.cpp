@@ -118,13 +118,27 @@ std::filesystem::path userPrefsFile() {
   }
 }
 
+// The suite's common preferences file (Common.prefs); empty when the folder is unknown or the environment cannot be read.
+std::filesystem::path userCommonFile() {
+  try {
+    return FairyTapes::Ui::commonPrefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
+// The back's rows that show a common preference (RECALL MARKS apart: applyRecallRow).
+constexpr int kCommonKeys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont};
+
 // The value of a parameter as its control shows it: NAM IN is the inverse of NAM Bypass, the Slap Ratio sits on the step
 // the DSP plays (slapRatioIndexFromNorm), the others as they are.
 double controlValueOf(ParamID id, double norm) {
-  if (id == kNamBypass) return namInFromParam(norm) ? 1.0 : 0.0;
+  if (id == kNamBypass) return namStageOn(norm) ? 1.0 : 0.0;   // lit only when the stage runs: never while NAM is unavailable
   if (id == kSlapRatio) return FairyTapes::Ui::normFromChoiceIndex(slapRatioIndexFromNorm(norm), kNumSlapRatios);
   return norm;
 }
+// A parameter the user cannot change from the panel: NAM Bypass while NAM is unavailable (kNamEnabled, params.h).
+constexpr bool lockedParam(int32_t tag) { return !kNamEnabled && tag == static_cast<int32_t>(kNamBypass); }
 double paramValueOf(ParamID id, double controlValue) {
   return id == kNamBypass ? namParamFromIn(controlValue >= 0.5) : controlValue;
 }
@@ -174,24 +188,25 @@ private:
 FairyTapes::Ui::ModelFolderStore modelFolderStore() {
   FairyTapes::Ui::ModelFolderStore store;
   store.load = []() -> std::optional<std::vector<std::string>> {
-    const auto file = userPrefsFile();
+    const auto file = userCommonFile();
     if (file.empty()) return std::nullopt;
     try {
-      const Prefs p = loadPrefs(file);
-      if (!p.modelFoldersConfigured) return std::nullopt;
-      return p.modelFolders;
+      const FairyTapes::Ui::CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(file);
+      if (!c.modelFoldersConfigured) return std::nullopt;
+      return c.modelFolders;
     } catch (...) {
       return std::nullopt;
     }
   };
   store.save = [](const std::vector<std::string>& folders) {
-    const auto file = userPrefsFile();
+    const auto file = userCommonFile();
     if (file.empty()) return;
     try {
-      Prefs p = loadPrefs(file);   // keep the other preferences as they are
-      p.modelFoldersConfigured = true;
-      p.modelFolders = folders;
-      savePrefs(file, p);
+      // Only the folder list changes, over the file as it is now: the other keys (another plug-in's choices) stay.
+      FairyTapes::Ui::updateCommonPrefs(file, [&](FairyTapes::Ui::CommonPrefs& c) {
+        c.modelFoldersConfigured = true;
+        c.modelFolders = folders;
+      });
     } catch (...) {
     }
   };
@@ -208,6 +223,7 @@ Editor::Editor(Steinberg::Vst::EditController* controller)
   // writing is laid out; without them the writing falls back to the system font.
   FairyTapes::Ui::loadBundledTapeFonts();
   loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
+  loadCommon();
 }
 
 Editor::~Editor() {
@@ -267,7 +283,7 @@ bool Editor::applyWindowSize(double scale, EditorSize size) {
 
 void Editor::setSize(EditorSize size) {
   prefs_.size = size;
-  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, common_, prefs_));
   if (size != size_) applyWindowSize(scale_, size);   // refused: the window stays; the preference applies at the next open
 }
 
@@ -280,20 +296,45 @@ void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
   }
   const EditorSize sizeChoice = prefs_.size;
   prefsFile_ = file;
-  prefs_ = p;   // the fields the editor does not show (model folders) are kept for the next save
-  if (!withSize) prefs_.size = sizeChoice;
-  setWearLevel(p.wear);
-  setTapeFont(tapeFontIdOf(p.tapeFont));
-  setHandwrittenValues(p.handwrittenValues);
-  applyNotesLayer();
+  prefs_ = p;
+  if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
   if (withSize) applyWindowSize(scale_, p.size);
-  if (back_) {
-    back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_));
-    back_->setSelected(kSetNotes, selectedFor(kSetNotes, prefs_));
-  }
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, common_, prefs_));
 }
 
-void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
+void Editor::loadCommon() {
+  commonFile_ = userCommonFile();
+  commonWatcher_ = FairyTapes::Ui::CommonPrefsWatcher(commonFile_);
+  // The watcher looks at the file first and the migrated read comes after: a change made by another plug-in in between
+  // is in what is shown, and the timer's next poll sees the migration's own write (or any later change) and applies it.
+  // Polling after the read would take that in-between change into the watcher without ever showing it.
+  commonWatcher_.poll();
+  applyCommon(FairyTapes::Ui::loadCommonPrefsMigrated(commonFile_));   // never throws: defaults on any problem
+  commonTicks_ = 0;
+}
+
+void Editor::pollCommon() {
+  if (commonWatcher_.poll()) applyCommon(commonWatcher_.prefs());
+}
+
+void Editor::applyCommon(const FairyTapes::Ui::CommonPrefs& c) {
+  common_ = c;
+  setWearLevel(c.wear);   // each setter does nothing when the value is the one shown
+  setTapeFont(c.tapeFont);
+  setHandwrittenValues(c.handwrittenValues);
+  applyNotesLayer();
+  if (back_)
+    for (int key : kCommonKeys) back_->setSelected(key, selectedFor(key, common_, prefs_));
+  applyRecallRow(c.recallMarks);
+}
+
+// The preferences again when the view opens: the common ones may have changed in another instance or plug-in since this
+// editor was made. SIZE is not read again: the window size was fixed at construction (the host has been told about it) and
+// changes only from the back.
+void Editor::reloadAppearanceOnOpen() {
+  loadAppearance(userPrefsFile(), false);
+  loadCommon();
+}
 
 bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   if (frame) return false;
@@ -398,7 +439,6 @@ void Editor::refreshDecor() {
   decorKnown_ = true;
   const bool textsChanged = d.tapeTexts != tapeTexts_;
   tapeTexts_ = d.tapeTexts;
-  applyBehaviour(d.behaviour);
   if (!sameRecall(d.recall, recall_)) {   // a project load, MARK NOW, undo
     recall_ = d.recall;
     updateRecallMarks();
@@ -447,6 +487,7 @@ void Editor::applyControlWear() {
 }
 
 void Editor::setTapeFont(FairyTapes::Ui::TapeFontId font) {
+  if (font == tapeFont_) return;   // the tapes and the strip are made with the font in use
   tapeFont_ = font;
   for (TapeView* t : tapes_) t->setFont(font);
   if (strip_) strip_->setFont(font);
@@ -626,6 +667,7 @@ void Editor::createViews(CViewContainer* parent) {
     }
     case Kind::Toggle:
       control = new RackToggle(rect, this, tag, RackLed::Red, false, &skin_);
+      if (spec.id == kNamBypass && !kNamEnabled) control->setMouseEnabled(false);   // NAM unavailable (params.h)
       break;
     case Kind::LitChoice: {
       std::vector<std::string> names(spec.choices, spec.choices + spec.choiceCount);
@@ -642,7 +684,8 @@ void Editor::createViews(CViewContainer* parent) {
   // The model strip of the NAM box: a click opens the model browser.
   strip_ = new ModelStrip(toCRect(kModelStrip));
   strip_->setFont(tapeFont_);
-  strip_->onClick = [this] { openBrowser(); };
+  if constexpr (kNamEnabled) strip_->onClick = [this] { openBrowser(); };
+  else strip_->setMouseEnabled(false);   // NAM unavailable (params.h): the strip shows the status, a click opens nothing
   parent->addView(strip_);
   modelState_ = -1;   // shown at the first updateModel
   updateModel();
@@ -694,11 +737,11 @@ void Editor::createSides(CViewContainer* host) {
 
 void Editor::buildBack(CViewContainer* host) {
   if (!host) return;
-  BackContent content = backContent(prefs_, behaviour_);
+  BackContent content = backContent(common_, prefs_);
   for (auto& item : content.items) {
     if (item.kind == FairyTapes::Ui::BackItemKind::Button) {
       if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
-      else if (item.key == kSetModelFolders) item.onPress = [this] { openBrowser(); };
+      else if (item.key == kSetModelFolders && kNamEnabled) item.onPress = [this] { openBrowser(); };
       continue;
     }
     const int key = item.key;
@@ -722,44 +765,46 @@ void Editor::startFlip(bool toBack) {
 }
 
 void Editor::changeSetting(int key, int index) {
-  if (isBehaviourSetting(key)) {
-    Behaviour b = behaviour_;
-    if (!applyBehaviourSetting(key, index, b) || !owner_) return;
-    Decor d = owner_->decor();
-    d.behaviour = b;
-    owner_->editDecor(d);
-    decorRevision_ = owner_->decorRevision();
-    applyBehaviour(b);
+  FairyTapes::Ui::CommonPrefs c = common_;
+  Prefs p = prefs_;
+  const SettingTarget target = applySetting(key, index, c, p);
+  if (target == SettingTarget::None) return;
+  if (target == SettingTarget::Prefs) {   // SIZE: this plug-in's own file
+    if (!prefsFile_.empty()) {
+      try {
+        savePrefs(prefsFile_, p);   // a failed write is ignored: the choice still applies to this editor
+      } catch (...) {
+      }
+    }
+    prefs_ = p;
+    setSize(p.size);
     return;
   }
-  Prefs p = prefs_;
-  if (!applySetting(key, index, p)) return;
-  // The model folders may have changed in the browser since: keep the file's.
+  // A common preference: only the key of this row is written, over the file as it is now, so what another plug-in changed
+  // since the last poll stays (and the model folders the browser saved). A failed write is ignored: the choice still applies
+  // to this editor. The instance decor is not touched (the project is not marked modified).
+  bool written = false;
   try {
-    if (!prefsFile_.empty()) {
-      const Prefs onDisk = loadPrefs(prefsFile_);
-      p.modelFoldersConfigured = onDisk.modelFoldersConfigured;
-      p.modelFolders = onDisk.modelFolders;
-    }
+    written = FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
+      Prefs ownPrefs;
+      applySetting(key, index, x, ownPrefs);
+    });
   } catch (...) {
   }
-  prefs_ = p;
-  try {
-    savePrefs(prefsFile_, prefs_);   // a failed write is ignored: the setting still applies to this editor
-  } catch (...) {
+  if (written) {
+    // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
+    // step so the next poll does not apply it again. The read is forced (reset, then poll): a write of the same
+    // size whose date does not move (coarse timestamps, a lagging clock on a share) would look unchanged.
+    commonWatcher_.reset();
+    commonWatcher_.poll();
+    applyCommon(commonWatcher_.prefs());
+  } else {
+    applyCommon(c);
   }
-  setWearLevel(p.wear);
-  setTapeFont(tapeFontIdOf(p.tapeFont));
-  setHandwrittenValues(p.handwrittenValues);
-  applyNotesLayer();
-  if (key == kSetSize) setSize(p.size);
 }
 
-void Editor::applyBehaviour(const Behaviour& in) {
-  Behaviour b = in;
-  sanitizeBehaviour(b);
-  behaviour_ = b;
-  if (back_) back_->setSelected(kSetRecallMode, selectedFor(kSetRecallMode, prefs_, b));
+void Editor::applyRecallRow(FairyTapes::Ui::RecallMode mode) {
+  if (back_) back_->setSelected(kSetRecallMode, FairyTapes::Ui::recallModeIndex(mode));
 }
 
 // ---- Recall marks ---------------------------------------------------------------------------------------------------
@@ -792,7 +837,7 @@ void Editor::updateRecallMarks() {
 }
 
 void Editor::applyNotesLayer() {
-  if (recallView_ && recallView_->isVisible() != prefs_.notes) recallView_->setVisible(prefs_.notes);
+  if (recallView_ && recallView_->isVisible() != common_.notesShown) recallView_->setVisible(common_.notesShown);
 }
 
 // ---- NAM model ------------------------------------------------------------------------------------------------------
@@ -885,6 +930,10 @@ void Editor::onTimer() {
   if (valueEdit_ && frame && frame->getFocusView() != valueEdit_) closeValueEdit(false);
   if (tapeEdit_ && frame && frame->getFocusView() != tapeEdit_) closeTapeEdit(false);
   refreshDecor();
+  if (++commonTicks_ >= kCommonPollTicks) {   // about once a second: another instance or plug-in may have changed it
+    commonTicks_ = 0;
+    pollCommon();
+  }
   updateDisplays();
   updateModel();
   if (browser_) browser_->poll();
@@ -931,7 +980,7 @@ void Editor::applySideEffects(ParamID id, double norm) {
   if (recallView_ && spec && spec->kind == Kind::Knob) recallView_->setValues(static_cast<int>(id), norm, recall_.value(id));
   if (id == kBypass || id == kNamBypass) {
     if (id == kBypass) bypass_ = norm >= 0.5;
-    else namOn_ = namInFromParam(norm);
+    else namOn_ = namStageOn(norm);
     refreshDimming();
   }
 }
@@ -1017,6 +1066,11 @@ void Editor::valueChanged(CControl* control) {
   if (tag < 0 || tag >= kNumParams) return;
   const auto id = static_cast<ParamID>(tag);
   auto* ctl = getController();
+  if (lockedParam(tag)) {   // NAM IN while NAM is unavailable: nothing goes to the host, the button goes back to off
+    control->setValueNormalized(static_cast<float>(controlValueOf(id, ctl->getParamNormalized(id))));
+    control->invalid();
+    return;
+  }
   const double v = paramValueOf(id, FairyTapes::Ui::sanitizeNorm(control->getValueNormalized(), control->getDefaultValue()));
   ctl->setParamNormalized(id, v);   // the dependent flag this raises only re-applies the same value: no echo
   ctl->performEdit(id, v);
@@ -1025,12 +1079,12 @@ void Editor::valueChanged(CControl* control) {
 
 void Editor::controlBeginEdit(CControl* control) {
   const auto tag = control ? control->getTag() : -1;
-  if (tag >= 0 && tag < kNumParams) getController()->beginEdit(static_cast<ParamID>(tag));
+  if (tag >= 0 && tag < kNumParams && !lockedParam(tag)) getController()->beginEdit(static_cast<ParamID>(tag));
 }
 
 void Editor::controlEndEdit(CControl* control) {
   const auto tag = control ? control->getTag() : -1;
-  if (tag >= 0 && tag < kNumParams) getController()->endEdit(static_cast<ParamID>(tag));
+  if (tag >= 0 && tag < kNumParams && !lockedParam(tag)) getController()->endEdit(static_cast<ParamID>(tag));
 }
 
 } // namespace FairyTapes::Doggystyle::Ui

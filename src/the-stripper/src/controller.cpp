@@ -7,6 +7,7 @@
 #include "pluginterfaces/base/funknownimpl.h"
 #include "state.h"
 #include "ui/editor.h"
+#include "fairy_ui/common_prefs.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vsttypes.h"
@@ -69,20 +70,17 @@ Steinberg::tresult Controller::applyState(Steinberg::IBStream* state, bool withE
     modelPath_ = st.modelPath;
   }
   if (withEditorData) {
+    // RECALL MARKS of the user (Common.prefs, never the state's): Auto marks the values just loaded, Manual keeps the saved
+    // marks. Read before the lock: it may look at the file.
+    applyRecallOnLoad(st, FairyTapes::Ui::commonRecallMode());
     std::lock_guard<std::mutex> lk(uiMutex_);
     if (st.wearSeed != 0)
       wearSeed_ = st.wearSeed;   // a state without a seed (older project) keeps the one made for this instance
     tapeTexts_ = st.tapeTexts;
     hasScrews_ = st.hasScrewAngles;
     for (int i = 0; i < 4; ++i) screws_[i] = st.screwAngles[i];
-    recallMode_ = st.recallMode;
-    if (recallMode_ == 0) {   // Auto: the marks are the values that were just loaded
-      recallValid_ = true;
-      for (int i = 0; i < kNumParams; ++i) recall_[i] = st.params[i];
-    } else {                  // Manual: the marks stay as they were saved
-      recallValid_ = st.recallValid;
-      for (int i = 0; i < kNumParams; ++i) recall_[i] = st.recall[i];
-    }
+    recallValid_ = st.recallValid;
+    for (int i = 0; i < kNumParams; ++i) recall_[i] = st.recall[i];
   }
   return Steinberg::kResultOk;
 }
@@ -95,6 +93,7 @@ Steinberg::tresult PLUGIN_API Controller::getState(Steinberg::IBStream* state) {
   for (int i = 0; i < kNumParams; ++i)
     st.params[i] = static_cast<double>(param_value_[i]);
   st.modelPath = modelPath_;
+  st.recallMode = FairyTapes::Ui::recallModeIndex(FairyTapes::Ui::commonRecallMode());   // the user's, as a load would use it
   {
     std::lock_guard<std::mutex> lk(uiMutex_);
     st.wearSeed = wearSeed_;
@@ -103,7 +102,6 @@ Steinberg::tresult PLUGIN_API Controller::getState(Steinberg::IBStream* state) {
     for (int i = 0; i < 4; ++i) st.screwAngles[i] = screws_[i];
     st.recallValid = recallValid_;
     for (int i = 0; i < kNumParams; ++i) st.recall[i] = recall_[i];
-    st.recallMode = recallMode_;
   }
   return writeState(s, st) ? Steinberg::kResultOk : Steinberg::kResultFalse;
 }
@@ -152,15 +150,7 @@ void Controller::markRecallNow() {
   for (int i = 0; i < kNumParams; ++i) recall_[i] = param_value_[i];
 }
 
-int Controller::recallMode() const {
-  std::lock_guard<std::mutex> lk(uiMutex_);
-  return recallMode_;
-}
-
-void Controller::setRecallMode(int mode) {
-  std::lock_guard<std::mutex> lk(uiMutex_);
-  recallMode_ = mode == 1 ? 1 : 0;
-}
+int Controller::recallMode() const { return FairyTapes::Ui::recallModeIndex(FairyTapes::Ui::commonRecallMode()); }
 
 void Controller::rerollWear() {
   std::random_device rd;

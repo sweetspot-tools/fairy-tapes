@@ -5,7 +5,11 @@
  *   - a fresh processor, a v1 state and a v2 state with seed 0 all end with a non-zero seed, kept by getState;
  *   - the processor tells its peer the decor after setState and on connect, and adopts the decor the controller sends;
  *   - the controller, given a state without a seed, generates one only when it has none and sends it to its peer;
- *   - the model path saved by getState is never torn while LoadModel messages change it from another thread.
+ *   - the model path saved by getState is never torn while LoadModel messages change it from another thread;
+ *   - NAM unavailable (kNamEnabled false, 2026-12-19): an active processor given a state with NAM on and a model path, or
+ *     a "LoadModel" message, loads nothing and reports no model; getState keeps the saved switch and path;
+ *   - a project load takes the RECALL MARKS mode from the user's Common.prefs (a scratch $XDG_CONFIG_HOME, never the
+ *     user's), not from the state, and getState writes it.
  * Exits 77 (skipped) when the module has not been built.
  */
 
@@ -24,8 +28,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,6 +51,7 @@ using namespace FairyTapes::Doggystyle;
 
 namespace {
 constexpr int kSkip = 77;
+std::filesystem::path g_configHome;   // the scratch $XDG_CONFIG_HOME of the module
 int g_failed = 0;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
 
@@ -77,6 +87,8 @@ struct MemStream : IBStream {
 // Records the decor messages it receives (stands for the other side of the connection).
 struct Peer : IConnectionPoint {
   std::vector<Decor> got;
+  std::vector<ModelStatus> status;   // the "ModelStatus" messages, in order (written from the NAM worker too)
+  std::mutex statusMutex;
   tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
   uint32 PLUGIN_API addRef() override { return 1; }
   uint32 PLUGIN_API release() override { return 1; }
@@ -85,6 +97,11 @@ struct Peer : IConnectionPoint {
   tresult PLUGIN_API notify(IMessage* m) override {
     Decor d;
     if (decodeDecorMessage(m, d)) got.push_back(d);
+    ModelStatus st;
+    if (decodeStatusMessage(m, st)) {
+      std::lock_guard<std::mutex> lk(statusMutex);
+      status.push_back(st);
+    }
     return kResultOk;
   }
 };
@@ -242,8 +259,9 @@ void test_processor_seed_and_state(Module& m) {
   comp->release();
 }
 
-// Recall marks (state v2): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the
-// peer (the controller) gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
+// Recall marks (state v2): a project load in Auto marks the values just loaded, in Manual keeps the saved marks; the mode is
+// the user's (Common.prefs), the one saved in the state is ignored and getState writes the user's; the peer (the controller)
+// gets the same marks; a mark sent by the editor ("Mark now") is saved with the state.
 void test_processor_recall_marks(Module& m) {
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
   CHECK(comp && comp->initialize(&g_host) == kResultOk);
@@ -260,15 +278,24 @@ void test_processor_recall_marks(Module& m) {
   s.decor.recall.valid = true;
   s.decor.recall.values.fill(0.9);
   std::vector<uint8_t> bytes;
-  serializeState(s, bytes);   // Auto (default)
+  s.decor.behaviour.recallMode = 1;   // saved in MANUAL; no Common.prefs yet: Auto
+  serializeState(s, bytes);
   MemStream autoState = streamOf(bytes);
   peer.got.clear();
   CHECK(comp->setState(&autoState) == kResultOk);
   PluginState a = readBack(comp);
-  CHECK(a.decor.recall.valid && a.decor.recall.values[kMix] == 0.25);
+  CHECK(a.decor.recall.valid && a.decor.recall.values[kMix] == 0.25 && a.decor.behaviour.recallMode == 0);
   CHECK(!peer.got.empty() && peer.got.back().recall.valid && peer.got.back().recall.values[kMix] == 0.25);
 
-  s.decor.behaviour.recallMode = 1;   // Manual: the saved marks stay
+  // The user chooses MANUAL (in any plug-in): the saved marks stay, even from a state saved in AUTO. The module's cache looks
+  // at the file at most once a second.
+  std::filesystem::create_directories(g_configHome / "FairyTapes");
+  std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
+  // Must exceed the module cache's re-check interval (common_prefs_detail::cacheRecheckMillis, 1000 ms): if that
+  // interval grows, this wait has to grow with it.
+  constexpr auto kPastCacheRecheck = std::chrono::milliseconds(1100);
+  std::this_thread::sleep_for(kPastCacheRecheck);
+  s.decor.behaviour.recallMode = 0;
   serializeState(s, bytes);
   MemStream manualState = streamOf(bytes);
   CHECK(comp->setState(&manualState) == kResultOk);
@@ -358,6 +385,60 @@ void test_controller_seed(Module& m) {
 // The model path is written by LoadModel (the message thread) while a host may save the state from another thread: getState
 // always saves one of the paths that were asked for, whole. Meaningful above all under ThreadSanitizer (a build of the
 // module with -fsanitize=thread reports the race without the processor's lock); without it a torn path or a crash.
+// NAM unavailable for now (kNamEnabled, params.h): an active processor (the load waits for setActive) given a project saved
+// with NAM on and a model, or a "LoadModel" message, never starts a load (no NAM worker, every status says "no model"); the
+// project keeps what it saved (the switch and the path come back from getState, the state format is unchanged).
+void test_processor_nam_stays_off(Module& m) {
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_processor_nam_stays_off: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
+  auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
+  CHECK(comp && comp->initialize(&g_host) == kResultOk);
+  if (!comp) return;
+  IAudioProcessor* ap = nullptr;
+  comp->queryInterface(IAudioProcessor::iid, (void**)&ap);
+  CHECK(ap != nullptr);
+  Peer peer;
+  IConnectionPoint* cp = connectionOf(comp);
+  CHECK(cp && cp->connect(&peer) == kResultOk);
+  if (ap) {
+    ProcessSetup setup{kRealtime, kSample32, 256, 48000.0};
+    CHECK(ap->setupProcessing(setup) == kResultOk);
+  }
+  CHECK(comp->setActive(true) == kResultOk);
+
+  PluginState s;
+  defaultState(s);
+  s.params[kNamBypass] = 0.0;                           // saved with NAM IN lit
+  s.modelPath = "/no/such/folder/amp.nam";              // and a model (missing: a load would report Loading, then Failed)
+  std::vector<uint8_t> bytes;
+  serializeState(s, bytes);
+  MemStream in = streamOf(bytes);
+  CHECK(comp->setState(&in) == kResultOk);
+  if (IMessage* msg = newMessage()) {
+    encodeLoadMessage(msg, "/no/such/folder/other.nam");
+    CHECK(cp && cp->notify(msg) == kResultOk);
+    msg->release();
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));   // time for a worker, were there one
+  {
+    std::lock_guard<std::mutex> lk(peer.statusMutex);
+    CHECK(!peer.status.empty());
+    for (const ModelStatus& st : peer.status) CHECK(st.state == 0 && st.name.empty() && st.error.empty());
+  }
+  const PluginState back = readBack(comp);
+  CHECK(back.params[kNamBypass] == 0.0 && back.modelPath == "/no/such/folder/other.nam");
+  comp->setActive(false);
+  if (cp) {
+    cp->disconnect(&peer);
+    cp->release();
+  }
+  if (ap) ap->release();
+  comp->terminate();
+  comp->release();
+}
+
 void test_processor_model_path_vs_get_state(Module& m) {
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
   CHECK(comp && comp->initialize(&g_host) == kResultOk);
@@ -416,6 +497,13 @@ int main() {
     std::printf("module not built (%s): skipped\n", DOGGYSTYLE_MODULE);
     return kSkip;
   }
+  char scratch[] = "/tmp/doggystyle_state_module_XXXXXX";   // the module's preferences: never the user's
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  g_configHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   Module m;
   if (!m.open()) {
     std::fprintf(stderr, "cannot open the module\n");
@@ -425,7 +513,10 @@ int main() {
   test_controller_seed(m);
   test_processor_recall_marks(m);
   test_processor_model_path_vs_get_state(m);
+  test_processor_nam_stays_off(m);
   m.close();
+  std::error_code ec;
+  std::filesystem::remove_all(g_configHome, ec);
   std::printf("doggystyle_state_module_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

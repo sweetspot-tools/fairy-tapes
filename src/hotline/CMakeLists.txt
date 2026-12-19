@@ -57,6 +57,11 @@ endif()
 # (smtg_target_make_plugin_package), written straight into dist/ (suite root).
 set(HOTLINE_BUNDLE "${SUITE_DIST_DIR}/Hotline.vst3")
 set_target_properties(hotline PROPERTIES OUTPUT_NAME "Hotline" PREFIX "")
+# Hidden by default: only the entry points marked SMTG_EXPORT_SYMBOL (GetPluginFactory, ModuleEntry/ModuleExit,
+# bundleEntry/bundleExit, InitDll/ExitDll) leave the module. On Linux this also keeps the statics of the shared headers
+# (fairy_ui/common_prefs.h and the others) private to this binary instead of merging them, as STB_GNU_UNIQUE
+# objects, with those of another Fairy Tapes plug-in loaded in the same host.
+set_target_properties(hotline PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
   set_target_properties(hotline PROPERTIES
     BUNDLE TRUE
@@ -142,8 +147,10 @@ target_link_libraries(hotline_ui_tests PRIVATE sdk fairy_ui_widgets)
 add_test(NAME hotline_ui_tests COMMAND hotline_ui_tests)
 
 # Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
-# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
-# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+# request to the host, the common preferences (Common.prefs) and the RECALL MARKS mode at a project load. A real Controller
+# as host (and a real Processor for its setState / getState), the views built in a container; built like the render tool
+# (SDK module init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor
+# tests).
 if(UNIX AND NOT APPLE)
   add_executable(hotline_editor_tests
     tests/test_editor.cpp
@@ -151,6 +158,7 @@ if(UNIX AND NOT APPLE)
     $<TARGET_OBJECTS:test_sdk_moduleinit>
     $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
+    src/processor.cpp
     src/devices.cpp
     src/engine.cpp
     src/ui/decor.cpp

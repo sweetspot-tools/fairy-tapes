@@ -460,7 +460,9 @@ box(372,484,300,146,'DRIVE','bottom');var gDr=grp();
    then TAPE (Airwindows Tape: one knob over slam and head bump). The block moves with CHAN / BUS: right after the INPUT in
    CHAN (preamp + multitrack tape), before the LIMITER in BUS (2-track mixdown); the TAPE voicing follows (see ROUTING).
    The 4K saturation is back in the EQUALISER. */
-var namOn=true,tapeOn=true;
+/* NAM is disabled for now (2026-12-19, kNamEnabled in params.h): its switch stays off and dimmed and takes no click, the
+   DRIVE knob dims, the strip opens nothing and MANAGE... on the back is disabled */
+var namOn=false,tapeOn=true;
 /* sub-group of one engine: its controls and printed scale dim (35%) when its switch is off, on top of the module dimming */
 function engine(){var g=el('g',{});g.style.transition='opacity .15s';var prev=CUR;CUR=g;
   return {g:g,done:function(){CUR=prev;(prev._x=prev._x||[]).push.apply(prev._x,g._x||[]);},
@@ -468,8 +470,8 @@ function engine(){var g=el('g',{});g.style.transition='opacity .15s';var prev=CU
 var eNam=engine();
 knob(416,552,'DRIVE',0.3,'0','10','',{def:0,fmt:num,r:21});
 /* model name: a fixed strip of tape written in the tape font; the name is cut by measured width (never by character count) and ends with an ellipsis */
-var nam=el('g',{style:'cursor:pointer'}),NX=540,NY=578,NW=122,NH=28,MODELNAME=lsGet('st_model','JCM_clean_v2.nam'),GPUC='#6b6347';
-el('title',{},nam).textContent='Click to choose a NAM model';
+var nam=el('g',{}),NX=540,NY=578,NW=122,NH=28,MODELNAME=lsGet('st_model','No model'),GPUC='#6b6347';
+el('title',{},nam).textContent='NAM is disabled for now';
 (function(){var R=mulberry32(SEED^0x99),pts=['0,'+rnd(R,0,2).toFixed(1)],k,q;
   for(k=1;k<=6;k++)pts.push((NW*k/6).toFixed(1)+','+rnd(R,-1,1).toFixed(1));
   for(q=0;q<=4;q++)pts.push((NW+rnd(R,-2.5,2.5)).toFixed(1)+','+(NH*q/4).toFixed(1));
@@ -485,13 +487,13 @@ function fitName(){var t=window.NAMT,fam="'"+TAPEFONT+"',cursive",k=NORM[TAPEFON
   t.setAttribute('font-family',fam);t.setAttribute('font-size',(13*k).toFixed(1));t.setAttribute('font-weight',400);
   var base=MODELNAME.replace(/\.nam$/i,''),txtv=base;t.textContent=txtv;
   if(t.getComputedTextLength()>NAMMAX){var n=base.length;while(n>1){txtv=base.slice(0,n).replace(/[\s_\-.]+$/,'')+'\u2026';t.textContent=txtv;if(t.getComputedTextLength()<=NAMMAX)break;n--;}}
-  nam.querySelector('title').textContent=MODELNAME+' · click to choose a NAM model';}
-eNam.done();
+  nam.querySelector('title').textContent=MODELNAME+' · NAM is disabled for now';}
+eNam.done();eNam.set(false);
 var eTape=engine();
 knob(498,552,'TAPE',0.4,'0','10','',{def:0,fmt:num});
 eTape.done();
 /* on/off switches of the two engines (label above, red LED below, like IN), in a row left of the module IN */
-btn(566,522,'NAM',true,function(b){toggle(b);namOn=b._on;eNam.set(namOn);refreshTags();});
+(function(){var b=btn(566,522,'NAM',false,function(){});b.style.cursor='default';b.style.opacity=DIM;if(b._lg){b._lg._mm=DIM;b._lg.style.opacity=DIM;}})();
 btn(601,522,'TAPE',true,function(b){toggle(b);tapeOn=b._on;eTape.set(tapeOn);refreshTags();});
 /* GPU icon on the NAM button removed (2026-10-21); placeholder kept for the GPU checkbox of the bar */
 window.GPUCHIP=el('g',{});
@@ -545,6 +547,12 @@ function seg(x,y,items,sel,cb,w){var rects=[],labels=[];w=w||70;
 function act(x,y,w,label,cb,off){var g=el('g',{style:off?'':'cursor:pointer',opacity:off?.4:1});var r=el('rect',{x:x,y:y,width:w,height:24,rx:2,fill:'#8e8e91',stroke:'#b8b8bb'},g);txt(label,x+w/2,y+16,11,'#1a1a1c','middle',800,g);if(!off)g.addEventListener('click',cb);}
 function row(label,y,hint,x0){x0=x0||50;txt(label,x0,y+16,13,W,'start',800);if(hint)txt(hint,x0,y+32,10,DIMW,'start',700);}
 var SC=514;
+/* THIS PLUGIN (2026-12-19): a line across the BEHAVIOUR box broken by the title, the subtitle under it; the title takes one
+   row (line 4 px and subtitle 30 px under the row top, as Back::kThisPluginLineY / kThisPluginSubtitleY of the editor) */
+function sub(x,y,w,title,subtitle){var cx=x+w/2,bg=el('g',{transform:'translate(0,'+OFFY+')'},BOXOVR||LY.box);
+  var tx=txt(title,cx,y+4+5,14,W,'middle',800,bg);var tw=tx.getComputedTextLength()+26;
+  el('path',{d:'M'+x+' '+(y+4)+' H'+(cx-tw/2)+' M'+(cx+tw/2)+' '+(y+4)+' H'+(x+w),fill:'none',stroke:W,'stroke-width':2,'stroke-linecap':'round'},bg);
+  txt(subtitle,cx,y+30,10,DIMW,'middle',700);}
 box(24,102,462,364,'APPEARANCE','top');txt('saved for you, in every project',255,130,10,DIMW,'middle',700);
 row('WEAR',146);seg(200,146,['OFF','LIGHT','HEAVY'],['off','light','heavy'].indexOf(WEAR),function(i){var w=document.getElementById('wear');w.value=['off','light','heavy'][i];w.dispatchEvent(new Event('change'));},84);
 row('NOTES LAYER',194,'tape and pen marks on the values');seg(200,194,['HIDE','SHOW'],1,function(){},84);
@@ -555,24 +563,28 @@ row('TAPE FONT',242,'handwriting on the tape');(function(){var names=Object.keys
   function upd(){t.textContent=TAPEFONT;t.setAttribute('font-family',"'"+TAPEFONT+"',cursive");t.setAttribute('font-size',Math.min(19,(12*TAPEFONTS[TAPEFONT]+3)).toFixed(1));}
   arrow(x,'‹',-1);arrow(x+26+w+2,'›',1);upd();})();
 row('VALUES FONT',290,'values and model name');seg(200,290,['STANDARD','TAPE FONT'],HW?1:0,function(i){HW=(i===1);lsSet('st_hw',HW?'1':'0');applyHW();},118);
-row('METER HOLD',338);seg(200,338,['OFF','1.5 S','3 S','INF'],1,function(){},63);
-row('METER RELEASE',386);seg(200,386,['SLOW','NORMAL','FAST'],1,function(){},84);
+/* RECALL MARKS and MODEL FOLDERS: preferences of the user for every project and every plugin (Common.prefs), so in APPEARANCE
+   (2026-12-19); LOOK last (no hint: the seventh row has no room under it for one) */
+row('RECALL MARKS',338,'same for all projects');seg(200,338,['AUTO','MANUAL'],0,function(){},84);
+row('MODEL FOLDERS',386,'NAM is disabled for now');act(200,386,120,'MANAGE…',function(){},true);
 row('LOOK',434);act(200,434,120,'RE-ROLL',function(){document.getElementById('reroll').click();});txt('new wear, dirt and screws',332,450,10,DIMW,'start',700);
 box(SC,102,462,364,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10,DIMW,'middle',700);
 row('NAM INFERENCE',146,'GPU available (CUDA)',SC+26);seg(SC+176,146,['AUTO','GPU','CPU'],0,function(){},84);
-row('RECALL MARKS',194,'where the pen marks sit',SC+26);seg(SC+176,194,['AUTO','MANUAL'],0,function(){},84);
-row('MARK NOW',242,'set the marks to the current values',SC+26);act(SC+176,242,120,'MARK NOW',function(){});
-row('MODEL FOLDERS',290,'',SC+26);act(SC+176,290,120,'MANAGE…',function(){});
+row('MARK NOW',194,'set the marks to the current values',SC+26);act(SC+176,194,120,'MARK NOW',function(){});
+/* THIS PLUGIN: the meter settings, in The Stripper's own preferences file */
+sub(SC,242,462,'THIS PLUGIN','saved for this plugin only');
+row('METER HOLD',290,'',SC+26);seg(SC+176,290,['OFF','1.5 S','3 S','INF'],1,function(){},63);
+row('METER RELEASE',338,'',SC+26);seg(SC+176,338,['SLOW','NORMAL','FAST'],1,function(){},84);
 
 box(24,484,952,120,'NOTES','top');
-txt('Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.',50,522,12,DIMW,'start',700);
-txt('Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.',50,544,12,DIMW,'start',700);
+txt('Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.',50,522,12,DIMW,'start',700);
+txt('RE-ROLL, the tape writing and MARK NOW are saved in the project, with the parameters.',50,544,12,DIMW,'start',700);
 txt('The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.',50,566,12,DIMW,'start',700);
 txt('Double-click on a knob returns it to its neutral default.',50,588,12,DIMW,'start',700);
 /* ---- BUTTONS tab: what the buttons that impose settings do (generated from the layout table in the plug-in) ---- */
 CUR=PANES.buttons;BOXOVR=BOXES.buttons;
 box(24,102,952,508,'WHAT THE BUTTONS DO','top');
-(function(){var E=[["BYPASS", ["Bypasses the whole plug-in."], ["The output equals the input: every module is out, the gain reduction meters are at zero and only the IN and OUT", "clip LEDs stay on. No parameter value is changed; the modules and their IN buttons dim."]], ["CHAN / BUS", ["Chooses the processing: a channel strip (CHAN) or a mix bus (BUS)."], ["CHAN: EQ \"Black\" (G series) and its saturation, compressor character selectable (VOICE, DRUMS, CLASSIC), DRIVE", "right after the INPUT with TAPE as a multitrack machine. BUS: EQ \"Brown\" (E series) and its saturation, Bus", "compressor, DRIVE before the LIMITER with TAPE as the 2-track mixdown machine; VOICE / DRUMS / CLASSIC hidden and", "the Bell buttons out of use. No knob value is changed."]], ["VOICE / DRUMS / CLASSIC", ["Chooses the character of the compressor (CHAN only)."], ["VOICE: OPTO compressor (smooth, program dependent). DRUMS: FET compressor (fast, punchy). CLASSIC: VCA", "compressor (soft knee, all round). Amount and Mix keep their values. In BUS the Bus compressor is always used."]], ["NAM / TAPE", ["Switch the two engines of the DRIVE block on or off; with both on, NAM comes first."], ["NAM: the loaded .nam model, driven by the DRIVE knob; without a model it passes the signal through. TAPE:", "tape saturation and head bump, one knob, output level matched to the input. Off: the engine is skipped and its", "knob dims. Knob values are not changed."]], ["IN", ["Puts a module in or out of the signal path: FILTERS, EQUALISER, COMPRESSION, DRIVE, LIMITER, GATE."], ["Lit: the module is in (its bypass parameter is 0). Off: the module is bypassed (parameter 1) and its controls", "dim. FILTERS has one button for High Pass and Low Pass together. Knob values are not changed."]], ["BELL", ["Chooses the shape of the LF and HF bands of the equaliser."], ["Lit: bell (peak) filter. Off: shelf filter. Only the CHAN equaliser has the bell; in BUS the buttons are out of", "use. The band's frequency and gain are not changed."]], ["NO MODEL", ["Unloads the NAM model (button of the model picker)."], ["The model path is cleared and saved empty. With NAM on, the NAM passes the signal through unchanged. The", "Drive knob value is not changed."]], ["MODEL STRIP", ["The paper strip in the Drive box: click it to pick a .nam model."], ["LOAD loads the chosen file on a separate thread (the audio never stops) and saves its path with the project. A", "file that cannot be loaded shows its error on the strip and the Drive passes the signal through."]]],y=142;
+(function(){var E=[["BYPASS", ["Bypasses the whole plug-in."], ["The output equals the input: every module is out, the gain reduction meters are at zero and only the IN and OUT", "clip LEDs stay on. No parameter value is changed; the modules and their IN buttons dim."]], ["CHAN / BUS", ["Chooses the processing: a channel strip (CHAN) or a mix bus (BUS)."], ["CHAN: EQ \"Black\" (G series) and its saturation, compressor character selectable (VOICE, DRUMS, CLASSIC), DRIVE", "right after the INPUT with TAPE as a multitrack machine. BUS: EQ \"Brown\" (E series) and its saturation, Bus", "compressor, DRIVE before the LIMITER with TAPE as the 2-track mixdown machine; VOICE / DRUMS / CLASSIC hidden and", "the Bell buttons out of use. No knob value is changed."]], ["VOICE / DRUMS / CLASSIC", ["Chooses the character of the compressor (CHAN only)."], ["VOICE: OPTO compressor (smooth, program dependent). DRUMS: FET compressor (fast, punchy). CLASSIC: VCA", "compressor (soft knee, all round). Amount and Mix keep their values. In BUS the Bus compressor is always used."]], ["NAM / TAPE", ["Switch the two engines of the DRIVE block on or off; with both on, NAM comes first."], ["NAM: the loaded .nam model, driven by the DRIVE knob; without a model it passes the signal through. TAPE:", "tape saturation and head bump, one knob, output level matched to the input. Off: the engine is skipped and its", "knob dims. Knob values are not changed. NAM is disabled for now: its switch stays off and the DRIVE knob dims."]], ["IN", ["Puts a module in or out of the signal path: FILTERS, EQUALISER, COMPRESSION, DRIVE, LIMITER, GATE."], ["Lit: the module is in (its bypass parameter is 0). Off: the module is bypassed (parameter 1) and its controls", "dim. FILTERS has one button for High Pass and Low Pass together. Knob values are not changed."]], ["BELL", ["Chooses the shape of the LF and HF bands of the equaliser."], ["Lit: bell (peak) filter. Off: shelf filter. Only the CHAN equaliser has the bell; in BUS the buttons are out of", "use. The band's frequency and gain are not changed."]], ["NO MODEL", ["Unloads the NAM model (button of the model picker)."], ["The model path is cleared and saved empty. With NAM on, the NAM passes the signal through unchanged. The", "Drive knob value is not changed."]], ["MODEL STRIP", ["The paper strip in the Drive box: click it to pick a .nam model."], ["LOAD loads the chosen file on a separate thread (the audio never stops) and saves its path with the project. A", "file that cannot be loaded shows its error on the strip and the Drive passes the signal through."]]],y=142;
   E.forEach(function(e){txt(e[0],50,y,13,AMBL,'start',800);var ly=y;e[1].forEach(function(l){txt(l,270,ly,12,W,'start',800);ly+=14;});e[2].forEach(function(l){txt(l,270,ly,11,DIMW,'start',700);ly+=13;});y=Math.max(ly,y+16)+12;});})();
 /* ---- ROUTING tab (design system, 2026-10-23): fixed block diagram of the signal path, outboard-manual style; order of the audio engine ---- */
 CUR=PANES.routing;BOXOVR=BOXES.routing;

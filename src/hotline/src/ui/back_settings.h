@@ -3,13 +3,16 @@
  * of the spec (SETTINGS, DEVICES, ROUTING, CREDITS), the SETTINGS items, the notes, the routing (ui/routing_diagram.h) and the
  * credits (ui/credits.h). The DEVICES tab is a custom tab drawn from the device table (ui/devices_tab.h).
  *
- * SETTINGS: APPEARANCE is saved for the user (ui/prefs.h): WEAR (Off / Light / Heavy, live), NOTES LAYER (Hide / Show: the
- * recall marks, since 2026-12-04), TAPE FONT and VALUES FONT (live) and SIZE (75 / 90 / 100 / 125 %, the editor window of
- * this plug-in, DESIGN_SYSTEM.md). There is no RE-ROLL (not requested for this plug-in). BEHAVIOUR is saved with the
- * project (state v3): The Stripper's recall marks items (mandatory for every plug-in): RECALL MARKS AUTO / MANUAL
- * (Behaviour::recallMode) and the MARK NOW button. Five APPEARANCE rows: the back has its own geometry (ui/back_layout.h).
- * Labels and hints stay inside the label column (measured in tests/test_editor.cpp). Pure, unit tested
- * (tests/test_back.cpp); the editor adds the callbacks and applies the changes.
+ * SETTINGS: two stores, both the user's own. WEAR (Off / Light / Heavy, live), NOTES LAYER (Hide / Show: the recall marks,
+ * since 2026-12-04), TAPE FONT and VALUES FONT (live) and RECALL MARKS (AUTO / MANUAL, how the marks are set at a project
+ * load, since 2026-12-18) are the preferences common to the whole suite (FairyTapes::Ui::CommonPrefs, Common.prefs, spec
+ * 2026-12-18-common-prefs-design.md); SIZE (75 / 90 / 100 / 125 %, the editor window of this plug-in, DESIGN_SYSTEM.md) is
+ * this plug-in's own preference (ui/prefs.h). Nothing on SETTINGS is stored in the project any more: the button MARK NOW
+ * (the recall marks at the current values, which the project does keep) is the only BEHAVIOUR item. Since 2026-12-19
+ * RECALL MARKS ends APPEARANCE and SIZE sits under MARK NOW in THIS PLUGIN. There is no RE-ROLL (not requested for this
+ * plug-in). Five APPEARANCE rows: the back has its own geometry (ui/back_layout.h). Labels
+ * and hints stay inside the label column (measured in tests/test_editor.cpp). Pure, unit tested (tests/test_back.cpp); the
+ * editor adds the callbacks, writes the stores and applies the changes.
  */
 #pragma once
 
@@ -19,6 +22,7 @@
 #include "ui/routing_diagram.h"
 
 #include "fairy_ui/back_panel.h"
+#include "fairy_ui/common_prefs.h"
 
 #include <string>
 #include <vector>
@@ -27,13 +31,13 @@ namespace FairyTapes::Hotline::Ui {
 
 // Keys of the SETTINGS items (BackItem::key).
 enum SettingKey : int {
-  kSetWear = 1,        // APPEARANCE: OFF / LIGHT / HEAVY              -> Prefs::wear
-  kSetTapeFont,        //             Zeyada / Rock Salt / Homemade Apple (stepper) -> Prefs::tapeFont
-  kSetValuesFont,      //             STANDARD / TAPE FONT            -> Prefs::handwrittenValues
-  kSetSize,            //             75 % / 90 % / 100 % / 125 %     -> Prefs::size
-  kSetNotes,           //             HIDE / SHOW                     -> Prefs::notes (the recall marks)
-  kSetRecallMode,      // BEHAVIOUR:  AUTO / MANUAL                   -> Behaviour::recallMode
-  kSetMarkNow,         //             MARK NOW (button): the recall marks at the current values (the editor)
+  kSetWear = 1,        // APPEARANCE: OFF / LIGHT / HEAVY              -> CommonPrefs::wear
+  kSetTapeFont,        //             Zeyada / Rock Salt / Homemade Apple (stepper) -> CommonPrefs::tapeFont
+  kSetValuesFont,      //             STANDARD / TAPE FONT            -> CommonPrefs::handwrittenValues
+  kSetSize,            // THIS PLUGIN: 75 % / 90 % / 100 % / 125 %    -> Prefs::size
+  kSetNotes,           // APPEARANCE: HIDE / SHOW                     -> CommonPrefs::notesShown (the recall marks)
+  kSetRecallMode,      // APPEARANCE: AUTO / MANUAL                   -> CommonPrefs::recallMarks
+  kSetMarkNow,         // BEHAVIOUR:  MARK NOW (button): the recall marks at the current values (the editor)
 };
 
 // Index of the DEVICES tab in backContent().tabs (the custom drawer is registered for it).
@@ -50,48 +54,42 @@ inline int sizeIndex(EditorSize s) {
 } // namespace detail
 
 // The option shown as selected for `key`.
-inline int selectedFor(int key, const Prefs& p, const Behaviour& b = Behaviour{}) {
+inline int selectedFor(int key, const FairyTapes::Ui::CommonPrefs& c, const Prefs& p) {
   switch (key) {
-  case kSetWear: return static_cast<int>(p.wear);
-  case kSetNotes: return p.notes ? 1 : 0;
-  case kSetRecallMode: return FairyTapes::Ui::recallModeIndex(recallModeOf(b));
-  case kSetTapeFont: return static_cast<int>(p.tapeFont);
-  case kSetValuesFont: return p.handwrittenValues ? 1 : 0;
+  case kSetWear: return static_cast<int>(c.wear);
+  case kSetNotes: return c.notesShown ? 1 : 0;
+  case kSetRecallMode: return FairyTapes::Ui::recallModeIndex(c.recallMarks);
+  case kSetTapeFont: return static_cast<int>(c.tapeFont);
+  case kSetValuesFont: return c.handwrittenValues ? 1 : 0;
   case kSetSize: return detail::sizeIndex(p.size);
   default: return 0;
   }
 }
 
-// The items saved with the project (Behaviour) rather than in the user's preferences.
-inline bool isBehaviourSetting(int key) { return key == kSetRecallMode; }
-
-// Applies option `index` of a behaviour `key` to the instance behaviour; false (nothing changed) for another key or an
+// Applies option `index` of `key` to the one field of its row, in the common preferences (wear, notes layer, tape font,
+// values font, RECALL MARKS) or in this plug-in's own (SIZE); false (nothing changed) for an unknown key, a button or an
 // index out of range.
-inline bool applyBehaviourSetting(int key, int index, Behaviour& b) {
-  if (key != kSetRecallMode || index < 0 || index > 1) return false;
-  b.recallMode = static_cast<uint32_t>(index);
-  return true;
-}
-
-// Applies option `index` of `key` to the preferences; false (nothing changed) for an unknown key, a behaviour key or an
-// index out of range.
-inline bool applySetting(int key, int index, Prefs& p) {
+inline bool applySetting(int key, int index, FairyTapes::Ui::CommonPrefs& c, Prefs& p) {
   switch (key) {
   case kSetNotes:
     if (index < 0 || index > 1) return false;
-    p.notes = index == 1;
+    c.notesShown = index == 1;
     return true;
   case kSetWear:
     if (index < 0 || index > 2) return false;
-    p.wear = static_cast<WearLevel>(index);
+    c.wear = static_cast<FairyTapes::Ui::WearLevel>(index);
     return true;
   case kSetTapeFont:
-    if (index < 0 || index > 2) return false;
-    p.tapeFont = static_cast<TapeFont>(index);
+    if (index < 0 || index >= static_cast<int>(FairyTapes::Ui::kTapeFontCount)) return false;
+    c.tapeFont = static_cast<FairyTapes::Ui::TapeFontId>(index);
     return true;
   case kSetValuesFont:
     if (index < 0 || index > 1) return false;
-    p.handwrittenValues = index == 1;
+    c.handwrittenValues = index == 1;
+    return true;
+  case kSetRecallMode:
+    if (index < 0 || index > 1) return false;
+    c.recallMarks = FairyTapes::Ui::recallModeFromIndex(index);
     return true;
   case kSetSize:
     if (index < 0 || index >= detail::kNumSizes) return false;
@@ -101,8 +99,8 @@ inline bool applySetting(int key, int index, Prefs& p) {
   }
 }
 
-// The whole back for the given preferences and instance behaviour (no callbacks).
-inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& b) {
+// The whole back for the given preferences (no callbacks).
+inline FairyTapes::Ui::BackContent backContent(const FairyTapes::Ui::CommonPrefs& cp, const Prefs& p) {
   using namespace FairyTapes::Ui;
   BackContent c;
   c.headerLine = "HOTLINE  \xC2\xB7  LINE DEVICES VST3";
@@ -113,22 +111,23 @@ inline FairyTapes::Ui::BackContent backContent(const Prefs& p, const Behaviour& 
   c.routing = hotlineRouting();
   const auto A = BackColumn::Appearance;
   const auto B = BackColumn::Behaviour;
-  c.items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, p), 84));
-  c.items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", p.notes));
+  const auto P = BackColumn::ThisPlugin;
+  c.items.push_back(choiceItem(kSetWear, A, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, selectedFor(kSetWear, cp, p), 84));
+  c.items.push_back(toggleItem(kSetNotes, A, "NOTES LAYER", "pen marks on the knobs", "HIDE", "SHOW", cp.notesShown));
   c.items.push_back(stepperItem(kSetTapeFont, A, "TAPE FONT", "handwriting on the tape", {"Zeyada", "Rock Salt", "Homemade Apple"},
-                                selectedFor(kSetTapeFont, p), true));
-  c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", p.handwrittenValues, 118));
-  std::vector<std::string> sizes;
-  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
-  c.items.push_back(choiceItem(kSetSize, A, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, p), 63));
-  c.items.push_back(choiceItem(kSetRecallMode, B, "RECALL MARKS", "auto: set at every load", {"AUTO", "MANUAL"},
-                               selectedFor(kSetRecallMode, p, b)));
+                                selectedFor(kSetTapeFont, cp, p), true));
+  c.items.push_back(toggleItem(kSetValuesFont, A, "VALUES FONT", "values on the panel", "STANDARD", "TAPE FONT", cp.handwrittenValues, 118));
+  c.items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
+                               selectedFor(kSetRecallMode, cp, p)));
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";
   c.items.push_back(mark);
+  std::vector<std::string> sizes;
+  for (EditorSize s : detail::kSizes) sizes.emplace_back(sizeLabel(s));
+  c.items.push_back(choiceItem(kSetSize, P, "SIZE", "editor size of this plugin", std::move(sizes), selectedFor(kSetSize, cp, p), 63));
   c.notes = {
-      "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.",
-      "Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.",
+      Back::kOwnershipNote,
+      projectNote("the tape writing and MARK NOW"),
       "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.",
       "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).",
   };

@@ -39,7 +39,9 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
+#include <random>
 #include <set>
 #include <string>
 #include <system_error>
@@ -1148,56 +1150,53 @@ fs::path scratchDir() {
   static fs::path dir;
   if (dir.empty()) {
     std::error_code ec;
-    dir = fs::temp_directory_path(ec) / ("happy_ending_ui_test_" + std::to_string(std::rand()) + "_" + std::to_string(std::time(nullptr)));
+    dir = fs::temp_directory_path(ec) / ("happy_ending_ui_test_" + std::to_string(std::random_device{}()) + "_" + std::to_string(std::time(nullptr)));
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
   }
   return dir;
 }
 void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; }
-bool isDefaultPrefs(const Prefs& p) {
-  const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
-         p.size == d.size;
-}
+bool isDefaultPrefs(const Prefs& p) { return p.size == Prefs{}.size; }
 
 void test_prefs_parse_defaults_and_bad_values() {
   const Prefs d;
-  ASSERT_TRUE(d.wear == WearLevel::Light && d.notes && d.tapeFont == TapeFont::Zeyada && d.handwrittenValues && d.size == EditorSize::S100);
+  ASSERT_TRUE(d.size == EditorSize::S100);
   ASSERT_TRUE(isDefaultPrefs(parsePrefs("")));
-  ASSERT_TRUE(isDefaultPrefs(parsePrefs("wear\n=Heavy\nnoequals here\n# wear=Off\nunknownKey=1\n# size=75\n")));
-  const Prefs p = parsePrefs("wear=Rusty\nnotes=Hide\ntapeFont=Comic\nvaluesFont=Standard\nsize=33\n");
-  ASSERT_TRUE(p.wear == WearLevel::Light && !p.notes && p.tapeFont == TapeFont::Zeyada && !p.handwrittenValues && p.size == EditorSize::S100);
-  const Prefs q = parsePrefs("# only wear\n  wear = Heavy  \r\nnotes=maybe\nvaluesFont=Mono\n  size = 125 \r\n");
-  ASSERT_TRUE(q.wear == WearLevel::Heavy && q.notes && q.handwrittenValues && q.size == EditorSize::S125);
-  // a bad size falls back on its own, without touching the other keys
-  const Prefs r = parsePrefs("wear=Off\nsize=big\n");
-  ASSERT_TRUE(r.wear == WearLevel::Off && r.size == EditorSize::S100);
+  ASSERT_TRUE(isDefaultPrefs(parsePrefs("size\n=125\nnoequals here\n# size=75\nunknownKey=1\n")));
+  ASSERT_TRUE(parsePrefs("size=33\n").size == EditorSize::S100);
+  ASSERT_TRUE(parsePrefs("# only size\n  size = 125 \r\n").size == EditorSize::S125);
   ASSERT_TRUE(parsePrefs("size=75\n").size == EditorSize::S75 && parsePrefs("size=90\n").size == EditorSize::S90);
+  // a bad size falls back on its own, and the keys of older versions (the appearance moved to Common.prefs) are ignored
+  ASSERT_TRUE(parsePrefs("wear=Off\nsize=big\n").size == EditorSize::S100);
+  ASSERT_TRUE(parsePrefs("wear=Heavy\nnotes=Hide\ntapeFont=RockSalt\nvaluesFont=Standard\nsize=90\n").size == EditorSize::S90);
 }
 
-void test_prefs_roundtrip() {
-  const WearLevel wears[] = {WearLevel::Off, WearLevel::Light, WearLevel::Heavy};
-  const TapeFont fonts[] = {TapeFont::Zeyada, TapeFont::RockSalt, TapeFont::HomemadeApple};
+// The plug-in's own file keeps SIZE only: the appearance and RECALL MARKS are in Common.prefs (fairy_ui/common_prefs.h).
+// Reading ignores the keys older versions wrote here, writing never writes them again, no temporary file is left behind.
+void test_prefs_only_size_is_kept() {
   const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
-  for (WearLevel w : wears)
-    for (TapeFont f : fonts)
-      for (EditorSize z : sizes)
-        for (int b = 0; b < 4; ++b) {
-          Prefs p;
-          p.wear = w;
-          p.tapeFont = f;
-          p.size = z;
-          p.notes = (b & 1) != 0;
-          p.handwrittenValues = (b & 2) != 0;
-          const Prefs q = parsePrefs(serializePrefs(p));
-          ASSERT_TRUE(q.wear == w && q.tapeFont == f && q.size == z && q.notes == p.notes &&
-                      q.handwrittenValues == p.handwrittenValues);
-        }
-  // the key is written as "size=125"
+  for (EditorSize z : sizes) {
+    Prefs p;
+    p.size = z;
+    ASSERT_TRUE(parsePrefs(serializePrefs(p)).size == z);
+  }
   Prefs p;
   p.size = EditorSize::S125;
-  ASSERT_TRUE(serializePrefs(p).find("\nsize=125\n") != std::string::npos);
+  ASSERT_TRUE(serializePrefs(p) == "# Fairy Tapes - Happy Ending user preferences (safe to delete: defaults are used)\nsize=125\n");
+  const fs::path file = scratchDir() / "only_size" / "FairyTapes" / "HappyEnding.prefs";
+  std::error_code ec;
+  fs::create_directories(file.parent_path(), ec);
+  writeFile(file, "wear=Heavy\nnotes=Hide\ntapeFont=RockSalt\nvaluesFont=Standard\nsize=75\n");   // a file of an older version
+  ASSERT_TRUE(loadPrefs(file).size == EditorSize::S75);
+  ASSERT_TRUE(savePrefs(file, p));
+  std::ifstream in(file, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  ASSERT_TRUE(text == serializePrefs(p));   // nothing but SIZE
+  ASSERT_TRUE(!fs::exists(fs::path(file) += ".tmp", ec));
+  int files = 0;
+  for (const auto& e : fs::directory_iterator(file.parent_path(), ec)) { (void)e; ++files; }
+  ASSERT_TRUE(files == 1);   // only HappyEnding.prefs
 }
 
 void test_prefs_file_missing_or_oversized_or_binary() {
@@ -1205,27 +1204,17 @@ void test_prefs_file_missing_or_oversized_or_binary() {
   ASSERT_TRUE(isDefaultPrefs(loadPrefs(file)));   // absent
   std::error_code ec;
   fs::create_directories(file.parent_path(), ec);
-  writeFile(file, "wear=Heavy\n" + std::string(kMaxPrefsBytes, '#'));   // oversized, with a valid line in it
+  writeFile(file, "size=125\n" + std::string(kMaxPrefsBytes, '#'));   // oversized, with a valid line in it
   ASSERT_TRUE(isDefaultPrefs(loadPrefs(file)));
-  writeFile(file, std::string("wear=Off\n\0\0\0binary", 18));   // binary
+  writeFile(file, std::string("size=125\n\0\0\0binary", 18));   // binary
   ASSERT_TRUE(isDefaultPrefs(loadPrefs(file)));
-  writeFile(file, std::string("wear=Heavy\nsize=75\n") + std::string(kMaxPrefsBytes - 40, '#'));   // large but allowed
-  ASSERT_TRUE(loadPrefs(file).wear == WearLevel::Heavy && loadPrefs(file).size == EditorSize::S75);
+  writeFile(file, std::string("size=75\n") + std::string(kMaxPrefsBytes - 40, '#'));   // large but allowed
+  ASSERT_TRUE(loadPrefs(file).size == EditorSize::S75);
   fs::remove(file, ec);
   Prefs p;
-  p.wear = WearLevel::Off;
-  p.notes = false;
-  p.tapeFont = TapeFont::RockSalt;
-  p.handwrittenValues = false;
   p.size = EditorSize::S90;
   ASSERT_TRUE(savePrefs(file, p));
-  const Prefs q = loadPrefs(file);
-  ASSERT_TRUE(q.wear == WearLevel::Off && !q.notes && q.tapeFont == TapeFont::RockSalt && !q.handwrittenValues &&
-              q.size == EditorSize::S90);
-  ASSERT_TRUE(!fs::exists(fs::path(file) += ".tmp", ec));
-  int files = 0;
-  for (const auto& e : fs::directory_iterator(file.parent_path(), ec)) { (void)e; ++files; }
-  ASSERT_TRUE(files == 1);   // only HappyEnding.prefs
+  ASSERT_TRUE(loadPrefs(file).size == EditorSize::S90);
   writeFile(scratchDir() / "blocker", "x");   // a file where the folder should be, and a folder as target: both fail cleanly
   ASSERT_TRUE(!savePrefs(scratchDir() / "blocker" / "HappyEnding.prefs", p));
   ASSERT_TRUE(!savePrefs(fs::path(), p));
@@ -1401,8 +1390,6 @@ void test_screw_angles() {
 
 void test_tape_texts_and_ink() {
   using FairyTapes::Ui::TapeFontId;
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::Zeyada) == TapeFontId::Zeyada && tapeFontIdOf(TapeFont::RockSalt) == TapeFontId::RockSalt &&
-              tapeFontIdOf(TapeFont::HomemadeApple) == TapeFontId::HomemadeApple);
   Decor d;
   ASSERT_TRUE(tapeTextFor(d, 0).empty());
   d.tapeTexts = {"VOX", "", "keep!"};
@@ -1478,72 +1465,81 @@ void test_back_layout_values() {
   }
 }
 
-// The preferences, the OVERSAMPLING index and the instance behaviour to the items of the back (no callbacks). The order:
-// WEAR, NOTES LAYER (the recall marks, since 2026-12-04), TAPE FONT, VALUES FONT, LOOK (RE-ROLL), SIZE in APPEARANCE;
+// The preferences (common and the plug-in's own) and the OVERSAMPLING index to the items of the back (no callbacks). The
+// order: WEAR, NOTES LAYER (the recall marks, since 2026-12-04), TAPE FONT, VALUES FONT, LOOK (RE-ROLL), SIZE in APPEARANCE;
 // RECALL MARKS, MARK NOW and OVERSAMPLING (with its note under it) in BEHAVIOUR. The preview's METER HOLD and METER
-// RELEASE rows do nothing yet and are not offered (as Deep Throat).
+// RELEASE rows do nothing yet and are not offered (as Deep Throat). WEAR, NOTES, the fonts and RECALL MARKS show the
+// suite's common preferences (Common.prefs), SIZE the plug-in's own, OVERSAMPLING the stored parameter.
 void test_settings_items_reflect_prefs() {
   using FairyTapes::Ui::BackColumn;
   using FairyTapes::Ui::BackItemKind;
+  using FairyTapes::Ui::CommonPrefs;
   using FairyTapes::Ui::EditorSize;
+  using FairyTapes::Ui::RecallMode;
   const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
   for (int w = 0; w < 3; ++w)
     for (int f = 0; f < 3; ++f)
       for (int v = 0; v < 2; ++v)
         for (int s = 0; s < 4; ++s)
           for (int o = 0; o < 3; ++o) {
+            CommonPrefs c;
+            c.wear = static_cast<WearLevel>(w);
+            c.tapeFont = static_cast<TapeFont>(f);
+            c.handwrittenValues = v == 1;
+            c.notesShown = (w + f) % 2 == 0;
+            c.recallMarks = (w + s) % 2 == 0 ? RecallMode::Auto : RecallMode::Manual;
             Prefs p;
-            p.wear = static_cast<WearLevel>(w);
-            p.tapeFont = static_cast<TapeFont>(f);
-            p.handwrittenValues = v == 1;
             p.size = sizes[s];
-            p.notes = (w + f) % 2 == 0;
-            const auto items = settingsItems(p, o);
+            const auto items = settingsItems(c, p, o);
             ASSERT_TRUE(items.size() == 9);
-            const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook, kSetSize, kSetRecallMode, kSetMarkNow,
-                                kSetOversampling};
-            const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK", "SIZE", "RECALL MARKS", "MARK NOW",
-                                    "OVERSAMPLING"};
+            const int keys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetLook, kSetRecallMode, kSetMarkNow,
+                                kSetOversampling, kSetSize};
+            const char* labels[] = {"WEAR", "NOTES LAYER", "TAPE FONT", "VALUES FONT", "LOOK", "RECALL MARKS", "MARK NOW",
+                                    "OVERSAMPLING", "SIZE"};
             const BackItemKind kinds[] = {BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Stepper, BackItemKind::Choice,
-                                          BackItemKind::Button, BackItemKind::Choice, BackItemKind::Choice, BackItemKind::Button,
+                                          BackItemKind::Button, BackItemKind::Choice, BackItemKind::Button, BackItemKind::Choice,
                                           BackItemKind::Choice};
             for (std::size_t i = 0; i < 9; ++i) {
               ASSERT_TRUE(items[i].key == keys[i] && items[i].label == labels[i] && items[i].kind == kinds[i]);
-              ASSERT_TRUE(items[i].column == (i >= 6 ? BackColumn::Behaviour : BackColumn::Appearance));
-              if (kinds[i] != BackItemKind::Button) ASSERT_TRUE(items[i].selected == selectedFor(keys[i], p, o));
+              ASSERT_TRUE(items[i].column == (i == 8 ? BackColumn::ThisPlugin : i >= 6 ? BackColumn::Behaviour : BackColumn::Appearance));
+              if (kinds[i] != BackItemKind::Button) ASSERT_TRUE(items[i].selected == selectedFor(keys[i], c, p, o));
             }
             ASSERT_TRUE(items[0].selected == w && (items[0].options == std::vector<std::string>{"OFF", "LIGHT", "HEAVY"}));
-            ASSERT_TRUE(items[1].selected == (p.notes ? 1 : 0) && items[1].hint == "pen marks on the knobs" &&
+            ASSERT_TRUE(items[1].selected == (c.notesShown ? 1 : 0) && items[1].hint == "pen marks on the knobs" &&
                         (items[1].options == std::vector<std::string>{"HIDE", "SHOW"}));
             ASSERT_TRUE(items[2].selected == f && items[2].tapeFontOptions &&
                         (items[2].options == std::vector<std::string>{"Zeyada", "Rock Salt", "Homemade Apple"}));
             ASSERT_TRUE(items[3].selected == v && (items[3].options == std::vector<std::string>{"STANDARD", "TAPE FONT"}));
             ASSERT_TRUE(items[4].options == std::vector<std::string>{"RE-ROLL"} && items[4].note == "new wear, dirt and screws");
-            ASSERT_TRUE(items[5].selected == s && items[5].hint == "editor size of this plugin" && items[5].cellWidth == 63);
-            ASSERT_TRUE((items[5].options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
-            ASSERT_TRUE(items[6].selected == 0 && items[6].hint == "auto: set at every load" && items[6].cellWidth == 84);
-            ASSERT_TRUE((items[6].options == std::vector<std::string>{"AUTO", "MANUAL"}));
-            ASSERT_TRUE(items[7].options == std::vector<std::string>{"MARK NOW"} && items[7].hint == "marks at the current values");
-            ASSERT_TRUE(items[8].selected == o && items[8].hint == "CLIP, TUBE, FINAL, METALHEAD" && items[8].cellWidth == 63);
-            ASSERT_TRUE((items[8].options == std::vector<std::string>{"OFF", "2\xC3\x97", "4\xC3\x97"}));
-            ASSERT_TRUE(selectedFor(kSetOversampling, p, o) == o && selectedFor(kSetLook, p, o) == 0);
+            ASSERT_TRUE(items[8].selected == s && items[8].hint == "editor size of this plugin" && items[8].cellWidth == 63);
+            ASSERT_TRUE((items[8].options == std::vector<std::string>{"75 %", "90 %", "100 %", "125 %"}));
+            ASSERT_TRUE(items[5].selected == (c.recallMarks == RecallMode::Manual ? 1 : 0) && items[5].hint == "same for all projects" &&
+                        items[5].cellWidth == 84);
+            ASSERT_TRUE((items[5].options == std::vector<std::string>{"AUTO", "MANUAL"}));
+            ASSERT_TRUE(items[6].options == std::vector<std::string>{"MARK NOW"} && items[6].hint == "marks at the current values");
+            ASSERT_TRUE(items[7].selected == o && items[7].hint == "CLIP, TUBE, FINAL, METALHEAD" && items[7].cellWidth == 63);
+            ASSERT_TRUE((items[7].options == std::vector<std::string>{"OFF", "2\xC3\x97", "4\xC3\x97"}));
+            ASSERT_TRUE(items[7].extraRows == 1);   // the row under OVERSAMPLING is its note
+            ASSERT_TRUE(selectedFor(kSetOversampling, c, p, o) == o && selectedFor(kSetLook, c, p, o) == 0);
           }
   // an index out of range is limited, never trusted
-  ASSERT_TRUE(settingsItems(Prefs{}, 7)[8].selected == 2 && settingsItems(Prefs{}, -3)[8].selected == 0);
+  ASSERT_TRUE(settingsItems({}, Prefs{}, 7)[7].selected == 2 && settingsItems({}, Prefs{}, -3)[7].selected == 0);
   // the default OVERSAMPLING is the parameter's (2x)
-  ASSERT_TRUE(kParams[kOversampling].defaultIndex == 1 && settingsItems(Prefs{}, kParams[kOversampling].defaultIndex)[8].selected == 1);
-  // RECALL MARKS shows the instance behaviour (an unknown index reads as Auto)
-  Behaviour manual;
-  manual.recallMode = 1;
-  ASSERT_TRUE(settingsItems(Prefs{}, 1, manual)[6].selected == 1 && selectedFor(kSetRecallMode, Prefs{}, 1, manual) == 1);
-  manual.recallMode = 7;
-  ASSERT_TRUE(selectedFor(kSetRecallMode, Prefs{}, 1, manual) == 0);
+  ASSERT_TRUE(kParams[kOversampling].defaultIndex == 1 && settingsItems({}, Prefs{}, kParams[kOversampling].defaultIndex)[7].selected == 1);
+  // RECALL MARKS shows the user's common choice (the instance decor has no say)
+  CommonPrefs manual;
+  manual.recallMarks = RecallMode::Manual;
+  ASSERT_TRUE(settingsItems(manual, Prefs{}, 1)[5].selected == 1 && selectedFor(kSetRecallMode, manual, Prefs{}, 1) == 1);
+  ASSERT_TRUE(selectedFor(kSetRecallMode, CommonPrefs{}, Prefs{}, 1) == 0);
   // The BEHAVIOUR rows and the OVERSAMPLING note (two text lines under its row: the hint, then the note) never meet: the
-  // note sits under the OVERSAMPLING row, after the two recall rows, inside the box.
+  // note sits under the OVERSAMPLING row, after MARK NOW, inside the box, in the row OVERSAMPLING keeps free; then the THIS
+  // PLUGIN title and SIZE (2026-12-19).
   {
-    const auto all = settingsItems(Prefs{}, 1);
-    const int osRow = FairyTapes::Ui::itemRow(all, 8);
-    ASSERT_TRUE(osRow == 2 && FairyTapes::Ui::itemRow(all, 6) == 0 && FairyTapes::Ui::itemRow(all, 7) == 1);
+    const auto all = settingsItems({}, Prefs{}, 1);
+    const int osRow = FairyTapes::Ui::itemRow(all, 7);
+    ASSERT_TRUE(osRow == 1 && osRow == kOversamplingRow && FairyTapes::Ui::itemRow(all, 6) == 0);
+    ASSERT_TRUE(FairyTapes::Ui::thisPluginTitleRow(all) == 3 && FairyTapes::Ui::itemRow(all, 8) == 4);
+    ASSERT_TRUE(kOversamplingNoteBaseline + 6 <= FairyTapes::Ui::itemRowY(3, kBackLayout));   // the note above the title
     ASSERT_TRUE(kOversamplingNoteBaseline == FairyTapes::Ui::itemRowY(osRow, kBackLayout) + 50);
     ASSERT_TRUE(kOversamplingNoteBaseline + 6 <= kBackLayout.behaviour.y + kBackLayout.behaviour.h);
     int rows[2] = {0, 0};
@@ -1551,11 +1547,11 @@ void test_settings_items_reflect_prefs() {
       const int col = all[i].column == BackColumn::Appearance ? 0 : 1;
       rows[col] = std::max(rows[col], FairyTapes::Ui::itemRow(all, i) + 1);
     }
-    ASSERT_TRUE(rows[0] == 6 && rows[1] == 3 && rows[0] <= kBackLayout.maxRows);
+    ASSERT_TRUE(rows[0] == 6 && rows[1] == 5 && rows[1] <= kBackLayout.maxRows);
   }
 
   // The whole back: tabs, header, notes, the template accepts it (SETTINGS, the ROUTING diagram and CREDITS).
-  const auto content = backContent(Prefs{}, 1);
+  const auto content = backContent({}, Prefs{}, 1);
   const char* labels[] = {"SETTINGS", "BUTTONS", "ROUTING", "CREDITS"};
   const FairyTapes::Ui::BackTabKind kinds[] = {FairyTapes::Ui::BackTabKind::Settings, FairyTapes::Ui::BackTabKind::Custom,
                                                FairyTapes::Ui::BackTabKind::Routing, FairyTapes::Ui::BackTabKind::Credits};
@@ -1569,61 +1565,68 @@ void test_settings_items_reflect_prefs() {
   // the four notes of the preview
   const auto notes = settingsNotes();
   ASSERT_TRUE(notes.size() == 4 && content.notes == notes);
-  ASSERT_TRUE(notes[0] == "Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.");
-  ASSERT_TRUE(notes[1] == "Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.");
+  ASSERT_TRUE(notes[0] == "Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.");
+  ASSERT_TRUE(notes[1] == "OVERSAMPLING, RE-ROLL, the tape writing and MARK NOW are saved in the project, with the parameters.");
   ASSERT_TRUE(notes[2] == "The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.");
   ASSERT_TRUE(notes[3] == "Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).");
   ASSERT_TRUE(std::string(oversamplingNote()) == "linear phase; the latency is reported to the host and changes only with this setting");
 }
 
-// Each click gives the expected preferences and leaves the other fields alone; RE-ROLL, OVERSAMPLING (not a preference), an
-// unknown key or an index out of range change nothing there. OVERSAMPLING maps to the parameter's step.
-void test_settings_item_to_prefs() {
+// Each click changes exactly one field of its own store: the common preferences (wear, notes layer, tape font, values font,
+// RECALL MARKS) or the plug-in's (SIZE). RE-ROLL, MARK NOW, OVERSAMPLING (a stored parameter, not a preference), an unknown
+// key or an index out of range change nothing. OVERSAMPLING maps to the parameter's step.
+void test_common_keys_target_common() {
+  using FairyTapes::Ui::CommonPrefs;
   using FairyTapes::Ui::EditorSize;
+  using FairyTapes::Ui::RecallMode;
   const EditorSize sizes[] = {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125};
-  auto same = [](const Prefs& a, const Prefs& b) {
-    return a.wear == b.wear && a.tapeFont == b.tapeFont && a.handwrittenValues == b.handwrittenValues && a.notes == b.notes &&
-           a.size == b.size;
-  };
   for (int w = 0; w < 3; ++w)
     for (int s = 0; s < 4; ++s)
       for (int v = 0; v < 2; ++v) {
-        Prefs base;
+        CommonPrefs base;
         base.wear = static_cast<WearLevel>(w);
-        base.size = sizes[s];
         base.handwrittenValues = v == 1;
-        base.notes = w != 1;
+        base.notesShown = w != 1;
         base.tapeFont = static_cast<TapeFont>(s % 3);
+        base.recallMarks = s % 2 == 0 ? RecallMode::Auto : RecallMode::Manual;
+        Prefs ownBase;
+        ownBase.size = sizes[s];
         for (int i = 0; i < 3; ++i) {
-          Prefs p = base, want = base;
+          CommonPrefs c = base, want = base;
+          Prefs p = ownBase;
           want.wear = static_cast<WearLevel>(i);
-          ASSERT_TRUE(applySetting(kSetWear, i, p) && same(p, want));
-          p = base;
+          ASSERT_TRUE(applySetting(kSetWear, i, c, p) && c == want && p.size == ownBase.size && selectedFor(kSetWear, c, p, 1) == i);
+          c = base;
           want = base;
           want.tapeFont = static_cast<TapeFont>(i);
-          ASSERT_TRUE(applySetting(kSetTapeFont, i, p) && same(p, want));
+          ASSERT_TRUE(applySetting(kSetTapeFont, i, c, p) && c == want && p.size == ownBase.size && selectedFor(kSetTapeFont, c, p, 1) == i);
         }
         for (int i = 0; i < 2; ++i) {
-          Prefs p = base, want = base;
+          CommonPrefs c = base, want = base;
+          Prefs p = ownBase;
           want.handwrittenValues = i == 1;
-          ASSERT_TRUE(applySetting(kSetValuesFont, i, p) && same(p, want) && selectedFor(kSetValuesFont, p, 1) == i);
+          ASSERT_TRUE(applySetting(kSetValuesFont, i, c, p) && c == want && p.size == ownBase.size && selectedFor(kSetValuesFont, c, p, 1) == i);
+          c = base;
+          want = base;
+          want.notesShown = i == 1;   // NOTES LAYER: shows or hides the recall marks
+          ASSERT_TRUE(applySetting(kSetNotes, i, c, p) && c == want && p.size == ownBase.size && selectedFor(kSetNotes, c, p, 1) == i);
+          c = base;
+          want = base;
+          want.recallMarks = i == 1 ? RecallMode::Manual : RecallMode::Auto;   // RECALL MARKS: the user's, in the common file
+          ASSERT_TRUE(applySetting(kSetRecallMode, i, c, p) && c == want && p.size == ownBase.size && selectedFor(kSetRecallMode, c, p, 1) == i);
         }
-        for (int i = 0; i < 4; ++i) {
-          Prefs p = base, want = base;
-          want.size = sizes[i];
-          ASSERT_TRUE(applySetting(kSetSize, i, p) && same(p, want) && selectedFor(kSetSize, p, 1) == i);
-        }
-        for (int i = 0; i < 2; ++i) {   // NOTES LAYER: shows or hides the recall marks
-          Prefs p = base, want = base;
-          want.notes = i == 1;
-          ASSERT_TRUE(applySetting(kSetNotes, i, p) && same(p, want) && selectedFor(kSetNotes, p, 1) == i);
+        for (int i = 0; i < 4; ++i) {   // SIZE: the plug-in's own preferences, the common ones stay
+          CommonPrefs c = base;
+          Prefs p = ownBase;
+          ASSERT_TRUE(applySetting(kSetSize, i, c, p) && c == base && p.size == sizes[i] && selectedFor(kSetSize, c, p, 1) == i);
         }
         for (const auto& bad : {std::pair<int, int>{kSetWear, -1}, {kSetWear, 3}, {kSetTapeFont, 3}, {kSetTapeFont, -1},
                                 {kSetValuesFont, 2}, {kSetValuesFont, -1}, {kSetSize, 4}, {kSetSize, -1}, {kSetLook, 0},
-                                {kSetNotes, 2}, {kSetNotes, -1}, {kSetRecallMode, 1}, {kSetMarkNow, 0},
+                                {kSetNotes, 2}, {kSetNotes, -1}, {kSetRecallMode, 2}, {kSetRecallMode, -1}, {kSetMarkNow, 0},
                                 {kSetOversampling, 1}, {0, 0}, {99, 1}}) {
-          Prefs p = base;
-          ASSERT_TRUE(!applySetting(bad.first, bad.second, p) && same(p, base));
+          CommonPrefs c = base;
+          Prefs p = ownBase;
+          ASSERT_TRUE(!applySetting(bad.first, bad.second, c, p) && c == base && p.size == ownBase.size);
         }
       }
   // OVERSAMPLING: the step of the parameter, only for its own key and a step that exists
@@ -1637,12 +1640,6 @@ void test_settings_item_to_prefs() {
     step = 42;
     ASSERT_TRUE(!oversamplingStepFor(bad.first, bad.second, step) && step == 42);
   }
-  // RECALL MARKS: the instance behaviour (the decor, saved with the project), never a preference
-  Behaviour b;
-  ASSERT_TRUE(applyBehaviourSetting(kSetRecallMode, 1, b) && b.recallMode == 1);
-  ASSERT_TRUE(!applyBehaviourSetting(kSetRecallMode, 2, b) && !applyBehaviourSetting(kSetRecallMode, -1, b) && b.recallMode == 1);
-  for (int key : {(int)kSetWear, (int)kSetNotes, (int)kSetMarkNow, (int)kSetOversampling, 0})
-    ASSERT_TRUE(!applyBehaviourSetting(key, 0, b) && b.recallMode == 1);
 }
 
 // The "BACK ->" link of the front (the template's place, top right of the header) covers no control, no readout, no screw and
@@ -1864,7 +1861,7 @@ void test_routing_inside_flow_box() {
   ASSERT_TRUE(legend.notes[0] == "M/S, the limiter styles, INFLATE / CLIP, WARM, RATIO and SC HPF change what the blocks do; the order of the blocks never changes.");
   ASSERT_TRUE(within(FairyTapes::Ui::legendDiagram(legend, L.legendSymbolY, L.legendNoteBaseline), L.legend, 6));
   // the template accepts the whole back (tabs, rows, diagram in its box, credits)
-  const auto content = backContent(Prefs{}, 1);
+  const auto content = backContent({}, Prefs{}, 1);
   const auto problems = FairyTapes::Ui::backContentProblems(content, kBackLayout);
   for (const std::string& problem : problems) std::fprintf(stderr, "  back content: %s\n", problem.c_str());
   ASSERT_TRUE(problems.empty());
@@ -1903,7 +1900,7 @@ void test_credits_entries() {
   ASSERT_TRUE(hasText(c.licenseLines[1], "includes GPL-3.0 components, so the combined work is distributed under the same license"));
   const auto notes = notices();
   ASSERT_TRUE(c.notices == notes && notes.size() == 2 && hasText(notes[0], "VST is a trademark of Steinberg Media Technologies GmbH"));
-  ASSERT_TRUE(backContent(Prefs{}, 1).credits.entries.size() == e.size());
+  ASSERT_TRUE(backContent({}, Prefs{}, 1).credits.entries.size() == e.size());
   for (const FairyTapes::Ui::CreditEntry& x : e) ASSERT_TRUE(!x.name.empty() && !x.author.empty() && !x.license.empty());
 }
 
@@ -1917,7 +1914,7 @@ void test_no_brand_in_user_facing_strings() {
     strings.insert(strings.end(), b.details.begin(), b.details.end());
   }
   ASSERT_TRUE(strings.size() > 14);
-  for (const auto& item : settingsItems(Prefs{}, 1)) {
+  for (const auto& item : settingsItems({}, Prefs{}, 1)) {
     strings.push_back(item.label);
     strings.push_back(item.hint);
     strings.push_back(item.note);
@@ -1978,7 +1975,7 @@ int main() {
   RUN_TEST(test_axis_scales);
   RUN_TEST(test_curve_paths_inside_screen);
   RUN_TEST(test_prefs_parse_defaults_and_bad_values);
-  RUN_TEST(test_prefs_roundtrip);
+  RUN_TEST(test_prefs_only_size_is_kept);
   RUN_TEST(test_prefs_file_missing_or_oversized_or_binary);
   RUN_TEST(test_prefs_path_per_os);
   RUN_TEST(test_decor_layout_deterministic);
@@ -1989,7 +1986,7 @@ int main() {
   RUN_TEST(test_back_layout_values);
   RUN_TEST(test_back_link_clear_of_front);
   RUN_TEST(test_settings_items_reflect_prefs);
-  RUN_TEST(test_settings_item_to_prefs);
+  RUN_TEST(test_common_keys_target_common);
   RUN_TEST(test_buttons_entries);
   RUN_TEST(test_buttons_fit_the_box);
   RUN_TEST(test_routing_blocks_in_engine_order);

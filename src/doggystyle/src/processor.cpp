@@ -3,6 +3,7 @@
 #include "messages.h"
 #include "state.h"
 #include "state_stream.h"
+#include "fairy_ui/common_prefs.h"
 #include "base/source/fstreamer.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include <algorithm>
@@ -55,6 +56,9 @@ void Processor::requestModel(const std::string& path) {
 }
 
 void Processor::loadModel() {
+  // NAM unavailable for now (kNamEnabled, params.h): no model is loaded and no NAM worker starts. modelPath_ is still kept,
+  // so a project saved with a model keeps it in getState.
+  if constexpr (!kNamEnabled) return;
   // An empty path fails to load, which unloads the current model.
   chain_.nam().requestLoad(std::filesystem::path(std::u8string(modelPath_.begin(), modelPath_.end())));
 }
@@ -221,7 +225,9 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
   if (!deserializeState(bytes.data(), bytes.size(), st))
     return Steinberg::kResultFalse;
   ensureSeed(st.decor);   // v1 or seed 0: a new seed, saved by the next getState
-  applyRecallOnLoad(st);  // RECALL MARKS Auto: the values just loaded (the controller does the same with its copy)
+  // RECALL MARKS of the user (Common.prefs, never the state's): Auto marks the values just loaded (the controller does the
+  // same with its copy). Never on the audio thread; Auto on any error.
+  applyRecallOnLoad(st, FairyTapes::Ui::commonRecallMode());
   std::copy(st.params, st.params + kNumParams, params_);
   requestModel(st.modelPath.empty() ? configModel_ : st.modelPath);
   sendModelStatus();
@@ -246,6 +252,8 @@ Steinberg::tresult PLUGIN_API Processor::getState(Steinberg::IBStream* state) {
     std::lock_guard<std::mutex> lk(decorMutex_);
     st.decor = decor_;
   }
+  // The format keeps the mode field: it carries the user's current choice, so an older version opens the project with it.
+  st.decor.behaviour.recallMode = static_cast<uint32_t>(FairyTapes::Ui::recallModeIndex(FairyTapes::Ui::commonRecallMode()));
   std::vector<uint8_t> bytes;
   serializeState(st, bytes);
   Steinberg::int32 written = 0;

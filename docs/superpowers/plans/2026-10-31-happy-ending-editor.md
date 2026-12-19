@@ -331,6 +331,15 @@ Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligator
 - [x] **Step 3:** `happy_ending_render recall moved recall-mode= notes=`; preview (segni sulle manopole a scatti, NOTES LAYER collegata, RECALL MARKS, MARK NOW, OVERSAMPLING spostata); README e spec.
 - [ ] **Step 4:** prova in un host (segni dopo il caricamento di un progetto, Alt/Ctrl + doppio clic, MARK NOW che segna il progetto modificato); decidere con l'utente l'ordine di BEHAVIOUR (§11 della spec).
 
+### Task 18 (2026-12-18): preferenze comuni a tutta la suite
+
+Spec della suite `docs/superpowers/specs/2026-12-18-common-prefs-design.md`, piano `docs/superpowers/plans/2026-12-18-common-prefs.md` (Task 7); spec del plugin §13.
+
+- [x] **Test prima, visti fallire** (non compilavano; `happy_ending_controller_tests` fallivano con un `FAIL`): `test_ui.cpp` (`test_prefs_only_size_is_kept`, `test_common_keys_target_common`, le righe con `CommonPrefs`, suggerimento e note nuovi), `test_state.cpp` (`applyRecallOnLoad` col modo comune), `test_controller.cpp` (`testComponentStateTakesTheMarksModeFromCommonPrefs`), `test_editor.cpp` (file comune, due editor che si seguono, editor non aggiornato in due scenari, file cancellato, riga RECALL MARKS, cartella non nota, caricamento di controller e processor, `getState`), `test_state_module.cpp` (cartella delle preferenze di prova, modo dal file comune).
+- [x] `Prefs` con sola `size`; `applySetting(key, index, CommonPrefs&, Prefs&)`; `selectedFor`, `settingsItems` e `backContent` con `CommonPrefs`; `applyBehaviourSetting`, `recallModeOf` e `Editor::applyRecallMode` tolti; editor con `loadCommon`, `pollCommon`, `applyCommon`, `applyRecallRow`, `CommonPrefsWatcher` dal timer (`kCommonPollTicks = 33`), scrittura della sola chiave della riga (RECALL MARKS non passa da `editDecor`); `applyRecallOnLoad(norm, decor, commonRecallMode())` in processor e controller, `getState` col modo comune; `happy_ending_editor_tests` compila anche `processor.cpp`; `happy_ending_render` con `wear=`, `tapefont=`, `values=`, `notes=` e `recall-mode=` come sostituzioni in memoria che arrivano a fronte e retro, e `Common.prefs` mai letto né scritto.
+- [x] README, spec, preview (suggerimento di RECALL MARKS e prime due note del retro).
+- [ ] Prova in Reaper e Bitwig (due istanze e due plugin aperti che si seguono, progetto salvato in MANUAL riaperto in AUTO); build Windows e macOS.
+
 ---
 
 ### Correzioni comuni (2026-12-09 / 10)

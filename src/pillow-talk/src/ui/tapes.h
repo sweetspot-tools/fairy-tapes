@@ -23,11 +23,6 @@ namespace FairyTapes::PillowTalk::Ui {
 
 constexpr double kTapeTextEdge = 6.0;   // blank paper kept at each end of the writing, px
 
-inline FairyTapes::Ui::TapeFontId tapeFontIdOf(TapeFont f) {
-  using FairyTapes::Ui::TapeFontId;
-  return f == TapeFont::RockSalt ? TapeFontId::RockSalt : f == TapeFont::HomemadeApple ? TapeFontId::HomemadeApple : TapeFontId::Zeyada;
-}
-
 // The stored text of a tape slot; empty when never written or out of range.
 inline std::string tapeTextFor(const Decor& d, int slot) {
   if (slot < 0 || static_cast<std::size_t>(slot) >= d.tapeTexts.size()) return {};

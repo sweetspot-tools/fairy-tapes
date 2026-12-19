@@ -19,6 +19,7 @@
 #include "mode_table.h"
 #include "engine.h"
 #include "display.h"
+#include "fairy_ui/common_prefs.h"
 #include <algorithm>
 #include <atomic>
 #include <string>
@@ -28,6 +29,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <random>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -562,31 +566,86 @@ void test_recall_marks_are_sanitised() {
   ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), out, c) && c.seed == 3);
 }
 
-// A project load (processor setState, controller setComponentState): Auto marks the values just loaded, Manual keeps the
-// saved marks, an older state (Auto) gets marks at its values all the same (The Stripper's rule).
+// A new folder of this run under the system temporary folder, created exclusively (create_directory fails on a folder that
+// already exists, such as another worktree's run of the same tests) and never emptied before use.
+std::filesystem::path makeScratchDir(const std::string& prefix) {
+  std::error_code ec;
+  const std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+  std::random_device rd;
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    const std::filesystem::path dir = base / (prefix + std::to_string(rd()) + "_" + std::to_string(rd()));
+    if (std::filesystem::create_directory(dir, ec) && !ec) return dir;
+  }
+  std::fprintf(stderr, "cannot create a scratch folder under %s\n", base.string().c_str());
+  std::exit(1);
+}
+// The scratch folder of this run for the common preferences file (never the user's), removed at the end of main.
+std::filesystem::path scratchDir() {
+  static const std::filesystem::path dir = makeScratchDir("deep_throat_tests_");
+  return dir;
+}
+// What commonPrefsPath() gives between the tests that set their own file: a scratch path with no file, so no test reads
+// or migrates into the user's own Common.prefs.
+std::filesystem::path noCommon() { return scratchDir() / "none" / "Common.prefs"; }
+// commonPrefsPath() made to give a scratch Common.prefs holding `text`.
+std::filesystem::path useCommon(const std::string& text) {
+  const auto file = scratchDir() / "FairyTapes" / "Common.prefs";
+  std::filesystem::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+  FairyTapes::Ui::setCommonPrefsPathOverride(file);   // also tells the cache
+  return file;
+}
+
+// A project load (processor setState, controller setComponentState): the RECALL MARKS mode of the common preferences
+// (Common.prefs, a user choice for every project) decides, the mode saved in the state is replaced by it. Auto marks the
+// values just loaded, Manual keeps the saved marks, an older state in Auto gets marks at its values all the same (The
+// Stripper's rule).
 void test_project_load_sets_the_marks() {
+  using FairyTapes::Ui::RecallMode;
   double in[kNumParams];
   for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
-  Decor a = recallDecor();
-  a.behaviour.recallMode = 0;
+  Decor a = recallDecor();   // saved in MANUAL
   std::vector<uint8_t> bytes;
   serializeState(in, a, bytes);
   double out[kNumParams] = {};
   Decor b;
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
-  applyRecallOnLoad(out, b);
-  ASSERT_TRUE(b.recall.valid);
+  applyRecallOnLoad(out, b, RecallMode::Auto);
+  ASSERT_TRUE(b.recall.valid && b.behaviour.recallMode == 0);
   for (int i = 0; i < (int)kNumParams; ++i) ASSERT_TRUE(b.recall.values[(size_t)i] == out[i]);
-  a.behaviour.recallMode = 1;
+  a.behaviour.recallMode = 0;   // saved in AUTO, the user's choice is MANUAL
   serializeState(in, a, bytes);
+  useCommon("recallMarks=Manual\n");
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
-  applyRecallOnLoad(out, b);
-  ASSERT_TRUE(b.recall.valid && b.recall.values[kTone] == (kTone + 2) / 29.0);
+  applyRecallOnLoad(out, b, FairyTapes::Ui::commonRecallMode());
+  ASSERT_TRUE(b.recall.valid && b.recall.values[kTone] == (kTone + 2) / 29.0 && b.behaviour.recallMode == 1);
   const std::vector<uint8_t> old = v3Bytes(in, a);
   Decor c;
   ASSERT_TRUE(deserializeState(old.data(), old.size(), out, c));
-  applyRecallOnLoad(out, c);
+  applyRecallOnLoad(out, c, RecallMode::Auto);
   ASSERT_TRUE(c.recall.valid && c.recall.values[kTone] == out[kTone]);
+  FairyTapes::Ui::setCommonPrefsPathOverride(noCommon());
+}
+
+// A Common.prefs that cannot be read (a folder in its place, binary content) gives Auto at a project load, never an
+// exception.
+void test_unreadable_common_means_auto() {
+  using FairyTapes::Ui::RecallMode;
+  const auto file = useCommon("recallMarks=Manual\n");
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == RecallMode::Manual);
+  std::filesystem::remove(file);
+  std::filesystem::create_directories(file);   // a folder where the file should be
+  FairyTapes::Ui::setCommonPrefsPathOverride(file);
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == RecallMode::Auto);
+  std::filesystem::remove(file);
+  useCommon(std::string("recallMarks=Manual\n\0\0binary", 27));
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == RecallMode::Auto);
+  double in[kNumParams];
+  for (int i = 0; i < (int)kNumParams; ++i) in[i] = (i + 1) / 26.0;
+  Decor s = recallDecor();   // saved in MANUAL with marks
+  applyRecallOnLoad(in, s, FairyTapes::Ui::commonRecallMode());
+  ASSERT_TRUE(s.behaviour.recallMode == 0 && s.recall.values[kTone] == in[kTone]);
+  FairyTapes::Ui::setCommonPrefsPathOverride(noCommon());
 }
 
 void test_decor_message_carries_recall_marks() {
@@ -3522,6 +3581,8 @@ void test_reducer_nan_prob_safe() {
 } // namespace
 
 int main() {
+  // Every test of this run reads Common.prefs from a scratch folder (no file unless a test writes one), never the user's.
+  FairyTapes::Ui::setCommonPrefsPathOverride(noCommon());
   RUN_TEST(test_param_enum_count);
   RUN_TEST(test_deess_freq_range);
   RUN_TEST(test_comp_choice_steps);
@@ -3543,6 +3604,7 @@ int main() {
   RUN_TEST(test_older_states_load_without_marks);
   RUN_TEST(test_recall_marks_are_sanitised);
   RUN_TEST(test_project_load_sets_the_marks);
+  RUN_TEST(test_unreadable_common_means_auto);
   RUN_TEST(test_decor_message_carries_recall_marks);
   RUN_TEST(test_rider_raises_quiet_to_target);
   RUN_TEST(test_rider_lowers_loud);
@@ -3664,6 +3726,10 @@ int main() {
   RUN_TEST(test_display_accumulators_hold_extremes);
   RUN_TEST(test_display_no_alloc);
 
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(scratchDir(), ec);
+  }
   std::fprintf(stdout, "\n%d passed, %d failed.\n", g_passed, g_failed);
   if (g_failed > 0) {
     std::fprintf(stderr, "%d test(s) FAILED.\n", g_failed);

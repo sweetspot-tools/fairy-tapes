@@ -30,6 +30,8 @@ its `doggystyle_render` tool.
 
 ## Download
 
+The easiest way will be [Sweetspot Center](https://github.com/sweetspot-tools/sweetspot-center), a desktop app that installs and updates the plug-ins from these releases.
+
 Pre-built binaries are **not** in this repository. They will be published in the
 **[GitHub Releases](https://github.com/sweetspot-tools/fairy-tapes/releases)**, each built from the tagged source.
 Until then, build from source (below) or take the CI artifacts (see [CI](#ci-github-actions)).

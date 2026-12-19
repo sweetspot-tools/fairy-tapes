@@ -4,7 +4,9 @@
  * "ModelStatus" messages, mock streams for the state. Checks: a "LoadModel" message loads the model and the status
  * comes back (Loaded, name, no error); a missing file reports Failed with an error; an empty path unloads; the model
  * path is saved in the state and a fresh processor restores it, and getState never saves a torn path while LoadModel
- * messages change it from another thread. Exits 77 (skipped) when the module is absent.
+ * messages change it from another thread; the controller's project load takes the RECALL MARKS mode from the user's
+ * Common.prefs (a scratch $XDG_CONFIG_HOME, never the user's), not from the state, and getState writes it. Exits 77 (skipped)
+ * when the module is absent.
  */
 
 #include "cids.h"
@@ -24,7 +26,10 @@
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
@@ -48,6 +53,7 @@ using FairyTapes::TheStripper::PluginState;
 namespace {
 constexpr int kSkip = 77;
 int g_failed = 0;
+std::filesystem::path g_configHome;   // the scratch $XDG_CONFIG_HOME of the module
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr); ++g_failed; } } while (0)
 
 struct MockAttrs : IAttributeList {
@@ -249,21 +255,30 @@ void test_controller_state_keeps_seed_and_tape() {
   PluginState old; readBack(old);
   CHECK(old.wearSeed == 0xABCDEF01u);
 
-  // screws and recall marks (v11)
+  // screws and recall marks (v11); the RECALL MARKS mode is the user's (Common.prefs), the one saved in the state is ignored
   {
     PluginState st; FairyTapes::TheStripper::fillDefaultParams(st.params);
     st.params[FairyTapes::TheStripper::kInputGain] = 0.8;
     st.hasScrewAngles = true; for (int i = 0; i < 4; ++i) st.screwAngles[i] = 33.0 + i;
     st.recallValid = true; for (int i = 0; i < FairyTapes::TheStripper::kNumParams; ++i) st.recall[i] = 0.1;
-    st.recallMode = 1;   // Manual: the saved marks stay
-    { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
-    PluginState manual; readBack(manual);
-    CHECK(manual.hasScrewAngles && manual.screwAngles[0] == 33.0 && manual.screwAngles[3] == 36.0);
-    CHECK(manual.recallMode == 1 && manual.recallValid && manual.recall[FairyTapes::TheStripper::kInputGain] == 0.1);
-    st.recallMode = 0;   // Auto: the marks are the values just loaded
+    st.recallMode = 1;   // saved in MANUAL; no Common.prefs: AUTO, the marks are the values just loaded
     { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
     PluginState autoMode; readBack(autoMode);
+    CHECK(autoMode.hasScrewAngles && autoMode.screwAngles[0] == 33.0 && autoMode.screwAngles[3] == 36.0);
     CHECK(autoMode.recallMode == 0 && autoMode.recallValid && autoMode.recall[FairyTapes::TheStripper::kInputGain] == 0.8);
+    // The user chooses MANUAL (in any plug-in): the saved marks stay, even from a state saved in AUTO. The module's cache looks
+    // at the file at most once a second.
+    std::filesystem::create_directories(g_configHome / "FairyTapes");
+    std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
+    // Must exceed the module cache's re-check interval (common_prefs_detail::cacheRecheckMillis, 1000 ms): if that
+    // interval grows, this wait has to grow with it.
+    constexpr auto kPastCacheRecheck = std::chrono::milliseconds(1100);
+    std::this_thread::sleep_for(kPastCacheRecheck);
+    st.recallMode = 0;
+    { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
+    PluginState manual; readBack(manual);
+    CHECK(manual.recallMode == 1 && manual.recallValid && manual.recall[FairyTapes::TheStripper::kInputGain] == 0.1);
+    std::filesystem::remove(g_configHome / "FairyTapes" / "Common.prefs");
     // a state without a seed or marks (an older project) leaves this instance's seed alone
     CHECK(autoMode.wearSeed != 0);
   }
@@ -314,6 +329,58 @@ void test_nam_keeps_the_channels_apart() {
   CHECK(worst < 1e-3);   // each channel is its own input, delayed by the model (the mono sum gave both the average)
   CHECK(apart > 0.5);
   ap->release();
+  p.close();
+}
+
+// NAM unavailable for now (kNamEnabled false, params.h; 2026-12-19): a project saved with Drive NAM on and a model, or a
+// "LoadModel" message, starts no load (every status says "no model"), the Drive passes the signal untouched (the model would
+// delay it by 3 samples), and getState keeps what the project saved (the switch and the path).
+void test_nam_unavailable_passes_the_signal() {
+  using namespace FairyTapes::TheStripper;
+  if constexpr (kNamEnabled) {
+    std::printf("  SKIP test_nam_unavailable_passes_the_signal: only with NAM unavailable (kNamEnabled true)\n");
+    return;
+  }
+  Plugin p; CHECK(p.open());
+  PluginState st; fillDefaultParams(st.params);
+  for (auto id : {kBypassLPHP, kBypassEQ, kBypassCompression, kBypassLimiter, kBypassGate}) st.params[id] = 1.0;
+  st.params[kBypassDrive] = 0.0; st.params[kDriveNamOn] = 1.0; st.params[kDriveTapeOn] = 0.0; st.params[kDriveAmount] = 0.0;
+  st.modelPath = std::string(NAM_DRIVE_FIXTURES) + "/linear_delay3.nam";
+  p.sendLoad(kFixture);                                         // a pick in the browser, then the project
+  { MockStream s; Writer w{s.data}; CHECK(writeState(w, st)); CHECK(p.comp->setState(&s) == kResultOk); }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));   // time for a worker, were there one
+  {
+    std::lock_guard<std::mutex> lk(p.peer.m);
+    CHECK(!p.peer.got.empty());
+    for (const ModelStatus& m : p.peer.got) CHECK(m.state == 0 && m.name.empty() && m.error.empty());
+  }
+  IAudioProcessor* ap = nullptr; p.comp->queryInterface(IAudioProcessor::iid, (void**)&ap);
+  CHECK(ap != nullptr);
+  if (!ap) { p.close(); return; }
+  ProcessContext ctx{}; ctx.sampleRate = 48000.0;
+  std::vector<float> inL(64), inR(64), outL(64), outR(64);
+  double worst = 0;
+  for (int b = 0; b < 100; ++b) {
+    for (int i = 0; i < 64; ++i) {
+      const double ph = 2.0 * 3.14159265358979 * (b * 64 + i) / 16.0;
+      inL[i] = 0.5f * (float)std::sin(ph); inR[i] = 0.5f * (float)std::cos(ph);
+    }
+    float* ib[2] = {inL.data(), inR.data()}; float* ob[2] = {outL.data(), outR.data()};
+    AudioBusBuffers in{}, out{};
+    in.numChannels = 2; in.channelBuffers32 = ib; out.numChannels = 2; out.channelBuffers32 = ob;
+    ProcessData d{};
+    d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = 64;
+    d.numInputs = 1; d.numOutputs = 1; d.inputs = &in; d.outputs = &out; d.processContext = &ctx;
+    ap->process(d);
+    if (b >= 50)
+      for (int i = 0; i < 64; ++i) worst = std::max({worst, (double)std::fabs(outL[i] - inL[i]), (double)std::fabs(outR[i] - inR[i])});
+  }
+  if (worst > 1e-3) std::fprintf(stderr, "  NAM unavailable: the Drive moved the signal by %g\n", worst);
+  CHECK(worst < 1e-3);   // untouched: no model in the chain
+  ap->release();
+  MockStream s; CHECK(p.comp->getState(&s) == kResultOk);
+  PluginState back; Reader r{s.data};
+  CHECK(readState(r, back) && back.params[kDriveNamOn] == 1.0 && back.modelPath == st.modelPath);
   p.close();
 }
 
@@ -381,13 +448,27 @@ void test_model_path_vs_get_state() {
 int main() {
   struct stat st{};
   if (stat(THE_STRIPPER_MODULE, &st) != 0) { std::printf("SKIP: module not built: %s\n", THE_STRIPPER_MODULE); return kSkip; }
-  test_load_message_loads_and_reports_status();
-  test_missing_file_reports_failed_and_empty_path_unloads();
-  test_model_path_is_saved_and_restored();
+  char scratch[] = "/tmp/the_stripper_model_module_XXXXXX";   // the module's preferences: never the user's
+  if (!mkdtemp(scratch)) { std::fprintf(stderr, "mkdtemp failed\n"); return 1; }
+  g_configHome = scratch;
+  setenv("XDG_CONFIG_HOME", scratch, 1);
+  if constexpr (FairyTapes::TheStripper::kNamEnabled) {
+    test_load_message_loads_and_reports_status();
+    test_missing_file_reports_failed_and_empty_path_unloads();
+    test_model_path_is_saved_and_restored();
+  } else {
+    // NAM unavailable (kNamEnabled, params.h): these load a model and come back with the constant. Model loading itself stays
+    // covered by the shared NamDrive tests (nam_drive_tests).
+    std::printf("  SKIP test_load_message_loads_and_reports_status, test_missing_file_reports_failed_and_empty_path_unloads, "
+                "test_model_path_is_saved_and_restored, test_nam_keeps_the_channels_apart: only with NAM available (kNamEnabled false)\n");
+  }
   test_controller_state_keeps_seed_and_tape();
   test_controller_gate_threshold_text();
-  test_nam_keeps_the_channels_apart();
+  if constexpr (FairyTapes::TheStripper::kNamEnabled) test_nam_keeps_the_channels_apart();
+  test_nam_unavailable_passes_the_signal();   // prints its own skip line while NAM is available
   test_model_path_vs_get_state();
+  std::error_code ec;
+  std::filesystem::remove_all(g_configHome, ec);
   std::printf(g_failed ? "Model message module tests FAILED\n" : "Model message module tests OK\n");
   return g_failed ? 1 : 0;
 }

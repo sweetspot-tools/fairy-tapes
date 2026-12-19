@@ -1,7 +1,8 @@
 /**
  * Fairy Tapes · Doggystyle — tests for the front panel decor (pure, no VSTGUI): paper tapes and corner screws from the
  * instance seed (ui/decor.h), the screws' stored rotations (ui/screw_angles.h), the writing on the tapes (ui/tapes.h),
- * the panel and control wear seeds, and the user preferences file (ui/prefs.h). The wear marks themselves come from
+ * the panel and control wear seeds, and the plug-in's own preferences file (ui/prefs.h: SIZE only; the rest is the suite's
+ * Common.prefs, fairy_ui/common_prefs.h). The wear marks themselves come from
  * shared/ui (fairy_ui/wear.h) and are tested there. Build target: doggystyle_decor_tests.
  */
 #include "ui/decor.h"
@@ -339,9 +340,6 @@ void screwSpecsForTheViews() {
 
 // ---- Writing on the tapes -------------------------------------------------------------------------------------------
 void tapeTextsPerSlot() {
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::Zeyada) == TapeFontId::Zeyada);
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::RockSalt) == TapeFontId::RockSalt);
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::HomemadeApple) == TapeFontId::HomemadeApple);
   Decor d;
   d.seed = 77;
   ASSERT_TRUE(tapeTextFor(d, 0).empty());
@@ -392,16 +390,12 @@ fs::path tempDir() {
   return dir;
 }
 void writeFile(const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; }
-bool isDefault(const Prefs& p) {
-  const Prefs d;
-  return p.wear == d.wear && p.notes == d.notes && p.tapeFont == d.tapeFont && p.handwrittenValues == d.handwrittenValues &&
-         p.size == d.size && p.modelFolders.empty() && !p.modelFoldersConfigured;
-}
+bool isDefault(const Prefs& p) { return p.size == Prefs{}.size; }
 
+// Only SIZE is this plug-in's own: wear, notes layer, fonts, RECALL MARKS and the NAM model folders are the suite's
+// (Common.prefs, fairy_ui/common_prefs.h; the folders are tested in test_editor.cpp through modelFolderStore).
 void prefsDefaults() {
   const Prefs p;
-  ASSERT_TRUE(p.wear == WearLevel::Light);   // the preview's default
-  ASSERT_TRUE(p.notes && p.tapeFont == TapeFont::Zeyada && p.handwrittenValues);
   ASSERT_TRUE(p.size == FairyTapes::Ui::EditorSize::S100);   // SIZE 100 %
 }
 
@@ -412,65 +406,69 @@ void prefsMissingEmptyOrCorruptFileGivesDefaults() {
   const fs::path f = tempDir() / "bad.prefs";
   writeFile(f, "");
   ASSERT_TRUE(isDefault(loadPrefs(f)));
-  writeFile(f, "{\"wear\": \"Heavy\"}\n=Heavy\nwear\n\x01\x02garbage=\n");
+  writeFile(f, "{\"size\": \"125\"}\n=125\nsize\n\x01\x02garbage=\n");
   ASSERT_TRUE(isDefault(loadPrefs(f)));
-  writeFile(f, std::string("wear=Off\n\0\0\0binary", 18));   // binary content: the whole file is ignored
+  writeFile(f, std::string("size=75\n\0\0\0binary", 18));   // binary content: the whole file is ignored
   ASSERT_TRUE(isDefault(loadPrefs(f)));
-  writeFile(f, std::string(300 * 1024, 'x'));                 // oversized
+  writeFile(f, std::string(70 * 1024, 'x'));                  // oversized (over 64 KiB)
+  ASSERT_TRUE(isDefault(loadPrefs(f)));
+  writeFile(f, "size=75\n" + std::string(70 * 1024, '#'));   // oversized with a good line in it
   ASSERT_TRUE(isDefault(loadPrefs(f)));
 }
 
-void prefsBadValuesFallBackOneByOne() {
-  const Prefs p = parsePrefs("wear=Rusty\nnotes=Hide\ntapeFont=Comic\nvaluesFont=Standard\n");
-  ASSERT_TRUE(p.wear == WearLevel::Light && !p.notes && p.tapeFont == TapeFont::Zeyada && !p.handwrittenValues);
-  const Prefs q = parsePrefs("# only the wear\n  wear = Heavy  \r\nunknownKey=1\n");
-  ASSERT_TRUE(q.wear == WearLevel::Heavy && q.notes && q.tapeFont == TapeFont::Zeyada && q.handwrittenValues);
-  ASSERT_TRUE(parsePrefs("wear=Off\n").wear == WearLevel::Off);
-}
-
-void prefsRoundTrip() {
-  const fs::path f = tempDir() / "sub" / "dir" / "Doggystyle.prefs";   // folders are created
-  for (WearLevel w : {WearLevel::Off, WearLevel::Light, WearLevel::Heavy})
-    for (TapeFont t : {TapeFont::Zeyada, TapeFont::RockSalt, TapeFont::HomemadeApple})
-      for (int b = 0; b < 4; ++b) {
-        Prefs p;
-        p.wear = w;
-        p.tapeFont = t;
-        p.notes = (b & 1) != 0;
-        p.handwrittenValues = (b & 2) != 0;
-        ASSERT_TRUE(savePrefs(f, p));
-        const Prefs q = loadPrefs(f);
-        ASSERT_TRUE(q.wear == w && q.tapeFont == t && q.notes == p.notes && q.handwrittenValues == p.handwrittenValues);
-      }
-  std::error_code ec;
-  ASSERT_TRUE(!fs::exists(fs::path(f) += ".tmp", ec));   // no temporary file left behind
+// What older versions wrote here (wear, notes, tapeFont, valuesFont and the model folders) is ignored when read
+// (loadCommonPrefsMigrated takes it over into Common.prefs for each key still absent there) and never written again: the file
+// holds the comment and size= only.
+void test_only_size_is_kept() {
+  using FairyTapes::Ui::EditorSize;
+  const Prefs p = parsePrefs("wear=Heavy\nnotes=Hide\ntapeFont=RockSalt\nvaluesFont=Standard\nsize=90\nmodelFolders=set\nmodelFolder=/m\n");
+  ASSERT_TRUE(p.size == EditorSize::S90);
+  Prefs q;
+  q.size = EditorSize::S125;
+  const std::string text = serializePrefs(q);
+  ASSERT_TRUE(text == "# Fairy Tapes - Doggystyle user preferences (safe to delete: defaults are used)\nsize=125\n");
+  const fs::path f = tempDir() / "only_size" / "Doggystyle.prefs";
+  ASSERT_TRUE(savePrefs(f, q));
   std::ifstream in(f);
-  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  ASSERT_TRUE(text.find("Doggystyle") != std::string::npos && text.find("wear=") != std::string::npos);
+  const std::string onDisk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  ASSERT_TRUE(onDisk == text);
+  std::error_code ec;
+  std::size_t files = 0;
+  for (const auto& e : fs::directory_iterator(f.parent_path(), ec)) {
+    (void)e;
+    ++files;
+  }
+  ASSERT_TRUE(files == 1);   // no temporary file left behind
+}
+
+// A bad size falls back on its own; the lines around it do not matter.
+void prefsBadValuesFallBackOneByOne() {
+  using FairyTapes::Ui::EditorSize;
+  ASSERT_TRUE(parsePrefs("size=Rusty\n").size == EditorSize::S100);
+  ASSERT_TRUE(parsePrefs("# only the size\n  size = 75  \r\nunknownKey=1\n").size == EditorSize::S75);
+  ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90);
 }
 
 // size= (SIZE of the editor window, this plug-in only): 75 / 90 / 100 / 125 or the label ("90 %"); anything else is the
-// default 100 on its own; every size is written back and read again with the rest unchanged.
+// default 100; every size is written back and read again.
 void prefsSizeKey() {
   using FairyTapes::Ui::EditorSize;
   ASSERT_TRUE(parsePrefs("size=90\n").size == EditorSize::S90 && parsePrefs("size=125 %\n").size == EditorSize::S125);
   ASSERT_TRUE(parsePrefs("size=75\n").size == EditorSize::S75 && parsePrefs("size=100\n").size == EditorSize::S100);
   for (const char* bad : {"size=80\n", "size=\n", "size=big\n", "size=-90\n", "size=1250\n"})
     ASSERT_TRUE(parsePrefs(bad).size == EditorSize::S100);
-  const Prefs mixed = parsePrefs("wear=Heavy\nsize=huge\ntapeFont=RockSalt\n");   // a bad size leaves the other keys alone
-  ASSERT_TRUE(mixed.wear == WearLevel::Heavy && mixed.tapeFont == TapeFont::RockSalt && mixed.size == EditorSize::S100);
-  const fs::path f = tempDir() / "size" / "Doggystyle.prefs";
+  const fs::path f = tempDir() / "size" / "Doggystyle.prefs";   // folders are created
   for (EditorSize z : {EditorSize::S75, EditorSize::S90, EditorSize::S100, EditorSize::S125}) {
     Prefs p;
     p.size = z;
-    p.wear = WearLevel::Off;
-    p.handwrittenValues = false;
     const std::string text = serializePrefs(p);
     ASSERT_TRUE(text.find(std::string("size=") + FairyTapes::Ui::sizeKey(z) + "\n") != std::string::npos);
+    ASSERT_TRUE(text.find("Doggystyle") != std::string::npos && text.find("Hotline") == std::string::npos && text.find("Stripper") == std::string::npos);
     ASSERT_TRUE(savePrefs(f, p));
-    const Prefs q = loadPrefs(f);
-    ASSERT_TRUE(q.size == z && q.wear == WearLevel::Off && !q.handwrittenValues);
+    ASSERT_TRUE(loadPrefs(f).size == z);
   }
+  std::error_code ec;
+  ASSERT_TRUE(!fs::exists(fs::path(f) += ".tmp", ec));   // no temporary file left behind
 }
 
 void prefsSaveFailsOnUnwritablePath() {
@@ -496,139 +494,47 @@ void prefsOwnFilePerOs() {
   ASSERT_TRUE(prefsPathFor("/home/u", "relative/xdg", "") == fs::path("/home/u/.config/FairyTapes/Doggystyle.prefs"));
 #endif
   ASSERT_TRUE(prefsPathFor("", "", "").empty());
-  // Own file, never another plug-in's (PillowTalk.prefs, the Stripper's).
+  // Own file, never another plug-in's (PillowTalk.prefs, the Stripper's) and never the suite's Common.prefs.
   ASSERT_TRUE(prefsPath().empty() || prefsPath().filename() == "Doggystyle.prefs");
-}
-
-// ---- NAM model folders (per user, the format of The Stripper's preferences: modelFolders=set / modelFolder=<path>) -------
-void test_prefs_roundtrip_defaults_on_bad_values() {
-  // every field survives a save and a load
-  const fs::path f = tempDir() / "roundtrip" / "Doggystyle.prefs";
-  Prefs in;
-  in.wear = WearLevel::Heavy;
-  in.notes = false;
-  in.tapeFont = TapeFont::HomemadeApple;
-  in.handwrittenValues = false;
-  in.size = FairyTapes::Ui::EditorSize::S125;
-  in.modelFoldersConfigured = true;
-  in.modelFolders = {"/home/utente/Modelli/Chitarra \xC3\xA8 \xE2\x82\xAC", "C:\\Users\\x\\NAM", "/tmp/a b/c"};
-  ASSERT_TRUE(savePrefs(f, in));
-  const Prefs out = loadPrefs(f);
-  ASSERT_TRUE(out.wear == in.wear && out.notes == in.notes && out.tapeFont == in.tapeFont && out.handwrittenValues == in.handwrittenValues &&
-              out.size == in.size && out.modelFoldersConfigured && out.modelFolders == in.modelFolders);
-  // each bad value falls back on its own, the good ones around it stay
-  const Prefs bad = parsePrefs("wear=Rusty\nsize=7\ntapeFont=\nvaluesFont=Tape\nnotes=Hide\nmodelFolders=maybe\nmodelFolder=/ok\n");
-  ASSERT_TRUE(bad.wear == WearLevel::Light && bad.size == FairyTapes::Ui::EditorSize::S100 && bad.tapeFont == TapeFont::Zeyada);
-  ASSERT_TRUE(bad.handwrittenValues && !bad.notes);
-  ASSERT_TRUE(!bad.modelFoldersConfigured && bad.modelFolders.size() == 1);   // "maybe" is not "set"; the folder line still counts
-  // the file name and the header
-  const std::string text = serializePrefs(in);
-  ASSERT_TRUE(text.find("Doggystyle") != std::string::npos && text.find("Hotline") == std::string::npos && text.find("Stripper") == std::string::npos);
-  ASSERT_TRUE(text.find("modelFolders=set\n") != std::string::npos && text.find("modelFolder=/tmp/a b/c\n") != std::string::npos);
-}
-
-void test_prefs_model_folders_cap_and_configured_flag() {
-  // never configured: no lines at all, so the browser proposes its defaults
-  ASSERT_TRUE(!parsePrefs("").modelFoldersConfigured && parsePrefs("").modelFolders.empty());
-  ASSERT_TRUE(serializePrefs(Prefs{}).find("modelFolder") == std::string::npos);
-  // configured and empty (the user removed every folder) is not "never configured"
-  Prefs none;
-  none.modelFoldersConfigured = true;
-  const Prefs back = parsePrefs(serializePrefs(none));
-  ASSERT_TRUE(back.modelFoldersConfigured && back.modelFolders.empty());
-  // folders written without the "set" line are read, the flag stays off (as The Stripper's)
-  ASSERT_TRUE(parsePrefs("modelFolder=/x\n").modelFolders.size() == 1 && !parsePrefs("modelFolder=/x\n").modelFoldersConfigured);
-  // unusable folders are dropped on write and on read: empty, a line break, a byte 0, longer than 4096 bytes
-  Prefs in;
-  in.modelFoldersConfigured = true;
-  in.modelFolders = {"/ok/one", "/bad\npath", "/ok/two", std::string("/nul\0byte", 9), "", std::string(kMaxFolderBytes + 1, 'x'), "/bad\rpath"};
-  const Prefs out = parsePrefs(serializePrefs(in));
-  ASSERT_TRUE(out.modelFolders.size() == 2 && out.modelFolders[0] == "/ok/one" && out.modelFolders[1] == "/ok/two");
-  const std::string longest = "/" + std::string(kMaxFolderBytes - 1, 'a');   // exactly 4096 bytes
-  ASSERT_TRUE(longest.size() == kMaxFolderBytes && kMaxFolderBytes == 4096);
-  ASSERT_TRUE(parsePrefs("modelFolder=" + longest + "\n").modelFolders.size() == 1);
-  ASSERT_TRUE(parsePrefs("modelFolder=" + longest + "x\n").modelFolders.empty());
-  // at most 64 folders, on read and on write
-  ASSERT_TRUE(kMaxModelFolders == 64);
-  std::string many = "modelFolders=set\n";
-  for (int i = 0; i < 1000; ++i) many += "modelFolder=/f" + std::to_string(i) + "\n";
-  const Prefs capped = parsePrefs(many);
-  ASSERT_TRUE(capped.modelFolders.size() == kMaxModelFolders && capped.modelFolders.front() == "/f0" && capped.modelFolders.back() == "/f63");
-  Prefs big;
-  big.modelFoldersConfigured = true;
-  for (int i = 0; i < 100; ++i) big.modelFolders.push_back("/g" + std::to_string(i));
-  ASSERT_TRUE(parsePrefs(serializePrefs(big)).modelFolders.size() == kMaxModelFolders);
-  // 64 folders of 4096 bytes still fit in the file the loader accepts
-  Prefs fat;
-  fat.modelFoldersConfigured = true;
-  for (int i = 0; i < 64; ++i)   // 64 different folders of exactly 4096 bytes
-    fat.modelFolders.push_back("/" + std::string(i < 10 ? "0" : "") + std::to_string(i) + std::string(kMaxFolderBytes - 3, 'd'));
-  const fs::path f = tempDir() / "fat" / "Doggystyle.prefs";
-  ASSERT_TRUE(savePrefs(f, fat));
-  ASSERT_TRUE(loadPrefs(f).modelFolders.size() == 64);
-  // the folders and the other keys do not disturb each other
-  const Prefs mixed = parsePrefs("wear=Heavy\nmodelFolders=set\nmodelFolder=/a\nsize=90\nmodelFolder=/b\n");
-  ASSERT_TRUE(mixed.wear == WearLevel::Heavy && mixed.size == FairyTapes::Ui::EditorSize::S90 && mixed.modelFolders.size() == 2 && mixed.modelFoldersConfigured);
 }
 
 // A file saved by an editor that adds a UTF-8 byte order mark: the first key is still read (and the mark alone is no key).
 void test_prefs_utf8_bom_keeps_first_key() {
   const std::string bom = "\xEF\xBB\xBF";
-  const Prefs p = parsePrefs(bom + "wear=Heavy\nsize=90\n");
-  ASSERT_TRUE(p.wear == WearLevel::Heavy && p.size == FairyTapes::Ui::EditorSize::S90);
-  ASSERT_TRUE(parsePrefs(bom + "modelFolder=/a\n").modelFolders == std::vector<std::string>{"/a"});
+  ASSERT_TRUE(parsePrefs(bom + "size=90\n").size == FairyTapes::Ui::EditorSize::S90);
   ASSERT_TRUE(isDefault(parsePrefs(bom)));
   const fs::path f = tempDir() / "bom" / "Doggystyle.prefs";
   std::error_code ec;
   fs::create_directories(f.parent_path(), ec);
-  writeFile(f, bom + "tapeFont=RockSalt\r\nnotes=Hide\r\n");
-  const Prefs q = loadPrefs(f);
-  ASSERT_TRUE(q.tapeFont == TapeFont::RockSalt && !q.notes);
+  writeFile(f, bom + "size=125\r\n");
+  ASSERT_TRUE(loadPrefs(f).size == FairyTapes::Ui::EditorSize::S125);
   // only at the very start: a mark further on is part of a line, as before
-  ASSERT_TRUE(parsePrefs("notes=Hide\n" + bom + "wear=Heavy\n").wear == WearLevel::Light);
-}
-
-// The same folder twice in the file (a hand edit, an old bug) is listed once, in the order of its first line; the cap counts
-// distinct folders, and a save never writes a folder twice.
-void test_prefs_model_folders_deduplicated() {
-  const Prefs p = parsePrefs("modelFolders=set\nmodelFolder=/a\nmodelFolder=/b\nmodelFolder=/a\nmodelFolder= /b \nmodelFolder=/c\n");
-  ASSERT_TRUE((p.modelFolders == std::vector<std::string>{"/a", "/b", "/c"}));
-  std::string many = "modelFolders=set\n";
-  for (int i = 0; i < 100; ++i) many += "modelFolder=/same\n";
-  for (int i = 0; i < 70; ++i) many += "modelFolder=/f" + std::to_string(i) + "\n";
-  const Prefs capped = parsePrefs(many);
-  ASSERT_TRUE(capped.modelFolders.size() == kMaxModelFolders && capped.modelFolders[0] == "/same" && capped.modelFolders[1] == "/f0" &&
-              capped.modelFolders.back() == "/f62");
-  Prefs twice;
-  twice.modelFoldersConfigured = true;
-  twice.modelFolders = {"/x", "/y", "/x"};
-  const std::string text = serializePrefs(twice);
-  ASSERT_TRUE(text.find("modelFolder=/x\n") == text.rfind("modelFolder=/x\n"));
-  ASSERT_TRUE((parsePrefs(text).modelFolders == std::vector<std::string>{"/x", "/y"}));
+  ASSERT_TRUE(parsePrefs("unknown=1\n" + bom + "size=75\n").size == FairyTapes::Ui::EditorSize::S100);
 }
 
 // The atomic save writes a temporary file of its own: a leftover "<file>.tmp" (here a folder, which no write can replace)
 // does not stop it, two saves at the same time both succeed, and no temporary file stays behind.
 void test_prefs_save_uses_unique_temporary_file() {
+  using FairyTapes::Ui::EditorSize;
   const fs::path dir = tempDir() / "unique_tmp";
   std::error_code ec;
   fs::remove_all(dir, ec);
   const fs::path f = dir / "Doggystyle.prefs";
   fs::create_directories(fs::path(f) += ".tmp", ec);   // a squatter at the old fixed name
   Prefs p;
-  p.wear = WearLevel::Heavy;
+  p.size = EditorSize::S125;
   ASSERT_TRUE(savePrefs(f, p));
-  ASSERT_TRUE(loadPrefs(f).wear == WearLevel::Heavy);
+  ASSERT_TRUE(loadPrefs(f).size == EditorSize::S125);
   fs::remove_all(fs::path(f) += ".tmp", ec);
   // two writers (two editors of the same user) racing on the same file
   std::atomic<int> failures{0};
-  auto writer = [&](WearLevel w) {
+  auto writer = [&](EditorSize z) {
     Prefs q;
-    q.wear = w;
+    q.size = z;
     for (int i = 0; i < 300; ++i)
       if (!savePrefs(f, q)) ++failures;
   };
-  std::thread a(writer, WearLevel::Off), b(writer, WearLevel::Heavy);
+  std::thread a(writer, EditorSize::S75), b(writer, EditorSize::S125);
   a.join();
   b.join();
 #if defined(_WIN32)
@@ -639,8 +545,8 @@ void test_prefs_save_uses_unique_temporary_file() {
   ASSERT_TRUE(failures.load() == 0);   // rename(2) replaces the target atomically
 #endif
   ASSERT_TRUE(fs::is_regular_file(f, ec));
-  const WearLevel last = loadPrefs(f).wear;
-  ASSERT_TRUE(last == WearLevel::Off || last == WearLevel::Heavy);
+  const EditorSize last = loadPrefs(f).size;
+  ASSERT_TRUE(last == EditorSize::S75 || last == EditorSize::S125);
   std::size_t files = 0;
   for (const auto& e : fs::directory_iterator(dir, ec)) {
     (void)e;
@@ -669,15 +575,12 @@ int main() {
   RUN_TEST(tapeInkStaysOnTheTape);
   RUN_TEST(prefsDefaults);
   RUN_TEST(prefsMissingEmptyOrCorruptFileGivesDefaults);
+  RUN_TEST(test_only_size_is_kept);
   RUN_TEST(prefsBadValuesFallBackOneByOne);
-  RUN_TEST(prefsRoundTrip);
   RUN_TEST(prefsSizeKey);
   RUN_TEST(prefsSaveFailsOnUnwritablePath);
   RUN_TEST(prefsOwnFilePerOs);
-  RUN_TEST(test_prefs_roundtrip_defaults_on_bad_values);
-  RUN_TEST(test_prefs_model_folders_cap_and_configured_flag);
   RUN_TEST(test_prefs_utf8_bom_keeps_first_key);
-  RUN_TEST(test_prefs_model_folders_deduplicated);
   RUN_TEST(test_prefs_save_uses_unique_temporary_file);
   std::error_code ec;
   fs::remove_all(tempDir(), ec);

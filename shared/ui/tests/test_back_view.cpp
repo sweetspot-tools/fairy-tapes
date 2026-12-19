@@ -119,6 +119,27 @@ void test_back_view_items_and_tabs() {
   v->forget();
 }
 
+// A THIS PLUGIN item gets its widget in the BEHAVIOUR box, under the BEHAVIOUR rows and the title row; clicks reach it.
+void test_back_view_this_plugin_row() {
+  BackContent c;
+  c.headerLine = "SAMPLE";
+  c.tabs = {{"SETTINGS", BackTabKind::Settings}, {"CREDITS", BackTabKind::Credits}};
+  std::vector<int> changes;
+  c.items.push_back(choiceItem(1, BackColumn::Appearance, "WEAR", "", {"OFF", "LIGHT", "HEAVY"}, 1));
+  c.items.push_back(choiceItem(2, BackColumn::ThisPlugin, "SIZE", "", {"75 %", "100 %"}, 1, 63));
+  c.items.back().onChange = [&](int i) { changes.push_back(i); };
+  c.items.push_back(buttonItem(3, BackColumn::Behaviour, "MARK NOW", "MARK NOW", ""));
+  c.credits = {"SAMPLE", "Version 1", {}, {{"VSTGUI", "Steinberg Media Technologies", "BSD-3-Clause"}}, {}};
+  auto* v = new BackView(CRect(0, 0, 1000, 628), nullptr, c, {}, 0);
+  const int firstItem = 1 + 2 + 1;
+  CView* size = v->getView(firstItem + 1);
+  const CRect r = size->getViewSize();
+  CHECK(r.left == 514 + Back::kControlInset && r.top == itemRowY(2));   // MARK NOW row 0, title row 1, SIZE row 2
+  click(size, r.left + 5, r.top + 5);
+  CHECK(changes == std::vector<int>({0}) && v->selected(2) == 0);
+  v->forget();
+}
+
 // A plug-in with its own panel size passes its layout: the links and the controls go where that layout says.
 void test_back_view_uses_given_layout() {
   const BackLayout L = wideBackLayout();
@@ -193,6 +214,7 @@ int main() {
   test_stepper_and_button();
   test_back_view_items_and_tabs();
   test_back_view_uses_given_layout();
+  test_back_view_this_plugin_row();
   test_text_link_alignment();
   test_panel_flip_refuses_without_views();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }

@@ -63,6 +63,11 @@ endif()
 # (Visual Studio, Xcode, Ninja Multi-Config) do not append a /<Config> subfolder.
 set(PILLOW_TALK_BUNDLE "${SUITE_DIST_DIR}/PillowTalk.vst3")
 set_target_properties(pillow_talk PROPERTIES OUTPUT_NAME "PillowTalk" PREFIX "")
+# Hidden by default: only the entry points marked SMTG_EXPORT_SYMBOL (GetPluginFactory, ModuleEntry/ModuleExit,
+# bundleEntry/bundleExit, InitDll/ExitDll) leave the module. On Linux this also keeps the statics of the shared headers
+# (fairy_ui/common_prefs.h and the others) private to this binary instead of merging them, as STB_GNU_UNIQUE
+# objects, with those of another Fairy Tapes plug-in loaded in the same host.
+set_target_properties(pillow_talk PROPERTIES CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 if(APPLE)
   # CMake creates "<OUTPUT_NAME>.<BUNDLE_EXTENSION>" INSIDE LIBRARY_OUTPUT_DIRECTORY:
   # dist/PillowTalk.vst3/Contents/{MacOS/PillowTalk, Info.plist}.
@@ -180,8 +185,10 @@ target_link_libraries(pillow_talk_layout_tests PRIVATE fairy_ui)
 add_test(NAME pillow_talk_layout_tests COMMAND pillow_talk_layout_tests)
 
 # Editor behaviour without a window (tests/test_editor.cpp): SIZE of the window, the SIZE row on the back, the resize
-# request to the host. A real Controller as host, the views built in a container; built like the render tool (SDK module
-# init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep Throat's editor tests).
+# request to the host, the common preferences (Common.prefs) and the RECALL MARKS mode at a project load. A real
+# Controller as host (and a real Processor for its setState / getState), the views built in a container; built like the
+# render tool (SDK module init and factory, no plugin entry). Linux only (the VSTGUI factory's resource path, as Deep
+# Throat's editor tests).
 if(UNIX AND NOT APPLE)
   add_executable(pillow_talk_editor_tests
     tests/test_editor.cpp
@@ -189,6 +196,7 @@ if(UNIX AND NOT APPLE)
     $<TARGET_OBJECTS:test_sdk_moduleinit>
     $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
+    src/processor.cpp
     src/engine.cpp
     src/dsp/ducker.cpp
     src/dsp/tape_echo.cpp
