@@ -270,7 +270,10 @@ void test_controller_state_keeps_seed_and_tape() {
     // at the file at most once a second.
     std::filesystem::create_directories(g_configHome / "FairyTapes");
     std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // Must exceed the module cache's re-check interval (common_prefs_detail::cacheRecheckMillis, 1000 ms): if that
+    // interval grows, this wait has to grow with it.
+    constexpr auto kPastCacheRecheck = std::chrono::milliseconds(1100);
+    std::this_thread::sleep_for(kPastCacheRecheck);
     st.recallMode = 0;
     { MockStream m; Writer w{m.data}; CHECK(FairyTapes::TheStripper::writeState(w, st)); CHECK(ctl->setState(&m) == kResultOk); }
     PluginState manual; readBack(manual);

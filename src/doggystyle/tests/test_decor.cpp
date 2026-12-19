@@ -340,9 +340,6 @@ void screwSpecsForTheViews() {
 
 // ---- Writing on the tapes -------------------------------------------------------------------------------------------
 void tapeTextsPerSlot() {
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::Zeyada) == TapeFontId::Zeyada);
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::RockSalt) == TapeFontId::RockSalt);
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::HomemadeApple) == TapeFontId::HomemadeApple);
   Decor d;
   d.seed = 77;
   ASSERT_TRUE(tapeTextFor(d, 0).empty());

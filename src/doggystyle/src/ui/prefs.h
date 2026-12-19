@@ -38,6 +38,8 @@ using FairyTapes::Ui::WearLevel;
 // The tape fonts are the suite's (same order as before: Zeyada, Rock Salt, Homemade Apple).
 using TapeFont = FairyTapes::Ui::TapeFontId;
 
+// Enough because the file now holds only SIZE (the model folders moved to Common.prefs); an old file longer than this (a
+// long folder list) reads as the default SIZE, while its folders still migrate under kMaxCommonPrefsBytes.
 constexpr std::uintmax_t kMaxPrefsBytes = 64 * 1024;
 
 struct Prefs {

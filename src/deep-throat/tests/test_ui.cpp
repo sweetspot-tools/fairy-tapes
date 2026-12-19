@@ -963,8 +963,6 @@ void test_screw_angles() {
 
 void test_tape_texts_and_ink() {
   using FairyTapes::Ui::TapeFontId;
-  ASSERT_TRUE(tapeFontIdOf(TapeFont::Zeyada) == TapeFontId::Zeyada && tapeFontIdOf(TapeFont::RockSalt) == TapeFontId::RockSalt &&
-              tapeFontIdOf(TapeFont::HomemadeApple) == TapeFontId::HomemadeApple);
   FairyTapes::DeepThroat::Decor d;
   ASSERT_TRUE(tapeTextFor(d, 0).empty());
   d.tapeTexts = {"VOX", "", "keep!"};

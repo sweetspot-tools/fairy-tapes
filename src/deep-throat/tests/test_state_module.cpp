@@ -307,7 +307,10 @@ void test_processor_recall_marks(Module& m) {
   // at the file at most once a second.
   std::filesystem::create_directories(g_configHome / "FairyTapes");
   std::ofstream(g_configHome / "FairyTapes" / "Common.prefs", std::ios::binary | std::ios::trunc) << "recallMarks=Manual\n";
-  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  // Must exceed the module cache's re-check interval (common_prefs_detail::cacheRecheckMillis, 1000 ms): if that
+  // interval grows, this wait has to grow with it.
+  constexpr auto kPastCacheRecheck = std::chrono::milliseconds(1100);
+  std::this_thread::sleep_for(kPastCacheRecheck);
   s.behaviour.recallMode = 0;
   MemStream manualState = streamOf(stateBytes(p, s));
   CHECK(comp->setState(&manualState) == kResultOk);
