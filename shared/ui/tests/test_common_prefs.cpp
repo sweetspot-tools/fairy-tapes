@@ -1121,6 +1121,46 @@ void test_rename_retry_is_bounded() {
   CHECK(!fs::exists(tmp) && read(ok) == "wear=Heavy\n");
 }
 
+// A write the watcher cannot see by its stamp (same size, same date, a date that does not look recent: coarse timestamps,
+// a lagging clock on a share) is missed by poll() and read after reset() + poll(): what an editor does after its own write.
+void test_watcher_reset_reads_an_unchanged_stamp() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  write(f, "notes=Show\n");
+  setAge(f, 60);
+  std::error_code ec;
+  const auto when = fs::last_write_time(f, ec);
+  const auto now = when + std::chrono::seconds(60);
+  CommonPrefsWatcher w(f);
+  w.poll(now);                         // Show is the default: no change reported, but the stamp is taken
+  CHECK(w.prefs().notesShown);
+  write(f, "notes=Hide\n");           // same size
+  fs::last_write_time(f, when, ec);    // same date, not recent
+  CHECK(!w.poll(now));
+  CHECK(w.prefs().notesShown);         // missed
+  w.reset();
+  w.poll(now);
+  CHECK(!w.prefs().notesShown);        // read
+}
+
+// The stamp seam for editor tests: while set, readStamp() returns what it says; cleared, the file again.
+void test_stamp_override_for_tests() {
+  using namespace common_prefs_detail;
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  write(f, "wear=Heavy\n");
+  FileStamp fixed;
+  fixed.exists = true;
+  fixed.size = 7;
+  fixed.time = fs::file_time_type::clock::now() - std::chrono::hours(1);
+  setStampOverrideForTests([fixed](const fs::path&) { return fixed; });
+  const FileStamp a = readStamp(f);
+  CHECK(a.exists && a.size == 7 && a.time == fixed.time);
+  setStampOverrideForTests({});
+  const FileStamp b = readStamp(f);
+  CHECK(b.exists && b.size == 11 && b.time != fixed.time);
+}
+
 int main() {
   test_defaults();
   test_parse_every_key();
@@ -1170,6 +1210,8 @@ int main() {
   test_folder_lines_without_set();
   test_watcher_recent_window_is_four_seconds();
   test_rename_retry_is_bounded();
+  test_watcher_reset_reads_an_unchanged_stamp();
+  test_stamp_override_for_tests();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }
   std::puts("fairy_ui_common_prefs_tests: ok");
   return 0;

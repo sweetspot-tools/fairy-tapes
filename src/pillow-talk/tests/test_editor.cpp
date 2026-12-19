@@ -47,6 +47,7 @@
 #include "vstgui/lib/platform/linux/linuxfactory.h"
 #endif
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -696,6 +697,33 @@ void test_stale_editor_does_not_overwrite_another_plugin_change() {
   resetCommon();
 }
 
+// A file system whose timestamps do not move (coarse timestamps, a lagging clock on a share): after the editor's own write
+// the file has the same size and the same old date as before. The editor still shows the user's choice: it reads the file
+// it wrote whatever the stamp says.
+void test_choice_stays_when_the_stamp_does_not_move() {
+  namespace Fu = FairyTapes::Ui;
+  struct ClearStamp {
+    ~ClearStamp() { Fu::common_prefs_detail::setStampOverrideForTests({}); }
+  } clear;
+  writeCommon("notes=Show\n");
+  Fu::common_prefs_detail::FileStamp frozen;
+  frozen.exists = true;
+  frozen.size = 11;
+  frozen.time = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+  Fu::common_prefs_detail::setStampOverrideForTests([frozen](const std::filesystem::path&) { return frozen; });
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  EditorTest::pollCommon(ed);
+  ASSERT_TRUE(EditorTest::common(ed).notesShown);
+  EditorTest::changeSetting(ed, kSetNotes, 0);   // writes notes=Hide: same size, and the stamp stays frozen
+  ASSERT_TRUE(!Fu::loadCommonPrefs(commonFile()).notesShown);
+  ASSERT_TRUE(!EditorTest::common(ed).notesShown && EditorTest::back(ed)->selected(kSetNotes) == 0);
+  EditorTest::pollCommon(ed);
+  ASSERT_TRUE(!EditorTest::common(ed).notesShown);
+  EditorTest::destroy(ed, root);
+  resetCommon();
+}
+
 // The user deletes Common.prefs while an editor is open: the next poll gives the defaults.
 void test_poll_applies_removal() {
   writeCommon("wear=Heavy\nnotes=Hide\n");
@@ -938,6 +966,7 @@ int main() {
   RUN_TEST(test_editor_opens_with_common_values);
   RUN_TEST(test_editor_follows_the_file);
   RUN_TEST(test_stale_editor_does_not_overwrite_another_plugin_change);
+  RUN_TEST(test_choice_stays_when_the_stamp_does_not_move);
   RUN_TEST(test_poll_applies_removal);
   RUN_TEST(test_recall_row_reads_common);
   RUN_TEST(test_unknown_folder_still_applies);

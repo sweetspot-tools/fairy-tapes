@@ -573,10 +573,31 @@ struct FileStamp {
   std::uintmax_t size = 0;
 };
 
+/// Tests only: while set, readStamp() returns what this function gives instead of looking at the file, so an editor test can
+/// play a file system whose timestamps do not move (coarse timestamps, a lagging clock on a share). Cleared with {}.
+struct StampOverride {
+  std::mutex mutex;
+  std::function<FileStamp(const std::filesystem::path&)> fn;
+};
+inline StampOverride& stampOverride() {
+  static StampOverride o;
+  return o;
+}
+inline void setStampOverrideForTests(std::function<FileStamp(const std::filesystem::path&)> fn) {
+  StampOverride& o = stampOverride();
+  std::lock_guard<std::mutex> lock(o.mutex);
+  o.fn = std::move(fn);
+}
+
 inline FileStamp readStamp(const std::filesystem::path& file) {
   namespace fs = std::filesystem;
   FileStamp s;
   try {
+    {
+      StampOverride& o = stampOverride();
+      std::lock_guard<std::mutex> lock(o.mutex);
+      if (o.fn) return o.fn(file);
+    }
     if (file.empty()) return s;
     std::error_code ec;
     if (!fs::is_regular_file(file, ec) || ec) return s;

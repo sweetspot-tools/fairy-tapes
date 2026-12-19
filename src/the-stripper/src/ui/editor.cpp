@@ -529,7 +529,9 @@ void Editor::changeCommon(const std::function<void(FairyTapes::Ui::CommonPrefs&)
   }
   if (written) {
     // Shows the file as written, with what another plug-in changed since the last poll, and keeps the watcher in
-    // step so the next poll does not apply it again.
+    // step so the next poll does not apply it again. The read is forced (reset, then poll): a write of the same
+    // size whose date does not move (coarse timestamps, a lagging clock on a share) would look unchanged.
+    commonWatcher_.reset();
     commonWatcher_.poll();
     applyCommon(commonWatcher_.prefs());
   } else {
