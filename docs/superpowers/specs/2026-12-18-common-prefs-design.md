@@ -1,7 +1,7 @@
 # Preferenze comuni a tutta la suite — Design
 
 **Data:** 2026-12-18
-**Stato:** bozza in revisione (nessun codice scritto). Approvato dall'utente l'approccio A il 2026-12-18.
+**Stato:** implementato in tutti e sei i plugin (piano `2026-12-18-common-prefs.md`, compiti 1-10); manca la prova in un host vero (§10, punto 3). Approvato dall'utente l'approccio A il 2026-12-18.
 **Suite:** Fairy Tapes (tutti i plugin: The Stripper, Pillow Talk, Deep Throat, Hotline, Happy Ending, Doggystyle)
 **Regole comuni:** `docs/DESIGN_SYSTEM.md`. **Modello da cui si parte:** le preferenze per plugin di Pillow Talk (`src/pillow-talk/src/ui/prefs.{h,cpp}`) e di The Stripper (`src/the-stripper/src/preferences.h`).
 
@@ -45,7 +45,7 @@ Successo, dal punto di vista dell'utente:
 ## 3. Vincoli
 
 - C++20, nessun SDK né VSTGUI nel codice delle preferenze: header puro in `shared/ui/include/fairy_ui/`, come `user_dirs.h` e `wear.h`, testato senza interfaccia.
-- Stesse regole di cartella, formato e robustezza dei file attuali: righe `chiave=valore`, `#` commento, chiavi sconosciute e righe sbagliate ignorate, file mancante, illeggibile, troppo grande o binario significa valori predefiniti, ogni valore non valido ricade per conto suo, scrittura atomica (file temporaneo e rename), scrittura fallita segnalata e mai fatale. Limite di dimensione a 512 KiB (`kMaxCommonPrefsBytes`, deciso il 2026-12-19 nel fix round 1 del Task 8): la lista più grande che la scrittura accetta, 64 cartelle di 4096 byte (circa 257 KiB), deve sempre poter essere riletta, e un vecchio `Doggystyle.prefs` fino a 288 KiB deve ancora migrare (il limite di 256 KiB di The Stripper non bastava). Un BOM UTF-8 all'inizio del file (anche dei vecchi file letti per la migrazione) si salta, così la prima chiave non si perde; le cartelle si scrivono una volta sola, alla prima occorrenza (la lettura le deduplica già).
+- Stesse regole di cartella, formato e robustezza dei file attuali: righe `chiave=valore`, `#` commento, chiavi sconosciute e righe sbagliate ignorate, file mancante, illeggibile, troppo grande o binario significa valori predefiniti, ogni valore non valido ricade per conto suo, scrittura atomica (file temporaneo e rename), scrittura fallita segnalata e mai fatale. Limite di dimensione a 512 KiB (`kMaxCommonPrefsBytes`, deciso il 2026-12-19, alzato da 256 KiB dopo la prova con la lista più grande): la lista più grande che la scrittura accetta, 64 cartelle di 4096 byte (circa 257 KiB), deve sempre poter essere riletta, e un vecchio `Doggystyle.prefs` fino a 288 KiB deve ancora migrare (il limite di 256 KiB di The Stripper non bastava). Un BOM UTF-8 all'inizio del file (anche dei vecchi file letti per la migrazione) si salta, così la prima chiave non si perde; le cartelle si scrivono una volta sola, alla prima occorrenza (la lettura le deduplica già).
 - Cartella: `<cartella delle preferenze>/FairyTapes/Common.prefs`, con le stesse regole per Linux (`$XDG_CONFIG_HOME` se assoluto, altrimenti `~/.config`), macOS (`~/Library/Application Support`) e Windows (`%APPDATA%`). Se la cartella non è nota i valori restano quelli predefiniti e la scelta vale solo per quell'editor, come oggi.
 - I nomi delle chiavi esistenti non cambiano mai (regola già in vigore). I valori sono gli stessi testi di oggi, così il vecchio parser capisce il nuovo file dove serve.
 - Il caricamento di un progetto non gira sul thread audio, ma può girare senza editor. La lettura del file lì deve essere breve e non deve mai fallire con un'eccezione (§7).
@@ -94,13 +94,14 @@ Quando l'utente cambia una di queste impostazioni dal retro, l'editor chiama `up
 
 ### 6.4 Migrazione una tantum
 
-Per chiave, non per file. Alla prima lettura delle preferenze comuni, per ogni chiave **assente** in `Common.prefs` si leggono tutti gli altri file `*.prefs` della stessa cartella (al più 32) e si cerca un valore da migrare. Se c'è, lo si copia nel file comune. Così il risultato non dipende da quale plugin parte per primo. I file attuali scrivono sempre tutte le chiavi, anche con il valore predefinito, quindi un valore predefinito non è una scelta dell'utente. Valgono queste regole (scelta mia):
+Per chiave, non per file. Alla prima lettura delle preferenze comuni, per ogni chiave **assente** in `Common.prefs` si leggono tutti gli altri file `*.prefs` della stessa cartella (al più 32) e si cerca un valore da migrare. Se c'è, lo si copia nel file comune. Così il risultato non dipende da quale plugin parte per primo. Il limite di 32 conta solo i file davvero letti (non ogni `*.prefs` trovato): un file illeggibile, binario o troppo grande si salta e non occupa un posto. I file attuali scrivono sempre tutte le chiavi, anche con il valore predefinito, quindi un valore predefinito non è una scelta dell'utente. Valgono queste regole (scelta mia):
 
 - Un valore diverso dal predefinito vale più di uno predefinito, anche se il file è di un altro plugin. Un utente che ha scelto Heavy in Hotline non lo perde perché Pillow Talk è partito per primo con Light di fabbrica.
 - Se due file hanno valori diversi dal predefinito per la stessa chiave, vince quello del file modificato più di recente.
 - Se non c'è niente da migrare, cioè ogni chiave è assente o predefinita in tutti i file, `Common.prefs` non viene creato: un plugin con file vuoto, assente o tutto predefinito non occupa il posto degli altri.
 - Quando la migrazione ha scritto una chiave, quella chiave è decisa: da quel momento le scelte vecchie nei file dei plugin sono ignorate.
 - Il file comune contiene solo le chiavi migrate o cambiate dall'utente. Una chiave mai scelta non viene scritta, così non blocca la migrazione di un altro plugin.
+- Una scelta esplicita di un valore uguale al predefinito, con la chiave assente dal file, non viene scritta: `updateCommonPrefs` scrive solo ciò che differisce da quello che ha letto, e il predefinito vale comunque su ogni macchina. Il file cambia solo quando cambia il valore, o quando la chiave c'è già.
 - Le chiavi vecchie restano nei file dei plugin, ignorate. La migrazione non cancella niente.
 - Le cartelle dei modelli sono un blocco solo, `modelFolders` più le righe `modelFolder`. Una lista configurata, anche vuota, conta come una scelta. Se The Stripper e Doggystyle hanno liste diverse vince il file modificato più di recente, come per le altre chiavi (vedi §10, decisione aperta 2).
 
@@ -114,7 +115,7 @@ Regola nuova:
 - Lo stato continua a scrivere il campo, così i progetti salvati con la nuova versione si aprono anche con una vecchia. Il valore scritto in `getState` è quello letto dalla cache comune in quel momento, non quello di un messaggio dall'editor: funziona anche con l'editor chiuso e non serve un nuovo percorso di messaggi. (Scelta mia.)
 - Il retro cambia la scelta nel file comune invece che nel progetto. L'istanza non viene più segnata come modificata per questa scelta. Le altre istanze la prendono con la rilettura del §6.2.
 - Conseguenza accettata dall'utente: un progetto salvato in MANUAL, aperto con la preferenza su AUTO, riparte da AUTO e i segni salvati vengono sostituiti dai valori caricati.
-- La lettura al caricamento passa da una cache di processo, ricontrollata con `stat` al più una volta al secondo e protetta da un mutex, e non lancia mai: su qualunque errore restituisce Auto. Non gira sul thread audio. Processore e controller leggono la stessa cache. La cache guarda i file dei plugin (migrazione del §6.4) solo alla prima lettura di ciascun percorso; le riletture dopo una scrittura o una modifica del file non li guardano più. (Scelta del Task 3.) Se il file cambia proprio fra le due letture dello stesso caricamento, i segni possono differire, e l'effetto è solo su dove stanno i segni, mai sui parametri. Lo accetto. (Scelta mia.)
+- La lettura al caricamento passa da una cache di processo, ricontrollata con `stat` al più una volta al secondo e protetta da un mutex, e non lancia mai: su qualunque errore restituisce Auto. Non gira sul thread audio. Processore e controller leggono la stessa cache. La cache guarda i file dei plugin (migrazione del §6.4) solo alla prima lettura di ciascun percorso; le riletture dopo una scrittura o una modifica del file non li guardano più. (Scelta mia.) Se il file cambia proprio fra le due letture dello stesso caricamento, i segni possono differire, e l'effetto è solo su dove stanno i segni, mai sui parametri. Lo accetto. (Scelta mia.)
 - I segni già salvati nello stato restano nello stato come oggi. La regola cambia solo come `projectLoaded` decide, non cosa si salva.
 
 ## 8. Plugin per plugin
@@ -137,7 +138,7 @@ Il test nasce prima del codice e si vede fallire.
 
 ## 10. Decisioni aperte
 
-1. **Testo del suggerimento di RECALL MARKS:** da scrivere in modo che stia nella colonna e dica "all projects". Scelta della formulazione a chi costruisce, da mostrare all'utente. Proposta del Task 4 (Pillow Talk): "same for all projects" (sta nella colonna con largo margine: 144 px disponibili in Pillow Talk su Linux); l'alternativa "auto: every load, all projects", che spiega anche AUTO, sta nella colonna su Linux ma con poco margine. Da confermare con l'utente prima di copiarla negli altri plugin.
+1. **Testo del suggerimento di RECALL MARKS:** da scrivere in modo che stia nella colonna e dica "all projects". Scelta della formulazione a chi costruisce, da mostrare all'utente. Proposta fatta con Pillow Talk, il plugin pilota: "same for all projects" (sta nella colonna con largo margine: 144 px disponibili in Pillow Talk su Linux); l'alternativa "auto: every load, all projects", che spiega anche AUTO, sta nella colonna su Linux ma con poco margine. Da confermare con l'utente prima di copiarla negli altri plugin.
 2. **Cartelle dei modelli diverse in The Stripper e in Doggystyle:** la migrazione tiene la lista del file modificato più di recente e scarta l'altra. Se l'utente vuole l'unione delle due liste, va detto. È una scelta mia, non ancora confermata.
 3. **Prova in host:** la rilettura dal vivo tra istanze e tra plugin va provata dall'utente in un host vero.
 
