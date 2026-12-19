@@ -430,3 +430,10 @@ Due correzioni separate, in due commit (la prima in `shared/ui`, la seconda nel 
 - [x] Test del modulo (`the_stripper_model_module_test`): `XDG_CONFIG_HOME` in una cartella `mkdtemp`, il modo viene da `Common.prefs` (attesa di 1,1 s per la cache del modulo).
 - [x] Render (`the_stripper_render`): opzioni `wear=`, `notes=`, `tape-font=`, `values-font=`, `recall-mode=`, applicate con `applyCommon`; il file dell'utente non si legge né si scrive. Preview `stripper_rack.html` (suggerimento e note), README.
 - [ ] Prova in un host vero (due istanze e due plugin diversi che si seguono), build Windows e macOS.
+
+### Task 23 (2026-12-19): NAM spento per ora (spec §11; piano `2026-12-18-common-prefs.md`, Task 11)
+
+- [x] **Test prima, visti fallire:** `test_back_panel.cpp` (MANAGE... disabilitato, voce NAM / TAPE), `test_editor.cpp` (`test_nam_switch_and_strip_are_inert`), `test_processor_model.cpp` (`test_nam_unavailable_passes_the_signal`, fallito contro il modulo di prima; i test di caricamento legati alla costante), `test_params.cpp` (`test_nam_stage_follows_the_availability`).
+- [x] `kNamEnabled = false` e `namStageOn` in `src/params.h`; `processor.cpp`, `ui/back_content.h`, `ui/back_panel.h`, `ui/model_strip.*`, `ui/editor.cpp`.
+- [x] Preview (interruttore NAM spento e attenuato, striscia `No model`, MANAGE... disabilitato), `panel.png` rigenerata, README.
+

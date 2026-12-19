@@ -56,6 +56,9 @@ void Processor::requestModel(const std::string& path) {
 }
 
 void Processor::loadModel() {
+  // NAM unavailable for now (kNamEnabled, params.h): no model is loaded and no NAM worker starts. modelPath_ is still kept,
+  // so a project saved with a model keeps it in getState.
+  if constexpr (!kNamEnabled) return;
   // An empty path fails to load, which unloads the current model.
   chain_.nam().requestLoad(std::filesystem::path(std::u8string(modelPath_.begin(), modelPath_.end())));
 }

@@ -2,7 +2,7 @@
 
 The Stripper is a VST3 channel strip with an analog voice. It chains filters, an SSL-style EQ, a compressor with four characters, a drive block with Neural Amp Modeler (NAM) and tape, a limiter and a gate. One switch, CHAN or BUS, sets the whole strip up for a single track or for a bus. Every module has its own IN button, so you can use only the parts you need.
 
-**Status:** version 1 is complete in code. It has not yet been tested by hand in Reaper and Cubase or tried on Windows and macOS, and the optional CUDA (GPU) build is not verified.
+**Status:** version 1 is complete in code. The NAM engine of the Drive is disabled for now (see "NAM models"). It has not yet been tested by hand in Reaper and Cubase or tried on Windows and macOS, and the optional CUDA (GPU) build is not verified.
 
 ![The Stripper panel](docs/images/panel.png)
 
@@ -35,7 +35,7 @@ A new instance is not fully transparent: every module is in, TAPE is on (tape co
 The same diagram is on the ROUTING tab of the back panel. In engine order:
 
 1. **Input.** The input level meter reads the raw input. Then the input gain, -20 to +20 dB, and the IN clip LED.
-2. **Drive, CHAN only at this point.** NAM, then TAPE, each with its own on/off switch. The Drive IN takes out both.
+2. **Drive, CHAN only at this point.** NAM, then TAPE, each with its own on/off switch. The Drive IN takes out both. NAM is disabled for now: only TAPE runs.
 3. **Filters and EQ.** One 4K-EQ engine: high pass first, then the four bands (LF, LM, HM, HF), then the low pass. SATURATE adds the console saturation as the last step of the EQ. The filters follow only their own IN: with the EQ IN off and the FILTERS IN on, the high pass and low pass still work while the bands and SATURATE are out.
 4. **Compression.** Amount and Mix, with the character set by CHAN / BUS and VOICE / DRUMS / CLASSIC. The sidechain input feeds the detector.
 5. **Drive, BUS only at this point.** The same block as step 2.
@@ -68,7 +68,7 @@ Every control is a VST3 parameter, so the host can automate it and show it in it
 | COMPRESSION | VOICE / DRUMS / CLASSIC (Compressor Mode) | CHAN only; BUS always uses the bus compressor | VOICE |
 | COMPRESSION | IN (Compression Bypass, inverted) | in / out | in |
 | DRIVE | DRIVE (Drive) | 0 to 100 %: 0 to +20 dB into the NAM model | 0 % |
-| DRIVE | NAM switch (Drive NAM) | on / off | on |
+| DRIVE | NAM switch (Drive NAM) | on / off (disabled for now: always skipped) | on |
 | DRIVE | TAPE knob (Tape) | 0 to 10 | 0 |
 | DRIVE | TAPE switch (Drive Tape) | on / off | on |
 | DRIVE | IN (Drive Bypass, inverted) | in / out | in |
@@ -93,11 +93,11 @@ Notes:
 - **IN buttons:** lit means the module is in the signal path. When a module is out, its controls dim.
 - **Knobs:** double-click to go back to the default; the mouse wheel turns a knob (2 % of its travel per notch, Shift for fine steps). Click the yellow value under a knob to type a value ("3", "+3.5 dB", "1.2k", "45 %"); Enter confirms, Esc cancels.
 - **LEVEL box:** input and output peak meters (-60 to +6 dBFS), gain reduction for the compressor (C), the limiter (L) and the gate (G), and one clip LED per stage (IN, EQ, CMP, DRV, LIM, OUT). A clip LED stays lit for 2 s after the output of its stage reaches 0 dBFS. Click any clip LED to clear them all. The DRV LED follows the Drive block to wherever CHAN / BUS puts it.
-- **Model strip:** the paper strip in the DRIVE box shows the loaded NAM model. Click it to open the model browser (see below).
+- **Model strip:** the paper strip in the DRIVE box shows the loaded NAM model. Click it to open the model browser (see below). Disabled for now with NAM: it shows `No model`, a click opens nothing, and the NAM switch stays off and dimmed and ignores clicks.
 - **Tape pieces:** click a piece of paper tape on the panel to write on it (up to 14 characters). The text is saved with the project.
 - **Recall marks:** a blue pen mark shows where a knob was when the project was loaded (or when you pressed MARK NOW). It appears once the knob moves away. Alt + double-click (or Ctrl / Cmd + double-click) returns the knob to that mark. The marks are saved with the project; whether a project load sets them (RECALL MARKS) is one of your preferences. The project still stores a mode, so older versions can read it: it is written with your preference and ignored when a project is loaded.
 - **Back panel:** click BACK → at the top right to flip the panel.
-  - SETTINGS, Appearance (saved for you, in every project): wear, notes layer (tape and pen marks), tape font, values font, RECALL MARKS (AUTO: the marks are set at every project load; MANUAL: only with MARK NOW, and the marks saved with the project are kept; changing it does not mark the project as modified) and the model folders are shared by every Fairy Tapes plug-in: a choice made in one applies to all of them, to every instance and to the ones opened later, and an editor that is already open follows within about a second. RE-ROLL gives new wear and dirt (it also clears the writing on the tape pieces); the new wear is saved with the project.
+  - SETTINGS, Appearance (saved for you, in every project): wear, notes layer (tape and pen marks), tape font, values font, RECALL MARKS (AUTO: the marks are set at every project load; MANUAL: only with MARK NOW, and the marks saved with the project are kept; changing it does not mark the project as modified) and the model folders (MODEL FOLDERS > MANAGE..., disabled for now with NAM) are shared by every Fairy Tapes plug-in: a choice made in one applies to all of them, to every instance and to the ones opened later, and an editor that is already open follows within about a second. RE-ROLL gives new wear and dirt (it also clears the writing on the tape pieces); the new wear is saved with the project.
   - SETTINGS, Behaviour (saved with the project): MARK NOW (the marks at the current values). NAM INFERENCE (AUTO / GPU / CPU) is shown but not active yet.
   - SETTINGS, This plugin (saved for The Stripper only): meter hold and release.
   - BUTTONS explains what every button does and what it changes. ROUTING shows the signal flow. CREDITS lists the licences.
@@ -118,6 +118,8 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of the prefe
 A missing, unreadable, binary or oversized file, or an invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens copies back the choices (appearance, model folders) still left in the plug-ins' own files (else the defaults are used); RECALL MARKS was never kept in those files and goes back to Auto.
 
 ## NAM models
+
+**NAM is disabled for now** (decided 2026-12-19): the Drive's NAM engine is always skipped and cannot be switched on. `kNamEnabled` in `src/params.h` is `false`; the code is still built, and the Drive NAM parameter (default on) and the saved state are unchanged, so a project saved with NAM on keeps that value and its model path but plays without it. The processor loads no model (no worker thread), the NAM switch and the model strip ignore clicks, the DRIVE knob stays dimmed and MODEL FOLDERS > MANAGE... on the back is disabled; the folder list stays in `Common.prefs`. Turning NAM back on is that one constant, with the tests gated on it. What follows describes NAM as it works when available.
 
 The Stripper ships with no models. You bring your own `.nam` files.
 

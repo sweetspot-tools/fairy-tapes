@@ -140,6 +140,9 @@ struct EditorTest {
   static FairyTapes::Ui::ClipLed* clip(const Editor& ed, int i) { return ed.clips_[static_cast<std::size_t>(i)]; }
   static ModelStrip* strip(const Editor& ed) { return ed.strip_; }
   static FairyTapes::Ui::ModelBrowser* browser(const Editor& ed) { return ed.browser_; }
+  // The browser as the strip or FOLDERS... open it: with NAM unavailable (kNamEnabled) neither does, so the tests of the
+  // browser itself (lifetime, scan thread, LOAD) open it here.
+  static void openBrowser(Editor& ed) { ed.openBrowser(); }
   static FairyTapes::Ui::WearView* wear(const Editor& ed) { return ed.wear_; }
   static const std::vector<TapeView*>& tapes(const Editor& ed) { return ed.tapes_; }
   static FairyTapes::Ui::ScrewView* screw(const Editor& ed, int i) { return ed.screws_[static_cast<std::size_t>(i)]; }
@@ -417,7 +420,7 @@ void test_every_param_bound_to_one_control() {
     const VSTGUI::CRect r = v->getViewSize();
     const Rect want = viewRect(spec);
     ASSERT_TRUE(near(r.left, want.x) && near(r.top, want.y) && near(r.getWidth(), want.w) && near(r.getHeight(), want.h));
-    const double def = spec.id == kNamBypass ? (namInFromParam(defaultOf(spec.id)) ? 1.0 : 0.0) : defaultOf(spec.id);
+    const double def = spec.id == kNamBypass ? (namStageOn(defaultOf(spec.id)) ? 1.0 : 0.0) : defaultOf(spec.id);
     ASSERT_TRUE(near(v->getDefaultValue(), def));
   }
   auto* ratio = dynamic_cast<FairyTapes::Ui::RackLitChoice*>(EditorTest::control(ed, kSlapRatio));
@@ -448,7 +451,7 @@ void test_controls_follow_host_values() {
     g_ctl->setParamNormalized(spec.id, target);
     ASSERT_TRUE(v->getValueNormalized() == before);   // only flagged: the timer applies it
     EditorTest::tick(ed);
-    const double shown = spec.id == kNamBypass ? (namInFromParam(target) ? 1.0 : 0.0) : target;
+    const double shown = spec.id == kNamBypass ? (namStageOn(target) ? 1.0 : 0.0) : target;   // NAM IN: off while unavailable
     if (!near(v->getValueNormalized(), shown)) std::fprintf(stderr, "  param %u did not follow\n", (unsigned)spec.id);
     ASSERT_TRUE(near(v->getValueNormalized(), shown));
     if (spec.kind != Kind::Toggle) ASSERT_TRUE(EditorTest::silkValue(ed, static_cast<int>(spec.id)) == panelValueText(spec.id, target));
@@ -457,7 +460,7 @@ void test_controls_follow_host_values() {
   resetAll();
   EditorTest::tick(ed);
   for (const ControlSpec& spec : kControls) {
-    const double def = spec.id == kNamBypass ? (namInFromParam(defaultOf(spec.id)) ? 1.0 : 0.0) : defaultOf(spec.id);
+    const double def = spec.id == kNamBypass ? (namStageOn(defaultOf(spec.id)) ? 1.0 : 0.0) : defaultOf(spec.id);
     ASSERT_TRUE(near(EditorTest::control(ed, spec.id)->getValueNormalized(), def));
   }
   ASSERT_TRUE(host.total() == 0);
@@ -480,6 +483,7 @@ void test_user_edit_calls_begin_perform_end() {
   };
   for (const Case& k : {Case{kInput, 0.75f, 0.75}, Case{kSlapRatio, 1.f, 1.0}, Case{kBypass, 1.f, 1.0}, Case{kNamBypass, 1.f, 0.0},
                         Case{kBlend, 0.25f, 0.25}}) {
+    if (k.id == kNamBypass && !kNamEnabled) continue;   // NAM IN ignores gestures while NAM is unavailable: test_nam_in_is_inert
     host.reset();
     FairyTapes::Ui::NormalizedControl* v = EditorTest::control(ed, k.id);
     ASSERT_TRUE(v != nullptr);
@@ -534,8 +538,13 @@ void test_slap_ratio_faces_follow_steps() {
   EditorTest::destroy(ed, root);
 }
 
-// NAM IN is lit when the NAM stage runs, i.e. NAM Bypass = 0 (off by default); a click on it writes the inverse.
+// NAM IN is lit when the NAM stage runs, i.e. NAM Bypass = 0 (off by default); a click on it writes the inverse. Only while
+// NAM is available (kNamEnabled): otherwise test_nam_in_is_inert.
 void test_nam_in_is_inverse_of_nam_bypass() {
+  if constexpr (!kNamEnabled) {
+    std::fprintf(stderr, "  NAM unavailable (kNamEnabled false): the inverse button is covered by test_nam_in_is_inert\n");
+    return;
+  }
   resetAll();
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
@@ -556,6 +565,37 @@ void test_nam_in_is_inverse_of_nam_bypass() {
   ASSERT_TRUE(near(g_ctl->getParamNormalized(kNamBypass), 0.0) && in->getValueNormalized() == 1.f);
   ASSERT_TRUE(in->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton)) != VSTGUI::kMouseEventNotHandled);
   ASSERT_TRUE(host.performs == 2 && near(host.lastValue, 1.0) && near(g_ctl->getParamNormalized(kNamBypass), 1.0));
+  g_ctl->setComponentHandler(nullptr);
+  resetAll();
+  EditorTest::destroy(ed, root);
+}
+
+// NAM unavailable for now (kNamEnabled false, 2026-12-19): the IN button is drawn off and dimmed whatever NAM Bypass says (the
+// default, a host change, a project saved with NAM on), it takes no mouse, and a click that still reaches it sends nothing
+// and leaves the parameter alone. The NAM box (Drive, the model strip, its tag) stays dimmed.
+void test_nam_in_is_inert() {
+  if constexpr (kNamEnabled) return;
+  resetAll();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  auto* in = dynamic_cast<FairyTapes::Ui::RackToggle*>(EditorTest::control(ed, kNamBypass));
+  ModelStrip* strip = EditorTest::strip(ed);
+  ASSERT_TRUE(in != nullptr && strip != nullptr);
+  ASSERT_TRUE(!in->getMouseEnabled() && in->getValueNormalized() == 0.f && in->isDimmed());
+  g_ctl->setParamNormalized(kNamBypass, 0.0);   // a host or a saved project asks for NAM on
+  EditorTest::tick(ed);
+  ASSERT_TRUE(in->getValueNormalized() == 0.f && in->isDimmed() && strip->dimmed());
+  ASSERT_TRUE(EditorTest::panel(ed)->moduleDimmed(Module::Nam) && EditorTest::control(ed, kNamDrive)->isDimmed());
+  EditCounter host;
+  g_ctl->setComponentHandler(&host);
+  VSTGUI::CPoint p(in->getViewSize().left + 12, in->getViewSize().top + 11);   // the face
+  in->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton));
+  EditorTest::tick(ed);
+  ASSERT_TRUE(host.total() == 0 && near(g_ctl->getParamNormalized(kNamBypass), 0.0) && in->getValueNormalized() == 0.f);
+  g_ctl->setParamNormalized(kNamBypass, 1.0);
+  in->onMouseDown(p, VSTGUI::CButtonState(VSTGUI::kLButton));
+  EditorTest::tick(ed);
+  ASSERT_TRUE(host.total() == 0 && near(g_ctl->getParamNormalized(kNamBypass), 1.0) && in->getValueNormalized() == 0.f);
   g_ctl->setComponentHandler(nullptr);
   resetAll();
   EditorTest::destroy(ed, root);
@@ -682,9 +722,10 @@ void test_bypass_dims_all_but_bypass_and_io_meters() {
       g_ctl->setParamNormalized(kNamBypass, namParamFromIn(namOn));
       for (VstId id = kMeterBase; id < kClearClips; ++id) g_ctl->setParamNormalized(id, 1.0);
       EditorTest::tick(ed);
-      ASSERT_TRUE(check(bypass, namOn));
+      const bool stageOn = namStageOn(namParamFromIn(namOn));   // never while NAM is unavailable (kNamEnabled)
+      ASSERT_TRUE(check(bypass, stageOn));
       ASSERT_TRUE(EditorTest::control(ed, kBypass)->isDimmed() == false);
-      ASSERT_TRUE(EditorTest::control(ed, kNamBypass)->isDimmed() == bypass);
+      ASSERT_TRUE(EditorTest::control(ed, kNamBypass)->isDimmed() == (bypass || !kNamEnabled));
       // the meters, the clip LEDs: never dimmed, always shown
       for (int i = 0; i < kMeterRowCount; ++i) ASSERT_TRUE(near(EditorTest::bar(ed, i)->level(), 1.0));
       for (int i = 0; i < kClipCount; ++i) ASSERT_TRUE(EditorTest::clip(ed, i)->isLit());
@@ -786,14 +827,27 @@ void test_model_strip_states() {
   EditorTest::tick(ed);
   g_ctl->requestModelLoad("/models/amp.nam");
 
-  // the click: the browser over the whole window (needs the frame), one at a time; LOAD asks the controller
+  // the click: the browser over the whole window (needs the frame), one at a time; LOAD asks the controller. With NAM
+  // unavailable (kNamEnabled false) the strip takes no click and FOLDERS... is disabled: the browser opens from the test.
   VSTGUI::CFrame* frame = EditorTest::frame(ed);
   ASSERT_TRUE(frame != nullptr);
   VSTGUI::CPoint at = sr.getCenter();
-  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  const int folders = FairyTapes::Ui::findItem(back->content(), kSetModelFolders);
+  ASSERT_TRUE(folders >= 0);
+  const FairyTapes::Ui::BackItem& foldersItem = back->content().items[static_cast<std::size_t>(folders)];
+  if constexpr (kNamEnabled) {
+    ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  } else {
+    ASSERT_TRUE(!strip->getMouseEnabled() && !strip->onClick);
+    ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventNotHandled);
+    ASSERT_TRUE(EditorTest::browser(ed) == nullptr);   // the click opened nothing
+    ASSERT_TRUE(!foldersItem.enabled && !foldersItem.onPress);
+    EditorTest::openBrowser(ed);
+  }
   FairyTapes::Ui::ModelBrowser* browser = EditorTest::browser(ed);
   ASSERT_TRUE(browser != nullptr && frame->isChild(browser) && browser->getViewSize() == VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
-  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  EditorTest::openBrowser(ed);
   ASSERT_TRUE(EditorTest::browser(ed) == browser);   // one at a time
   ASSERT_TRUE(browser->onLoad && browser->onClose);
   browser->onLoad("/models/other.nam");
@@ -801,12 +855,12 @@ void test_model_strip_states() {
   browser->onClose();
   EditorTest::tick(ed);   // removed on the timer, outside the browser's own mouse handler
   ASSERT_TRUE(EditorTest::browser(ed) == nullptr);
-  // FOLDERS... on the back: the same browser
-  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
-  const int folders = FairyTapes::Ui::findItem(back->content(), kSetModelFolders);
-  ASSERT_TRUE(folders >= 0 && back->content().items[static_cast<std::size_t>(folders)].onPress);
-  back->content().items[static_cast<std::size_t>(folders)].onPress();
-  ASSERT_TRUE(EditorTest::browser(ed) != nullptr && frame->isChild(EditorTest::browser(ed)));
+  // FOLDERS... on the back: the same browser (only while NAM is available)
+  if constexpr (kNamEnabled) {
+    ASSERT_TRUE(foldersItem.onPress);
+    foldersItem.onPress();
+    ASSERT_TRUE(EditorTest::browser(ed) != nullptr && frame->isChild(EditorTest::browser(ed)));
+  }
   EditorTest::destroy(ed, root);
   ASSERT_TRUE(EditorTest::browser(ed) == nullptr);
   g_ctl->requestModelLoad("");
@@ -1682,9 +1736,7 @@ void test_real_close_releases_timer_watchers_and_browser() {
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
   ASSERT_TRUE(g_runLoop->timers() == 1 && EditorTest::hasTimer(ed) && EditorTest::watching(ed));
-  ModelStrip* strip = EditorTest::strip(ed);
-  VSTGUI::CPoint at = strip->getViewSize().getCenter();
-  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  EditorTest::openBrowser(ed);   // as the strip opens it while NAM is available
   FairyTapes::Ui::ModelBrowser* browser = EditorTest::browser(ed);
   ASSERT_TRUE(browser != nullptr);
   browser->onClose();   // CANCEL pressed: removed on the next timer run, but the editor closes first
@@ -1696,8 +1748,7 @@ void test_real_close_releases_timer_watchers_and_browser() {
   ASSERT_TRUE(FairyTapes::Ui::ModelScan::liveThreads() == 0);
   // opened again: the browser it opens stays open over the timer runs
   root = EditorTest::buildSides(ed);
-  strip = EditorTest::strip(ed);
-  ASSERT_TRUE(strip->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+  EditorTest::openBrowser(ed);
   ASSERT_TRUE(EditorTest::browser(ed) != nullptr);
   EditorTest::tick(ed);
   EditorTest::tick(ed);
@@ -1738,8 +1789,7 @@ void test_browser_gone_mid_scan_leaves_no_thread() {
   {
     Editor ed(g_ctl);
     auto root = EditorTest::buildSides(ed);
-    VSTGUI::CPoint at = EditorTest::strip(ed)->getViewSize().getCenter();
-    ASSERT_TRUE(EditorTest::strip(ed)->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventHandled);
+    EditorTest::openBrowser(ed);   // as the strip opens it while NAM is available
     ASSERT_TRUE(EditorTest::browser(ed) != nullptr && FairyTapes::Ui::ModelScan::liveThreads() == 1);
     EditorTest::destroy(ed, root);
     ASSERT_TRUE(FairyTapes::Ui::ModelScan::liveThreads() == 0);
@@ -1781,6 +1831,7 @@ int main() {
   RUN_TEST(test_user_edit_calls_begin_perform_end);
   RUN_TEST(test_slap_ratio_faces_follow_steps);
   RUN_TEST(test_nam_in_is_inverse_of_nam_bypass);
+  RUN_TEST(test_nam_in_is_inert);
   RUN_TEST(test_meters_follow_display_params);
   RUN_TEST(test_stale_display_goes_neutral_and_recovers);
   RUN_TEST(test_bypass_dims_all_but_bypass_and_io_meters);

@@ -332,6 +332,55 @@ void test_nam_keeps_the_channels_apart() {
   p.close();
 }
 
+// NAM unavailable for now (kNamEnabled false, params.h; 2026-12-19): a project saved with Drive NAM on and a model, or a
+// "LoadModel" message, starts no load (every status says "no model"), the Drive passes the signal untouched (the model would
+// delay it by 3 samples), and getState keeps what the project saved (the switch and the path).
+void test_nam_unavailable_passes_the_signal() {
+  using namespace FairyTapes::TheStripper;
+  if constexpr (kNamEnabled) return;
+  Plugin p; CHECK(p.open());
+  PluginState st; fillDefaultParams(st.params);
+  for (auto id : {kBypassLPHP, kBypassEQ, kBypassCompression, kBypassLimiter, kBypassGate}) st.params[id] = 1.0;
+  st.params[kBypassDrive] = 0.0; st.params[kDriveNamOn] = 1.0; st.params[kDriveTapeOn] = 0.0; st.params[kDriveAmount] = 0.0;
+  st.modelPath = std::string(NAM_DRIVE_FIXTURES) + "/linear_delay3.nam";
+  p.sendLoad(kFixture);                                         // a pick in the browser, then the project
+  { MockStream s; Writer w{s.data}; CHECK(writeState(w, st)); CHECK(p.comp->setState(&s) == kResultOk); }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));   // time for a worker, were there one
+  {
+    std::lock_guard<std::mutex> lk(p.peer.m);
+    CHECK(!p.peer.got.empty());
+    for (const ModelStatus& m : p.peer.got) CHECK(m.state == 0 && m.name.empty() && m.error.empty());
+  }
+  IAudioProcessor* ap = nullptr; p.comp->queryInterface(IAudioProcessor::iid, (void**)&ap);
+  CHECK(ap != nullptr);
+  if (!ap) { p.close(); return; }
+  ProcessContext ctx{}; ctx.sampleRate = 48000.0;
+  std::vector<float> inL(64), inR(64), outL(64), outR(64);
+  double worst = 0;
+  for (int b = 0; b < 100; ++b) {
+    for (int i = 0; i < 64; ++i) {
+      const double ph = 2.0 * 3.14159265358979 * (b * 64 + i) / 16.0;
+      inL[i] = 0.5f * (float)std::sin(ph); inR[i] = 0.5f * (float)std::cos(ph);
+    }
+    float* ib[2] = {inL.data(), inR.data()}; float* ob[2] = {outL.data(), outR.data()};
+    AudioBusBuffers in{}, out{};
+    in.numChannels = 2; in.channelBuffers32 = ib; out.numChannels = 2; out.channelBuffers32 = ob;
+    ProcessData d{};
+    d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = 64;
+    d.numInputs = 1; d.numOutputs = 1; d.inputs = &in; d.outputs = &out; d.processContext = &ctx;
+    ap->process(d);
+    if (b >= 50)
+      for (int i = 0; i < 64; ++i) worst = std::max({worst, (double)std::fabs(outL[i] - inL[i]), (double)std::fabs(outR[i] - inR[i])});
+  }
+  if (worst > 1e-3) std::fprintf(stderr, "  NAM unavailable: the Drive moved the signal by %g\n", worst);
+  CHECK(worst < 1e-3);   // untouched: no model in the chain
+  ap->release();
+  MockStream s; CHECK(p.comp->getState(&s) == kResultOk);
+  PluginState back; Reader r{s.data};
+  CHECK(readState(r, back) && back.params[kDriveNamOn] == 1.0 && back.modelPath == st.modelPath);
+  p.close();
+}
+
 // The host text of the gate threshold follows the DSP (2026-11-02): 80 log10(v/4) dB, -inf at the bottom.
 void test_controller_gate_threshold_text() {
   void* h = dlopen(THE_STRIPPER_MODULE, RTLD_NOW | RTLD_LOCAL); CHECK(h != nullptr);
@@ -400,12 +449,19 @@ int main() {
   if (!mkdtemp(scratch)) { std::fprintf(stderr, "mkdtemp failed\n"); return 1; }
   g_configHome = scratch;
   setenv("XDG_CONFIG_HOME", scratch, 1);
-  test_load_message_loads_and_reports_status();
-  test_missing_file_reports_failed_and_empty_path_unloads();
-  test_model_path_is_saved_and_restored();
+  if constexpr (FairyTapes::TheStripper::kNamEnabled) {
+    test_load_message_loads_and_reports_status();
+    test_missing_file_reports_failed_and_empty_path_unloads();
+    test_model_path_is_saved_and_restored();
+  } else {
+    // NAM unavailable (kNamEnabled, params.h): these load a model and come back with the constant. Model loading itself stays
+    // covered by the shared NamDrive tests (nam_drive_tests).
+    std::printf("NAM unavailable: model-load tests skipped (load, missing file, saved and restored, channels apart)\n");
+  }
   test_controller_state_keeps_seed_and_tape();
   test_controller_gate_threshold_text();
-  test_nam_keeps_the_channels_apart();
+  if constexpr (FairyTapes::TheStripper::kNamEnabled) test_nam_keeps_the_channels_apart();
+  else test_nam_unavailable_passes_the_signal();
   test_model_path_vs_get_state();
   std::error_code ec;
   std::filesystem::remove_all(g_configHome, ec);

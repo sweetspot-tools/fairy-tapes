@@ -164,7 +164,7 @@ constexpr double namParamFromIn(bool in) { return in ? 0.0 : 1.0; }
 // ---- Dimming --------------------------------------------------------------------------------------------------------
 // The global bypass dims everything but the BYPASS button, the LEVEL meters and the clip LEDs (and it blanks the reduction
 // rows); the NAM box also dims with its IN off. The NAM IN button follows the global bypass only (it must stay usable to
-// switch the module back in).
+// switch the module back in), but while NAM is unavailable (kNamEnabled, params.h) it is dimmed for good.
 constexpr bool moduleDimmed(Module m, bool bypass, bool namOn) {
   if (m == Module::Level || m == Module::None) return false;
   return bypass || (m == Module::Nam && !namOn);
@@ -172,7 +172,7 @@ constexpr bool moduleDimmed(Module m, bool bypass, bool namOn) {
 
 inline bool dimmedBy(CtlId id, bool bypass, bool namOn) {
   if (id == kBypass) return false;
-  if (id == kNamBypass) return bypass;
+  if (id == kNamBypass) return bypass || !kNamEnabled;
   if (id == kReductionSlap || id == kReductionThump) return bypass;   // blank under the bypass
   const ControlSpec* c = controlOf(id);
   return c ? moduleDimmed(c->module, bypass, namOn) : false;          // meters, clip LEDs and unknown ids: never

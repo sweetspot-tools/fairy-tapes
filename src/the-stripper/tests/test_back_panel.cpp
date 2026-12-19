@@ -79,6 +79,8 @@ void test_help_titles_come_from_the_layout_labels() {
   CHECK(comp && comp->title == "VOICE / DRUMS / CLASSIC");
   const HelpEntry* eng = find(kDriveNamOn);
   CHECK(eng && eng->title == "NAM / TAPE" && find(kDriveTapeOn) == eng);   // one entry for the two engine switches of the Drive
+  // NAM unavailable for now (kNamEnabled, params.h): the entry says so
+  CHECK(contains(eng->imposes, "NAM is disabled for now") == !kNamEnabled);
   const HelpEntry* by = find(kBypass);
   CHECK(by && by->title == "BYPASS");
   const HelpEntry* in = find(kBypassEQ);
@@ -219,7 +221,12 @@ void test_what_is_not_available_yet_is_dimmed() {
   const auto c = content();
   auto item = [&](int key) { return c.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(c, key))]; };
   CHECK(!item(kKeyInference).enabled);                                                           // needs the GPU build
-  for (int key : {kKeyWear, kKeyRecall, kKeyMarkNow, kKeyFolders, kKeyReroll}) CHECK(item(key).enabled);
+  for (int key : {kKeyWear, kKeyRecall, kKeyMarkNow, kKeyReroll}) CHECK(item(key).enabled);
+  // NAM unavailable for now (kNamEnabled, params.h): MANAGE... is drawn disabled, says why and opens nothing; the folders stay
+  // in Common.prefs
+  CHECK(item(kKeyFolders).enabled == kNamEnabled);
+  CHECK(item(kKeyFolders).hint == (kNamEnabled ? "where the picker looks for models" : "NAM is disabled for now"));
+  CHECK(static_cast<bool>(item(kKeyFolders).onPress) == kNamEnabled);
 }
 
 // The appearance rows and RECALL MARKS go through changeCommon (Common.prefs), the meter rows through changePreference (The
@@ -272,9 +279,9 @@ void test_changing_a_row_changes_the_preferences_and_presses_call_the_editor() {
   CHECK(p.meterReleaseDbPerSec == releaseForIndex(0));
   CHECK(ownChanges == 2 && commonChanges == 5);
   item(kKeyReroll).onPress();
-  item(kKeyFolders).onPress();
+  if (item(kKeyFolders).onPress) item(kKeyFolders).onPress();   // none while NAM is unavailable (kNamEnabled)
   item(kKeyMarkNow).onPress();
-  CHECK(rerolls == 1 && folders == 1 && marks == 1 && ownChanges == 2 && commonChanges == 5);   // these are not preferences
+  CHECK(rerolls == 1 && folders == (kNamEnabled ? 1 : 0) && marks == 1 && ownChanges == 2 && commonChanges == 5);   // not preferences
   BackActions none;                                                                               // no callbacks at all: nothing crashes
   const auto quiet = content({}, {}, none);
   quiet.items[static_cast<std::size_t>(FairyTapes::Ui::findItem(quiet, kKeyWear))].onChange(1);

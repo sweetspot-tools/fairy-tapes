@@ -130,6 +130,7 @@ inline std::vector<HelpEntry> helpEntries() {
       e.imposes = "NAM: the loaded .nam model, driven by the DRIVE knob; without a model it passes the signal through. TAPE: "
                   "tape saturation and head bump, one knob, output level matched to the input. Off: the engine is skipped "
                   "and its knob dims. Knob values are not changed.";
+      if (!kNamEnabled) e.imposes += " NAM is disabled for now: its switch stays off and the DRIVE knob dims.";
       break;
     case kBypass:
       e.what = "Bypasses the whole plug-in.";

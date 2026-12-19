@@ -1322,11 +1322,21 @@ void test_default_bypass_is_off() {
 
 int run_meter_tests();  // tests/test_meter.cpp
 
+// NAM is bypassed for now and cannot be switched on (kNamEnabled, params.h; owner decision 2026-12-19): the Drive's NAM stage
+// never runs, whatever Drive NAM says (the default, a host change, a project saved with it on).
+static void test_nam_stage_follows_the_availability() {
+  ASSERT_TRUE(!namStageOn(0.0));
+  ASSERT_TRUE(namStageOn(kDefaultDriveNamOn) == kNamEnabled);
+  ASSERT_TRUE(namStageOn(1.0) == kNamEnabled && namStageOn(0.5) == kNamEnabled);
+  ASSERT_TRUE(!kNamEnabled);   // switch this line with the constant when NAM comes back
+}
+
 int main() {
   std::fprintf(stdout, "Running The Stripper tests...\n\n");
 
   // Param helpers
   RUN_TEST(test_normalizedToDb_boundaries);
+  RUN_TEST(test_nam_stage_follows_the_availability);
   RUN_TEST(test_dbToNormalized_boundaries);
   RUN_TEST(test_db_roundtrip);
   RUN_TEST(test_normalizedToLinear);

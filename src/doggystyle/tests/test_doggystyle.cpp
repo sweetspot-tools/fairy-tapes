@@ -1001,7 +1001,23 @@ void test_chain_runs_the_loaded_model_only_when_nam_is_on() {
   p[kNamBypass] = 0.0;
   prepared(on, p);
   ASSERT_TRUE(on.nam().loadModel(model));
-  ASSERT_TRUE(!sameWithin(run(on, in), dry, 1e-3f));
+  if constexpr (kNamEnabled) {
+    ASSERT_TRUE(!sameWithin(run(on, in), dry, 1e-3f));
+  } else {
+    // NAM unavailable for now (kNamEnabled, params.h): NAM Bypass at 0 and a model loaded, still the compressor alone
+    ASSERT_TRUE(sameWithin(run(on, in), dry, 1e-6f));
+    // the stage the chain skips still works: the model alone changes the signal
+    ASSERT_TRUE(!sameWithin(run(on.nam(), dry), dry, 1e-3f));
+  }
+}
+
+// NAM stays off while kNamEnabled is false (2026-12-19): namStageOn ignores the parameter, whatever its value.
+void test_nam_stage_follows_the_availability() {
+  ASSERT_TRUE(!namStageOn(kDefaultNamBypass));
+  ASSERT_TRUE(!namStageOn(1.0));
+  ASSERT_TRUE(namStageOn(0.0) == kNamEnabled);
+  ASSERT_TRUE(namStageOn(0.49) == kNamEnabled);
+  ASSERT_TRUE(!kNamEnabled);   // the owner's decision of 2026-12-19: switch this test with the constant when NAM comes back
 }
 
 void test_chain_gains_and_bypass() {
@@ -1371,6 +1387,7 @@ int main() {
   RUN_TEST(test_params_to_parallel_params_mapping);
   RUN_TEST(test_chain_nam_bypassed_is_transparent);
   RUN_TEST(test_chain_runs_the_loaded_model_only_when_nam_is_on);
+  RUN_TEST(test_nam_stage_follows_the_availability);
   RUN_TEST(test_chain_gains_and_bypass);
   RUN_TEST(test_parameter_jumps_do_not_click);
   RUN_TEST(test_chain_survives_non_finite_and_absurd_input);

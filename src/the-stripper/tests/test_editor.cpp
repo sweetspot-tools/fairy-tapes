@@ -23,6 +23,8 @@
 #include "fairy_ui/back_view.h"
 #include "fairy_ui/common_prefs.h"
 #include "fairy_ui/model_browser.h"
+#include "fairy_ui/controls.h"
+#include "ui/model_strip.h"
 
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
@@ -82,6 +84,11 @@ struct EditorTest {
   static RecallMarksView* marks(const Editor& ed) { return ed.marks_; }
   static TapeFontId valuesFont(const Editor& ed) { return ed.valuesFont_; }
   static bool tapeValues(const Editor& ed) { return ed.tapeValues_; }
+  static FairyTapes::Ui::NormalizedControl* control(const Editor& ed, Steinberg::Vst::ParamID id) {
+    return id < kNumParams ? ed.controls_[id] : nullptr;
+  }
+  static ModelStrip* strip(const Editor& ed) { return ed.strip_; }
+  static void refresh(Editor& ed) { ed.syncFromController(true); }   // what the timer does when a parameter moved
   // A choice on the back, as its row reports it: through the back view's own rows when it is built, else through the content
   // the editor would give it (an editor that never opened).
   static bool setRow(Editor& ed, int key, int index) {
@@ -599,6 +606,44 @@ void test_back_text_fits() {
   ASSERT_TRUE(fits);
 }
 
+// NAM unavailable for now (kNamEnabled false, params.h; 2026-12-19): the Drive's NAM switch is drawn off and dimmed whatever
+// Drive NAM says (its default is on), takes no mouse, and a click that still reaches it leaves the parameter alone; the model
+// strip takes no click and MODEL FOLDERS > MANAGE... is disabled, so the browser never opens.
+void test_nam_switch_and_strip_are_inert() {
+  if constexpr (kNamEnabled) return;
+  Controller ctl;
+  ctl.initialize(nullptr);
+  Editor ed(&ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::NormalizedControl* nam = EditorTest::control(ed, kDriveNamOn);
+  ModelStrip* strip = EditorTest::strip(ed);
+  ASSERT_TRUE(nam != nullptr && strip != nullptr);
+  EditorTest::refresh(ed);
+  ASSERT_TRUE(ctl.getParamNormalized(kDriveNamOn) == kDefaultDriveNamOn);   // the parameter keeps its default (on)
+  ASSERT_TRUE(nam->getValueNormalized() == 0.f && !nam->getMouseEnabled() && nam->isDimmed());
+  ASSERT_TRUE(EditorTest::control(ed, kDriveAmount)->isDimmed());           // its knob dims with it
+  ctl.setParamNormalized(kDriveNamOn, 0.0);
+  EditorTest::refresh(ed);
+  const VSTGUI::CRect r = nam->getViewSize();
+  VSTGUI::CPoint at = r.getCenter();
+  nam->onMouseDown(at, VSTGUI::CButtonState(VSTGUI::kLButton));
+  EditorTest::refresh(ed);
+  ASSERT_TRUE(ctl.getParamNormalized(kDriveNamOn) == 0.0 && nam->getValueNormalized() == 0.f && !nam->getMouseEnabled());
+  ctl.setParamNormalized(kDriveNamOn, 1.0);   // a project saved with NAM on
+  EditorTest::refresh(ed);
+  ASSERT_TRUE(nam->getValueNormalized() == 0.f && nam->isDimmed() && strip->dimmed());
+  ASSERT_TRUE(!strip->getMouseEnabled() && !strip->onClick);
+  VSTGUI::CPoint s = strip->getViewSize().getCenter();
+  ASSERT_TRUE(strip->onMouseDown(s, VSTGUI::CButtonState(VSTGUI::kLButton)) == VSTGUI::kMouseEventNotHandled);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  const int folders = FairyTapes::Ui::findItem(back->content(), kKeyFolders);
+  ASSERT_TRUE(folders >= 0);
+  const auto& item = back->content().items[static_cast<std::size_t>(folders)];
+  ASSERT_TRUE(!item.enabled && !item.onPress);
+  EditorTest::destroy(ed, root);
+  ctl.terminate();
+}
+
 } // namespace
 
 int main() {
@@ -628,6 +673,7 @@ int main() {
   RUN_TEST(test_model_folder_store_applies_cap_and_dedupe);
   RUN_TEST(test_changing_a_setting_keeps_the_folders);
   RUN_TEST(test_back_text_fits);
+  RUN_TEST(test_nam_switch_and_strip_are_inert);
   VSTGUI::exit();
   std::error_code ec;
   std::filesystem::remove_all(g_prefsHome, ec);

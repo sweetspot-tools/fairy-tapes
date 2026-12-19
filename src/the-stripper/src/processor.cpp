@@ -309,7 +309,7 @@ void Processor::processDriveBlock(float* L, float* R, Steinberg::int32 numSample
     return;
   }
   // NAM (GPU or CPU inference): auto-compensated output, always 100% wet; no model loaded: passes the signal through.
-  if (param_value_[kDriveNamOn] >= 0.5) {
+  if (namStageOn(param_value_[kDriveNamOn])) {   // never while NAM is unavailable (kNamEnabled, params.h)
     namDrive_.setSampleRate(sampleRate);
     namDrive_.setDrive(static_cast<float>(param_value_[kDriveAmount]));
     namDrive_.process(L, R, numSamples);
@@ -435,6 +435,9 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
 void Processor::requestModel(const std::string& path) {
   std::lock_guard<std::mutex> lk(modelMutex_);
   modelPath_ = path;   // saved by getState
+  // NAM unavailable for now (kNamEnabled, params.h): no model is loaded and no NAM worker starts; the path is still kept,
+  // so a project saved with a model keeps it in getState.
+  if constexpr (!kNamEnabled) return;
   // A state restored with the model that is already loading or loaded does not reload it.
   const auto st = namDrive_.loadState();
   if (path == requestedPath_ && (st == Shared::DSP::NamDrive::LoadState::Loaded || st == Shared::DSP::NamDrive::LoadState::Loading))

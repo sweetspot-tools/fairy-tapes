@@ -87,8 +87,9 @@ inline FairyTapes::Ui::BackContent makeBackContent(const FairyTapes::Ui::CommonP
   mark.hint = "set the marks to the current values";
   mark.onPress = act.markNow;
   BackItem folders = buttonItem(kKeyFolders, BackColumn::Appearance, "MODEL FOLDERS", "MANAGE...", "");
-  folders.hint = "where the picker looks for models";
-  folders.onPress = act.manageFolders;
+  folders.hint = kNamEnabled ? "where the picker looks for models" : "NAM is disabled for now";
+  folders.enabled = kNamEnabled;   // NAM unavailable (params.h): the browser does not open; the folders stay in Common.prefs
+  if (kNamEnabled) folders.onPress = act.manageFolders;
 
   // LOOK last on the left: it has no hint, and the seventh row of the box has no room under it for one
   c.items = {wear, notes, tape, values, recall, folders, look, inference, mark, hold, release};

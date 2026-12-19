@@ -405,7 +405,7 @@ var thfmt=withNum(function(v){return Math.round(-72+v*72)+' dB';},function(v){re
 
 
 /* ============ DOGGYSTYLE layout ============ */
-var MODELNAME=lsGet('dg_model','MetalRhythm_v2.nam');
+var MODELNAME=lsGet('dg_model','No model');   /* NAM disabled for now (2026-12-19): no model loads, the strip says so */
 var G=GEO,B=G.box,K=G.knob;
 function lg(a,b){return function(v){return a*Math.pow(b/a,v);};}
 function logFmt(a,b,dec,unit){var f=lg(a,b);return withNum(function(v){return f(v).toFixed(dec)+' '+unit;},f);}
@@ -491,12 +491,13 @@ knob(K.thumpRelease[0],K.thumpRelease[1],'RELEASE',0.5,'40','800','',{def:0.5,fm
 var grT=grRow(1);
 endGrp();
 
-/* NAM: IN toggle (off by default: NAM Bypass = on), the model strip, Drive */
+/* NAM: IN toggle (off by default: NAM Bypass = on), the model strip, Drive. NAM is disabled for now (2026-12-19, kNamEnabled
+   in params.h): the box is dimmed, the IN button stays off and dimmed and takes no click, the strip opens nothing */
 box.apply(null,B.nam.concat(['NAM','bottom']));
 var gN=grp();boxTag(G.tags.nam[0],G.tags.nam[1],'NAM');
 /* model name: a fixed strip of tape written in the tape font; the name is cut by measured width (never by character count) and ends with an ellipsis */
-var nam=el('g',{style:'cursor:pointer'}),NX=G.strip.x,NY=G.strip.y,NW=G.strip.w,NH=G.strip.h;
-el('title',{},nam).textContent='Click to choose a NAM model';
+var nam=el('g',{}),NX=G.strip.x,NY=G.strip.y,NW=G.strip.w,NH=G.strip.h;
+el('title',{},nam).textContent='NAM is disabled for now';
 (function(){var R=mulberry32(SEED^0x99),pts=['0,'+rnd(R,0,2).toFixed(1)],k,q;
   for(k=1;k<=6;k++)pts.push((NW*k/6).toFixed(1)+','+rnd(R,-1,1).toFixed(1));
   for(q=0;q<=4;q++)pts.push((NW+rnd(R,-2.5,2.5)).toFixed(1)+','+(NH*q/4).toFixed(1));
@@ -512,9 +513,10 @@ function fitName(){var t=window.NAMT;if(!t)return;var fam="'"+TAPEFONT+"',cursiv
   t.setAttribute('font-family',fam);t.setAttribute('font-size',(13*k).toFixed(1));t.setAttribute('font-weight',400);
   var base=MODELNAME.replace(/\.nam$/i,''),txtv=base;t.textContent=txtv;
   if(t.getComputedTextLength()>NAMMAX){var n=base.length;while(n>1){txtv=base.slice(0,n).replace(/[\s_\-.]+$/,'')+'…';t.textContent=txtv;if(t.getComputedTextLength()<=NAMMAX)break;n--;}}
-  nam.querySelector('title').textContent=MODELNAME+' · click to choose a NAM model';}
+  nam.querySelector('title').textContent=MODELNAME+' · NAM is disabled for now';}
 knob(K.namDrive[0],K.namDrive[1],'DRIVE',0.3,'0','100','',{def:0.3,fmt:pct,r:K.namDrive[2]});
-endGrp();byp(G.btn.namIn[0],G.btn.namIn[1],gN,false);
+endGrp();reg(gN,true);
+(function(){var b=btn(G.btn.namIn[0],G.btn.namIn[1],'IN',false,function(){});b.style.cursor='default';b.style.opacity=DIM;if(b._lg){b._lg._mm=DIM;b._lg.style.opacity=DIM;}})();
 
 /* wear and screws were drawn first (layer order); the front is done */
 
@@ -579,7 +581,7 @@ row('TAPE FONT',210,'handwriting on the tape');(function(){var names=Object.keys
   arrow(x,'‹',-1);arrow(x+26+w+2,'›',1);upd();})();
 /* RECALL MARKS and the NAM model folders: preferences of the user for every project and every plugin (Common.prefs) */
 row('RECALL MARKS',282,'same for all projects');seg(200,282,['AUTO','MANUAL'],0,function(){},84);
-row('NAM MODELS',318,'folders for every project');act(200,318,120,'FOLDERS…',function(){});
+row('NAM MODELS',318,'NAM is disabled for now');act(200,318,120,'FOLDERS…',function(){},true);
 box(SC,102,462,254,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10,DIMW,'middle',700);
 row('MARK NOW',138,'marks at the current values',SC+26);act(SC+176,138,120,'MARK NOW',markNow);
 /* SIZE of the editor window (this plugin only); the preview keeps its own zoom */

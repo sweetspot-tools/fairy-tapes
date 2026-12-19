@@ -133,10 +133,12 @@ constexpr int kCommonKeys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont
 // The value of a parameter as its control shows it: NAM IN is the inverse of NAM Bypass, the Slap Ratio sits on the step
 // the DSP plays (slapRatioIndexFromNorm), the others as they are.
 double controlValueOf(ParamID id, double norm) {
-  if (id == kNamBypass) return namInFromParam(norm) ? 1.0 : 0.0;
+  if (id == kNamBypass) return namStageOn(norm) ? 1.0 : 0.0;   // lit only when the stage runs: never while NAM is unavailable
   if (id == kSlapRatio) return FairyTapes::Ui::normFromChoiceIndex(slapRatioIndexFromNorm(norm), kNumSlapRatios);
   return norm;
 }
+// A parameter the user cannot change from the panel: NAM Bypass while NAM is unavailable (kNamEnabled, params.h).
+constexpr bool lockedParam(int32_t tag) { return !kNamEnabled && tag == static_cast<int32_t>(kNamBypass); }
 double paramValueOf(ParamID id, double controlValue) {
   return id == kNamBypass ? namParamFromIn(controlValue >= 0.5) : controlValue;
 }
@@ -665,6 +667,7 @@ void Editor::createViews(CViewContainer* parent) {
     }
     case Kind::Toggle:
       control = new RackToggle(rect, this, tag, RackLed::Red, false, &skin_);
+      if (spec.id == kNamBypass && !kNamEnabled) control->setMouseEnabled(false);   // NAM unavailable (params.h)
       break;
     case Kind::LitChoice: {
       std::vector<std::string> names(spec.choices, spec.choices + spec.choiceCount);
@@ -681,7 +684,8 @@ void Editor::createViews(CViewContainer* parent) {
   // The model strip of the NAM box: a click opens the model browser.
   strip_ = new ModelStrip(toCRect(kModelStrip));
   strip_->setFont(tapeFont_);
-  strip_->onClick = [this] { openBrowser(); };
+  if constexpr (kNamEnabled) strip_->onClick = [this] { openBrowser(); };
+  else strip_->setMouseEnabled(false);   // NAM unavailable (params.h): the strip shows the status, a click opens nothing
   parent->addView(strip_);
   modelState_ = -1;   // shown at the first updateModel
   updateModel();
@@ -737,7 +741,7 @@ void Editor::buildBack(CViewContainer* host) {
   for (auto& item : content.items) {
     if (item.kind == FairyTapes::Ui::BackItemKind::Button) {
       if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
-      else if (item.key == kSetModelFolders) item.onPress = [this] { openBrowser(); };
+      else if (item.key == kSetModelFolders && kNamEnabled) item.onPress = [this] { openBrowser(); };
       continue;
     }
     const int key = item.key;
@@ -976,7 +980,7 @@ void Editor::applySideEffects(ParamID id, double norm) {
   if (recallView_ && spec && spec->kind == Kind::Knob) recallView_->setValues(static_cast<int>(id), norm, recall_.value(id));
   if (id == kBypass || id == kNamBypass) {
     if (id == kBypass) bypass_ = norm >= 0.5;
-    else namOn_ = namInFromParam(norm);
+    else namOn_ = namStageOn(norm);
     refreshDimming();
   }
 }
@@ -1062,6 +1066,11 @@ void Editor::valueChanged(CControl* control) {
   if (tag < 0 || tag >= kNumParams) return;
   const auto id = static_cast<ParamID>(tag);
   auto* ctl = getController();
+  if (lockedParam(tag)) {   // NAM IN while NAM is unavailable: nothing goes to the host, the button goes back to off
+    control->setValueNormalized(static_cast<float>(controlValueOf(id, ctl->getParamNormalized(id))));
+    control->invalid();
+    return;
+  }
   const double v = paramValueOf(id, FairyTapes::Ui::sanitizeNorm(control->getValueNormalized(), control->getDefaultValue()));
   ctl->setParamNormalized(id, v);   // the dependent flag this raises only re-applies the same value: no echo
   ctl->performEdit(id, v);
@@ -1070,12 +1079,12 @@ void Editor::valueChanged(CControl* control) {
 
 void Editor::controlBeginEdit(CControl* control) {
   const auto tag = control ? control->getTag() : -1;
-  if (tag >= 0 && tag < kNumParams) getController()->beginEdit(static_cast<ParamID>(tag));
+  if (tag >= 0 && tag < kNumParams && !lockedParam(tag)) getController()->beginEdit(static_cast<ParamID>(tag));
 }
 
 void Editor::controlEndEdit(CControl* control) {
   const auto tag = control ? control->getTag() : -1;
-  if (tag >= 0 && tag < kNumParams) getController()->endEdit(static_cast<ParamID>(tag));
+  if (tag >= 0 && tag < kNumParams && !lockedParam(tag)) getController()->endEdit(static_cast<ParamID>(tag));
 }
 
 } // namespace FairyTapes::Doggystyle::Ui

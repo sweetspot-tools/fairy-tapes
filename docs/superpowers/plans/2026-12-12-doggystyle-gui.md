@@ -235,3 +235,12 @@ Spec della suite `docs/superpowers/specs/2026-12-18-common-prefs-design.md`, pia
 - [x] `Prefs` con sola `size`; `applySetting(key, index, CommonPrefs&, Prefs&)`; `modelFolderStore()` legge `loadCommonPrefs` e salva solo le cartelle con `updateCommonPrefs`; il blocco che rileggeva il file per non perdere le cartelle è tolto; editor con `loadCommon`, `pollCommon`, `applyCommon`, `applyRecallRow` e `CommonPrefsWatcher` dal timer (`kCommonPollTicks = 33`); RECALL MARKS non passa da `editDecor`; `applyRecallOnLoad(PluginState&, RecallMode)` in processor e controller, `getState` col modo comune; `doggystyle_editor_tests` compila anche `processor.cpp` (e `chain`, `model_config`, i tre DSP, `nam_drive`); `doggystyle_render` con `recall-mode=` e `Common.prefs` mai letto né scritto.
 - [x] README, spec, preview (suggerimento di RECALL MARKS e prime due note del retro), `docs/CONTROLS.md`.
 - [ ] Prova in Reaper e Cubase (due istanze e due plugin aperti che si seguono, cartelle condivise con The Stripper, progetto salvato in MANUAL riaperto in AUTO); build Windows e macOS.
+
+### Task 11 (2026-12-19): NAM spento per ora
+
+Decisione dell'utente; spec del plugin §12, spec della suite `2026-12-18-common-prefs-design.md` §10, piano della suite Task 11.
+
+- [x] **Test prima, visti fallire:** `test_doggystyle.cpp` (`test_chain_runs_the_loaded_model_only_when_nam_is_on` legato alla costante, `test_nam_stage_follows_the_availability`), `test_layout.cpp` (IN attenuato), `test_back.cpp` (FOLDERS... disabilitato), `test_editor.cpp` (`test_nam_in_is_inert`, striscia e FOLDERS... senza clic, browser aperto dal test per le prove del browser), `test_state_module.cpp` (`test_processor_nam_stays_off`), `test_module.cpp` (`test_nam_unavailable_loads_nothing`; i tre test di caricamento legati alla costante).
+- [x] `kNamEnabled = false` e `namStageOn` in `src/params.h`; `chain.cpp`, `processor.cpp` (`loadModel`), `ui/layout.h` (`dimmedBy`), `ui/back_settings.h`, `ui/model_strip.cpp`, `ui/editor.cpp`.
+- [x] Preview (IN spento e attenuato, striscia `No model`, FOLDERS... disabilitato), `panel.png` rigenerata, README.
+

@@ -6,6 +6,8 @@
  *   - the processor tells its peer the decor after setState and on connect, and adopts the decor the controller sends;
  *   - the controller, given a state without a seed, generates one only when it has none and sends it to its peer;
  *   - the model path saved by getState is never torn while LoadModel messages change it from another thread;
+ *   - NAM unavailable (kNamEnabled false, 2026-12-19): an active processor given a state with NAM on and a model path, or
+ *     a "LoadModel" message, loads nothing and reports no model; getState keeps the saved switch and path;
  *   - a project load takes the RECALL MARKS mode from the user's Common.prefs (a scratch $XDG_CONFIG_HOME, never the
  *     user's), not from the state, and getState writes it.
  * Exits 77 (skipped) when the module has not been built.
@@ -31,6 +33,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -84,6 +87,8 @@ struct MemStream : IBStream {
 // Records the decor messages it receives (stands for the other side of the connection).
 struct Peer : IConnectionPoint {
   std::vector<Decor> got;
+  std::vector<ModelStatus> status;   // the "ModelStatus" messages, in order (written from the NAM worker too)
+  std::mutex statusMutex;
   tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
   uint32 PLUGIN_API addRef() override { return 1; }
   uint32 PLUGIN_API release() override { return 1; }
@@ -92,6 +97,11 @@ struct Peer : IConnectionPoint {
   tresult PLUGIN_API notify(IMessage* m) override {
     Decor d;
     if (decodeDecorMessage(m, d)) got.push_back(d);
+    ModelStatus st;
+    if (decodeStatusMessage(m, st)) {
+      std::lock_guard<std::mutex> lk(statusMutex);
+      status.push_back(st);
+    }
     return kResultOk;
   }
 };
@@ -375,6 +385,57 @@ void test_controller_seed(Module& m) {
 // The model path is written by LoadModel (the message thread) while a host may save the state from another thread: getState
 // always saves one of the paths that were asked for, whole. Meaningful above all under ThreadSanitizer (a build of the
 // module with -fsanitize=thread reports the race without the processor's lock); without it a torn path or a crash.
+// NAM unavailable for now (kNamEnabled, params.h): an active processor (the load waits for setActive) given a project saved
+// with NAM on and a model, or a "LoadModel" message, never starts a load (no NAM worker, every status says "no model"); the
+// project keeps what it saved (the switch and the path come back from getState, the state format is unchanged).
+void test_processor_nam_stays_off(Module& m) {
+  if constexpr (kNamEnabled) return;
+  auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
+  CHECK(comp && comp->initialize(&g_host) == kResultOk);
+  if (!comp) return;
+  IAudioProcessor* ap = nullptr;
+  comp->queryInterface(IAudioProcessor::iid, (void**)&ap);
+  CHECK(ap != nullptr);
+  Peer peer;
+  IConnectionPoint* cp = connectionOf(comp);
+  CHECK(cp && cp->connect(&peer) == kResultOk);
+  if (ap) {
+    ProcessSetup setup{kRealtime, kSample32, 256, 48000.0};
+    CHECK(ap->setupProcessing(setup) == kResultOk);
+  }
+  CHECK(comp->setActive(true) == kResultOk);
+
+  PluginState s;
+  defaultState(s);
+  s.params[kNamBypass] = 0.0;                           // saved with NAM IN lit
+  s.modelPath = "/no/such/folder/amp.nam";              // and a model (missing: a load would report Loading, then Failed)
+  std::vector<uint8_t> bytes;
+  serializeState(s, bytes);
+  MemStream in = streamOf(bytes);
+  CHECK(comp->setState(&in) == kResultOk);
+  if (IMessage* msg = newMessage()) {
+    encodeLoadMessage(msg, "/no/such/folder/other.nam");
+    CHECK(cp && cp->notify(msg) == kResultOk);
+    msg->release();
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));   // time for a worker, were there one
+  {
+    std::lock_guard<std::mutex> lk(peer.statusMutex);
+    CHECK(!peer.status.empty());
+    for (const ModelStatus& st : peer.status) CHECK(st.state == 0 && st.name.empty() && st.error.empty());
+  }
+  const PluginState back = readBack(comp);
+  CHECK(back.params[kNamBypass] == 0.0 && back.modelPath == "/no/such/folder/other.nam");
+  comp->setActive(false);
+  if (cp) {
+    cp->disconnect(&peer);
+    cp->release();
+  }
+  if (ap) ap->release();
+  comp->terminate();
+  comp->release();
+}
+
 void test_processor_model_path_vs_get_state(Module& m) {
   auto* comp = m.create<IComponent>(kProcessorUID, IComponent::iid);
   CHECK(comp && comp->initialize(&g_host) == kResultOk);
@@ -449,6 +510,7 @@ int main() {
   test_controller_seed(m);
   test_processor_recall_marks(m);
   test_processor_model_path_vs_get_state(m);
+  test_processor_nam_stays_off(m);
   m.close();
   std::error_code ec;
   std::filesystem::remove_all(g_configHome, ec);

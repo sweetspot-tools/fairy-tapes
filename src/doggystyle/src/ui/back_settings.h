@@ -17,6 +17,7 @@
  */
 #pragma once
 
+#include "params.h"
 #include "ui/credits.h"
 #include "ui/prefs.h"
 #include "ui/routing_diagram.h"
@@ -122,7 +123,8 @@ inline FairyTapes::Ui::BackContent backContent(const FairyTapes::Ui::CommonPrefs
   c.items.push_back(choiceItem(kSetRecallMode, A, "RECALL MARKS", "same for all projects", {"AUTO", "MANUAL"},
                                selectedFor(kSetRecallMode, cp, p)));
   BackItem folders = buttonItem(kSetModelFolders, A, "NAM MODELS", "FOLDERS\xE2\x80\xA6", "");
-  folders.hint = "folders for every project";
+  folders.hint = kNamEnabled ? "folders for every project" : "NAM is disabled for now";
+  folders.enabled = kNamEnabled;   // NAM unavailable (params.h): the browser does not open; the folders stay in Common.prefs
   c.items.push_back(folders);
   BackItem mark = buttonItem(kSetMarkNow, B, "MARK NOW", "MARK NOW", "");
   mark.hint = "marks at the current values";

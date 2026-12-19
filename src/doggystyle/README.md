@@ -7,9 +7,11 @@ the hits. No latency.
 - **Slap:** fast, brutal FET-style compression, up to "All" (20:1). It flattens the group and pushes the transients out.
 - **Thump:** heavy VCA-style compression with a slow attack. It lets the kick and snare hit through, then adds body and
   density with tube saturation.
-- An optional NAM stage at the end for more dirt, with the model chosen on the panel.
+- An optional NAM stage at the end for more dirt, with the model chosen on the panel. **Disabled for now:** the stage
+  stays bypassed and cannot be switched on (see "Technical notes").
 
-**Status:** DSP, editor and automated tests are done. Still to check: the editor and the plug-in in a real host, the
+**Status:** DSP, editor and automated tests are done. The NAM stage is disabled for now: always bypassed, its IN button
+and model strip ignore clicks. Still to check: the editor and the plug-in in a real host, the
 sound by ear, and the Windows, macOS and CUDA builds (the first two run in the CI on the next merge to `master`).
 
 **Common preferences:** two instances, or Doggystyle next to another Fairy Tapes plug-in, with both editors open and a WEAR, TAPE FONT or RECALL MARKS choice following from one to the other; the model folders shared with The Stripper; and a project saved in Manual reopened with Auto. Tried so far only in the unit tests and with the real module against a scratch preferences folder, not in a real host.
@@ -24,7 +26,8 @@ and two tapes.*
 - **Drum group.** Start with Blend at 50 %, raise the two Amounts, then pick the balance: towards Slap for snap and
   aggression, towards Thump for weight. Use Mix to keep some of the untouched hits.
 - **Bass and guitars together.** Raise **Detector HP** so the low end does not pump the group.
-- **Grit.** Load a NAM model on the panel and switch the NAM stage on (the IN button of the NAM box) after the mix.
+- **Grit.** Load a NAM model on the panel and switch the NAM stage on (the IN button of the NAM box) after the mix. Not
+  available for now: NAM is disabled.
 
 ## Signal flow
 
@@ -37,7 +40,7 @@ and two tapes.*
 3. **Blend.** Constant-power balance between the two branches (SLAP to THUMP).
 4. **Mix.** Dry/compressed balance: the dry signal is taken after Input.
 5. **NAM.** An optional Neural Amp Modeler stage. With the IN button off, with no model or after a load error it passes
-   the signal through unchanged.
+   the signal through unchanged. Disabled for now: the stage is always skipped.
 6. **Output.** **Output** gain (−12 to +12 dB). The OUT meter and the OUT clip LED read the final signal.
 7. **Bypass.** A switch at the very end: the output is the input, bit for bit.
 
@@ -45,7 +48,9 @@ and two tapes.*
 
 15 host parameters, listed with ranges and defaults in [docs/CONTROLS.md](docs/CONTROLS.md); you can automate them and
 see them in the host's generic parameter list too. On the panel the NAM Bypass parameter is the **IN** button of the NAM
-box, inverted: IN lit = the NAM stage is on. It starts off, so the NAM box starts dimmed.
+box, inverted: IN lit = the NAM stage is on. It starts off, so the NAM box starts dimmed. While NAM is disabled the button
+stays off and dimmed and ignores clicks, whatever the parameter says (an automation or a project saved with NAM on
+changes nothing).
 
 ## Editor
 
@@ -71,7 +76,8 @@ to the default. The **mouse wheel** turns a knob too (2 % of its travel per notc
 Ratio one face per notch. Click the value printed under a knob to type a number. Every gesture reaches the host as an
 edit, so automation and undo work.
 
-**NAM model.** Click the tape strip: the model browser opens over the panel with your model folders, lets you pick a
+**NAM model.** Disabled for now: the tape strip shows `No model` and opens nothing, and **FOLDERS...** on the back is
+disabled; the folder list stays in your preferences. When NAM is available: click the tape strip: the model browser opens over the panel with your model folders, lets you pick a
 `.nam` file and LOAD it. The strip shows the name, `Loading...` while the model loads, `No model`, or the error message
 (for example a file that is not a model); with an error or no model the NAM stage passes the signal through. If a path
 is too long to send, the strip says so and the model already loaded stays active. The folders are kept in your
@@ -106,7 +112,7 @@ purpose). When the host stops processing, the meters go back to neutral after ab
   Show (the recall marks), TAPE FONT Zeyada / Rock Salt / Homemade Apple, VALUES FONT Standard / Tape font (the values
   under the knobs, plain or handwritten), RECALL MARKS Auto / Manual (Auto: the marks are set at every project load;
   Manual: only with MARK NOW, and the marks saved with the project are kept) and **NAM MODELS: FOLDERS...** (the model
-  folders) are shared by every Fairy Tapes plug-in: a choice made in one applies to all of them, to every instance and to
+  folders; disabled for now, with NAM) are shared by every Fairy Tapes plug-in: a choice made in one applies to all of them, to every instance and to
   the ones opened later, and an editor that is already open follows within about a second.
 - **SETTINGS, Behaviour** (saved in the project): **MARK NOW** (the marks at the current values).
 - **SETTINGS, This plugin** (saved for Doggystyle only): SIZE 75 / 90 / 100 / 125 % (the editor window); the other
@@ -168,6 +174,11 @@ are skipped if it is missing. The editor embeds only in X11 windows on Linux: na
 ## Technical notes
 
 - One stereo input and one stereo output. No latency, NAM stage included: inference runs inside the block.
+- **NAM is disabled for now** (decided 2026-12-19): `kNamEnabled` in `src/params.h` is `false`. The NAM code is still
+  built, and the NAM Bypass parameter (default on) and the saved state are unchanged, so a project saved with NAM on keeps
+  that value and its model path. But the chain never runs the stage, the processor loads no model (no worker thread), the
+  IN button and the model strip ignore clicks and FOLDERS... is disabled. Turning NAM back on is that one constant, with
+  the tests gated on it.
 - The two branches are stereo linked in their detectors. Both always run, whatever the Blend.
 - After 200 ms of digital silence the colour stages are reset and the output is exactly zero.
 - Input, Output, Mix, Blend and Bypass glide over 10 ms; the other controls apply at the next block.
@@ -245,7 +256,8 @@ pack`: the bundle (with the tape fonts and their licences in `Contents/Resources
 - [ ] Move every control: automation records it and undo reverts it.
 - [ ] Meters, gain-reduction rows and clip LEDs with a real signal; a click on a clip LED clears them.
 - [ ] Pick a NAM model on the panel; reopen the project (the model comes back); a bad file shows the error and the signal
-      still passes.
+      still passes. (Once NAM is available again; for now: the IN button, the strip and FOLDERS... do nothing, and a
+      project saved with NAM on plays without it.)
 - [ ] Wear Off / Light / Heavy; write on a tape; turn the screws; flip to the back; settings that persist.
 - [ ] SIZE on the back (75 / 90 / 100 / 125 %) and HiDPI (Windows or Linux at 150 to 200 %): the window resizes and stays
       sharp. Tried so far only against a simulated host (`tests/test_editor.cpp`), including one that refuses the resize.

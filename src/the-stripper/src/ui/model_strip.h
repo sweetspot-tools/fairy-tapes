@@ -20,6 +20,7 @@ public:
   void setModel(Kind kind, std::string text);
   Kind kind() const { return kind_; }
   void setDimmed(bool dimmed);
+  bool dimmed() const { return dimmed_; }
   void setFont(TapeFontId font);   // the handwriting font chosen in the preferences
   std::function<void()> onClick;
 

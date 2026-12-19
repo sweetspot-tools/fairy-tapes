@@ -74,6 +74,14 @@ namespace {
 constexpr uint32_t kTimerMs = 30;   // Editor::kCommonPollTicks assumes it (about once a second)
 constexpr CColor kFrameBackground(0x16, 0x16, 0x17);
 
+// A parameter the user cannot change from the panel: Drive NAM while NAM is unavailable (kNamEnabled, params.h).
+constexpr bool lockedParam(ParamID id) { return !kNamEnabled && id == kDriveNamOn; }
+// What a control shows for a parameter value: the NAM switch is off while NAM is unavailable, the rest as uiValue.
+double shownValue(const ControlSpec& spec, double paramNorm) {
+  if (lockedParam(spec.id)) return 0.0;
+  return uiValue(spec.inverted, paramNorm);
+}
+
 // The text field of a typed value: Escape cancels, Enter or leaving the field confirms.
 class ValueEdit : public CTextEdit {
 public:
@@ -242,7 +250,7 @@ BackActions Editor::backActions() {
     rebuildPieces();
     applyAppearance();
   };
-  act.manageFolders = [this] { openBrowser(); };
+  if constexpr (kNamEnabled) act.manageFolders = [this] { openBrowser(); };
   act.markNow = [this] {
     ctl_->markRecallNow();
     updateRecallMarks();
@@ -368,14 +376,15 @@ void Editor::createViews(CViewContainer* parent) {
       break;
     }
     }
-    control->setDefaultValue(static_cast<float>(uiValue(spec.inverted, defaultNorm(ctl_, spec.id))));
+    control->setDefaultValue(static_cast<float>(shownValue(spec, defaultNorm(ctl_, spec.id))));
     parent->addView(control);
     controls_[spec.id] = control;
   }
 
   strip_ = new ModelStrip(toCRect(kModelStrip));
   strip_->setFont(valuesFont_);
-  strip_->onClick = [this] { openBrowser(); };
+  if constexpr (kNamEnabled) strip_->onClick = [this] { openBrowser(); };
+  else strip_->setMouseEnabled(false);   // NAM unavailable (params.h): the strip shows the status, a click opens nothing
   parent->addView(strip_);
 
   for (std::size_t i = 0; i < bars_.size(); ++i) {
@@ -652,7 +661,7 @@ void Editor::commitValue(const ControlSpec& spec, double paramNorm) {
   ctl_->endEdit(spec.id);
   seen_[spec.id] = ctl_->getParamNormalized(spec.id);
   if (NormalizedControl* control = controls_[spec.id]) {
-    control->setValueNormalized(static_cast<float>(uiValue(spec.inverted, seen_[spec.id])));
+    control->setValueNormalized(static_cast<float>(shownValue(spec, seen_[spec.id])));
     control->invalid();
   }
   showValue(spec, seen_[spec.id]);
@@ -723,7 +732,7 @@ void Editor::syncFromController(bool force) {
     seen_[id] = v;
     changed = true;
     if (control) {
-      control->setValueNormalized(static_cast<float>(uiValue(spec->inverted, v)));
+      control->setValueNormalized(static_cast<float>(shownValue(*spec, v)));
       control->invalid();
     }
     showValue(*spec, v);
@@ -750,7 +759,7 @@ void Editor::refreshModules() {
   }
   channelMode_ = isChannelMode(seen_[kStripMode]);
   if (marks_) marks_->setChannelMode(channelMode_);
-  namOn_ = seen_[kDriveNamOn] >= 0.5 || std::isnan(seen_[kDriveNamOn]);
+  namOn_ = namStageOn(std::isnan(seen_[kDriveNamOn]) ? kDefaultDriveNamOn : seen_[kDriveNamOn]);   // never while unavailable
   tapeOn_ = seen_[kDriveTapeOn] >= 0.5 || std::isnan(seen_[kDriveTapeOn]);
   if (strip_) {
     strip_->setDimmed(moduleDimmed(Module::Drive, state) || stripDimmed(namOn_));   // dims with the Drive and with the NAM switch
@@ -773,7 +782,8 @@ void Editor::refreshModules() {
     if (engineKnobDimmed(spec.id, namOn_, tapeOn_, modelState_ == 2)) dim = true;   // engine switched off, or NAM without a model
     const bool inUse = controlInUse(spec.id, channelMode_);
     if (!inUse) dim = true;
-    control->setMouseEnabled(inUse);
+    if (lockedParam(spec.id)) dim = true;   // the NAM switch while NAM is unavailable: off, dimmed, no mouse
+    control->setMouseEnabled(inUse && !lockedParam(spec.id));
     control->setDimmed(dim);
     if (silk_) silk_->setDimmed(static_cast<int>(spec.id), dim);
     const bool visible = visibleInMode(spec.id, channelMode_);
@@ -815,6 +825,11 @@ void Editor::valueChanged(CControl* control) {
   }
   const ControlSpec* spec = specOf(control);
   if (!spec) return;
+  if (lockedParam(spec->id)) {   // NAM switch while NAM is unavailable: nothing goes to the host, the switch goes back to off
+    control->setValueNormalized(static_cast<float>(shownValue(*spec, seen_[spec->id])));
+    control->invalid();
+    return;
+  }
   const double ui = FairyTapes::Ui::sanitizeNorm(control->getValueNormalized(), control->getDefaultValue());
   const double v = paramValue(spec->inverted, ui);
   ctl_->performEdit(spec->id, v);
@@ -824,11 +839,11 @@ void Editor::valueChanged(CControl* control) {
 }
 
 void Editor::controlBeginEdit(CControl* control) {
-  if (const ControlSpec* spec = specOf(control)) ctl_->beginEdit(spec->id);
+  if (const ControlSpec* spec = specOf(control); spec && !lockedParam(spec->id)) ctl_->beginEdit(spec->id);
 }
 
 void Editor::controlEndEdit(CControl* control) {
-  if (const ControlSpec* spec = specOf(control)) ctl_->endEdit(spec->id);
+  if (const ControlSpec* spec = specOf(control); spec && !lockedParam(spec->id)) ctl_->endEdit(spec->id);
 }
 
 } // namespace FairyTapes::TheStripper::Ui

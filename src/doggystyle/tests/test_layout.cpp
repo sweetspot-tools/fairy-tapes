@@ -183,7 +183,8 @@ void test_dimming_rules() {
       for (bool namOn : {false, true}) {
         bool want;
         if (c.id == kBypass) want = false;                              // never dimmed
-        else if (c.id == kNamBypass) want = bypass;                     // the IN follows the bypass only (it must stay usable)
+        else if (c.id == kNamBypass) want = bypass || !kNamEnabled;     // the IN follows the bypass only (it must stay usable),
+                                                                        // dimmed for good while NAM is unavailable (kNamEnabled)
         else if (c.module == Module::Nam) want = bypass || !namOn;      // the NAM box: IN off or bypass
         else want = bypass;                                             // everything else: the bypass
         ASSERT_TRUE(dimmedBy(c.id, bypass, namOn) == want);
@@ -191,7 +192,7 @@ void test_dimming_rules() {
       }
   // concrete cases
   ASSERT_TRUE(!dimmedBy(kNamDrive, false, true) && dimmedBy(kNamDrive, false, false) && dimmedBy(kNamDrive, true, true));
-  ASSERT_TRUE(!dimmedBy(kNamBypass, false, false));            // NAM off: the IN button itself stays lit-able
+  ASSERT_TRUE(dimmedBy(kNamBypass, false, false) == !kNamEnabled);   // NAM off: the IN button itself stays lit-able, unless unavailable
   ASSERT_TRUE(!dimmedBy(kSlapAmount, false, false));           // NAM off dims only its own box
   ASSERT_TRUE(dimmedBy(kSlapAmount, true, true) && dimmedBy(kBlend, true, true) && dimmedBy(kInput, true, false));
   ASSERT_TRUE(!dimmedBy(kBypass, true, false));
