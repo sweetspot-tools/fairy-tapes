@@ -146,8 +146,10 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of your pref
   of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and to the ones
   opened later; an editor that is already open follows the file within about a second. Only the keys you changed are
   written, and keys Hotline does not know (from a newer version) are kept.
-- `Hotline.prefs`, Hotline's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are taken
-  over into `Common.prefs` once (when that file has no value of its own for them) and are otherwise ignored.
+- `Hotline.prefs`, Hotline's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are
+  copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. They stay in
+  this file only until Hotline next rewrites it (when you change SIZE), which writes only its own keys; a downgrade to a
+  version older than the common preferences will not see the choices made since.
 
 | System | Folder |
 |---|---|
@@ -157,7 +159,8 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of your pref
 
 A missing, unreadable, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `Hotline.prefs`), or an invalid
 value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice
-still applies to the open editor). You can delete either file safely.
+still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens
+copies back the appearance choices still left in the plug-ins' own files (else the defaults are used).
 
 ## Install and build
 

@@ -196,9 +196,9 @@ Version 4: version, the 25 normalized parameters, the decor (seed, four screw an
 Two small text files (lines `key=value`) in the `FairyTapes` folder of the preferences folder: `$XDG_CONFIG_HOME` (or `~/.config`) on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows.
 
 - `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide`, `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual` (and the model folders of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and to the ones opened later; an editor that is already open follows the file within about a second. Only the keys you changed are written, and keys the plug-in does not know (from a newer version) are kept.
-- `DeepThroat.prefs`, this plug-in's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are taken over into `Common.prefs` once (when that file has no value of its own for them) and are otherwise ignored.
+- `DeepThroat.prefs`, this plug-in's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. They stay in this file only until Deep Throat next rewrites it (when you change SIZE), which writes only its own keys; a downgrade to a version older than the common preferences will not see the choices made since.
 
-Written atomically; a failed write is ignored (the choice still applies to the open editor). A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `DeepThroat.prefs`) or an invalid value gives the defaults, one setting at a time. Either file can be deleted safely.
+Written atomically; a failed write is ignored (the choice still applies to the open editor). A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `DeepThroat.prefs`) or an invalid value gives the defaults, one setting at a time. Either file can be deleted safely: without `Common.prefs`, the next editor that opens copies back the appearance choices still left in the plug-ins' own files (else the defaults are used).
 
 ### Offscreen render
 
