@@ -327,14 +327,17 @@ add_test(NAME happy_ending_ui_tests COMMAND happy_ending_ui_tests)
 # Linux only: the offscreen drawing and the grain lookup rely on the Linux VSTGUI factory (resource path); the SDK
 # factory stub and moduleHandle are only checked there.
 if(UNIX AND NOT APPLE)
-  # Editor behaviour without a window (tests/test_editor.cpp): a real Controller as host, the views built in a container by
-  # the EditorTest friend, offscreen drawing. Built like the render tool (SDK module init and factory, no plugin entry).
+  # Editor behaviour without a window (tests/test_editor.cpp): a real Controller as host (and a real Processor for its
+  # setState / getState: the RECALL MARKS mode at a project load), the views built in a container by the EditorTest friend,
+  # offscreen drawing, the common preferences (Common.prefs). Built like the render tool (SDK module init and factory, no
+  # plugin entry).
   add_executable(happy_ending_editor_tests
     tests/test_editor.cpp
     $<TARGET_OBJECTS:test_sdk_memorystream>
     $<TARGET_OBJECTS:test_sdk_moduleinit>
     $<TARGET_OBJECTS:test_sdk_pluginfactory>
     src/controller.cpp
+    src/processor.cpp
     $<TARGET_OBJECTS:happy_ending_test_engine>
     ${HAPPY_ENDING_EDITOR_SOURCES}
   )

@@ -28,10 +28,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <new>
 #include <set>
+#include <system_error>
 #include <vector>
 #include <sys/stat.h>
 #include <dlfcn.h>
@@ -471,12 +473,13 @@ void test_state_round_trip_and_session_parameters_not_stored() {
   CHECK(g.comp->setState(&s) == kResultOk);
   VecStream s2;
   CHECK(g.comp->getState(&s2) == kResultOk);
-  // the same state, with the recall marks a load sets (RECALL MARKS Auto: the values just loaded)
+  // the same state, with the recall marks a load sets (RECALL MARKS Auto, the user's mode: the scratch config folder of main()
+  // has no Common.prefs; the values just loaded)
   {
     double n[kNumParams];
     Decor d;
     CHECK(deserializeState(s.data.data(), s.data.size(), n, d));
-    applyRecallOnLoad(n, d);
+    applyRecallOnLoad(n, d, FairyTapes::Ui::RecallMode::Auto);
     std::vector<uint8_t> expected;
     serializeState(n, d, expected);
     CHECK(s2.data == expected);
@@ -564,6 +567,13 @@ int main() {
     std::printf("module not built (%s): skipped\n", HAPPY_ENDING_MODULE);
     return kSkip;
   }
+  // The module reads the user's RECALL MARKS mode at a state load: a scratch config folder, never the user's own.
+  char scratch[] = "/tmp/happy_ending_processor_level_XXXXXX";
+  if (!mkdtemp(scratch)) {
+    std::fprintf(stderr, "mkdtemp failed\n");
+    return 1;
+  }
+  setenv("XDG_CONFIG_HOME", scratch, 1);
   test_input_peaks_map_to_display_norm_and_only_display_ids_are_written();
   test_stage_display_values_are_published_at_the_display_pace();
   test_display_hold_keeps_transient_between_writes();
@@ -577,6 +587,8 @@ int main() {
   test_state_round_trip_and_session_parameters_not_stored();
   test_listen_is_off_after_set_state();
   test_no_allocation_while_processing();
+  std::error_code ec;
+  std::filesystem::remove_all(scratch, ec);
   std::printf("happy_ending_processor_level_test: %s\n", g_failed ? "FAILED" : "all passed");
   return g_failed ? 1 : 0;
 }

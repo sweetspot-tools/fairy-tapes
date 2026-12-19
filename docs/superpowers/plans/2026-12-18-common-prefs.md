@@ -202,11 +202,11 @@
 
 **Interfaces:** come il Task 4. `applyRecallOnLoad(const double* norm, Decor& d, RecallMode mode)`; l'editor ha `applyRecallMode(std::uint32_t)` (riga 1232) da ridurre alla sola riga del retro. La riga OVERSAMPLING e le altre del comportamento restano nel progetto.
 
-- [ ] **Step 1: Test che falliscono**: stessi nomi del Task 4 sui test di Happy Ending (`happy_ending_ui_tests`, `happy_ending_editor_tests`, `happy_ending_controller_tests`, `happy_ending_state_tests`).
-- [ ] **Step 2: Esegui** quei target. Atteso: falliscono.
-- [ ] **Step 3: Implementa** come il Task 4.
-- [ ] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
-- [ ] **Step 5: Documenti e commit** `feat(happy-ending): share appearance and recall marks settings across all plug-ins`.
+- [x] **Step 1: Test che falliscono**: stessi nomi del Task 4 sui test di Happy Ending (`happy_ending_ui_tests`, `happy_ending_editor_tests`, `happy_ending_controller_tests`, `happy_ending_state_tests`).
+- [x] **Step 2: Esegui** quei target. Atteso: falliscono.
+- [x] **Step 3: Implementa** come il Task 4.
+- [x] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
+- [x] **Step 5: Documenti e commit** `feat(happy-ending): share appearance and recall marks settings across all plug-ins`.
 
 ---
 

@@ -8,6 +8,7 @@
 #include "messages.h"
 #include "state.h"
 #include "state_stream.h"
+#include "fairy_ui/common_prefs.h"
 #include "ui/value_text.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "public.sdk/source/vst/vstparameters.h"
@@ -118,7 +119,9 @@ Steinberg::tresult PLUGIN_API Controller::setComponentState(Steinberg::IBStream*
   Decor stored;
   if (!deserializeState(bytes.data(), bytes.size(), norm, stored))
     return Steinberg::kResultFalse;
-  applyRecallOnLoad(norm, stored);   // RECALL MARKS Auto: the values just loaded; Manual: the saved marks (as the processor)
+  // RECALL MARKS of the user (Common.prefs, never the state's): Auto marks the values just loaded, Manual keeps the saved
+  // marks (as the processor).
+  applyRecallOnLoad(norm, stored, FairyTapes::Ui::commonRecallMode());
   const int osBefore = indexFromNorm(kOversampling, getParamNormalized(kOversampling));
   loadingState_ = true;  // one restart request after the whole load, not one per parameter
   for (int i = 0; i < static_cast<int>(kNumParams); ++i)

@@ -20,11 +20,6 @@ std::string trim(const std::string& s) {
   return s.substr(a, b - a);
 }
 
-const char* name(WearLevel v) { return v == WearLevel::Off ? "Off" : v == WearLevel::Heavy ? "Heavy" : "Light"; }
-const char* name(TapeFont v) {
-  return v == TapeFont::RockSalt ? "RockSalt" : v == TapeFont::HomemadeApple ? "HomemadeApple" : "Zeyada";
-}
-
 #if !defined(_WIN32)
 std::string env(const char* key) {
   const char* v = std::getenv(key);
@@ -44,21 +39,7 @@ Prefs parsePrefs(const std::string& text) {
     const auto eq = line.find('=');
     if (eq == std::string::npos || eq == 0) continue;
     const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
-    if (key == "wear") {
-      if (value == "Off") p.wear = WearLevel::Off;
-      else if (value == "Light") p.wear = WearLevel::Light;
-      else if (value == "Heavy") p.wear = WearLevel::Heavy;
-    } else if (key == "notes") {
-      if (value == "Show") p.notes = true;
-      else if (value == "Hide") p.notes = false;
-    } else if (key == "tapeFont") {
-      if (value == "Zeyada") p.tapeFont = TapeFont::Zeyada;
-      else if (value == "RockSalt") p.tapeFont = TapeFont::RockSalt;
-      else if (value == "HomemadeApple") p.tapeFont = TapeFont::HomemadeApple;
-    } else if (key == "valuesFont") {
-      if (value == "Tape") p.handwrittenValues = true;
-      else if (value == "Standard") p.handwrittenValues = false;
-    } else if (key == "size") {
+    if (key == "size") {   // the keys of older versions (wear, notes, tapeFont, valuesFont) are ignored
       EditorSize z = EditorSize::S100;
       if (FairyTapes::Ui::parseSizeLabel(value, z)) p.size = z;
     }
@@ -69,10 +50,6 @@ Prefs parsePrefs(const std::string& text) {
 std::string serializePrefs(const Prefs& p) {
   std::ostringstream out;
   out << "# Fairy Tapes - Happy Ending user preferences (safe to delete: defaults are used)\n";
-  out << "wear=" << name(p.wear) << "\n";
-  out << "notes=" << (p.notes ? "Show" : "Hide") << "\n";
-  out << "tapeFont=" << name(p.tapeFont) << "\n";
-  out << "valuesFont=" << (p.handwrittenValues ? "Tape" : "Standard") << "\n";
   out << "size=" << FairyTapes::Ui::sizeKey(p.size) << "\n";
   return out.str();
 }

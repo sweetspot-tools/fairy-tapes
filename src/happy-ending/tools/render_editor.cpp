@@ -14,12 +14,14 @@
 // the display parameters of the screen, so the GLUE and LIMIT histories scroll and the dots of CLIP and FINAL move; demo sets
 // FINE EQ bells, shelves and the VIBE amounts so the curves are not flat, ms puts two bells on MID and SIDE (the screen then draws
 // MID and SIDE). seed=<n> gives the instance decor that seed (default 0xC0FFEE; seed=0 renders the editor as it is before
-// the decor is ready: no wear, tape or screw); wear=, tapefont= and values= stand for the user's preferences (the tool does
-// not read the real file: the Wear preference defaults to Light, the fonts to Zeyada and handwritten values); tape=<slot>:<text>
+// the decor is ready: no wear, tape or screw); wear=, tapefont=, values=, notes= and recall-mode= stand for the user's
+// common preferences (Common.prefs): the tool never reads or writes the real file, the Wear preference defaults to Light, the
+// fonts to Zeyada and handwritten values, the notes layer to shown and RECALL MARKS to auto, and each option changes the front
+// and the matching option selected on the back; tape=<slot>:<text>
 // writes on a tape. recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns
 // INPUT GAIN, TILT, GLUE MIX and LIMIT THRESH away from them, so their blue pen marks show (use after recall).
-// recall-mode= is the RECALL MARKS setting of the instance; notes= the NOTES LAYER preference (HIDE hides the marks). The
-// tool prints the marks shown. cycles=<n> builds and removes the editor's views n times first (for leak checkers).
+// recall-mode= is the RECALL MARKS preference (it only changes the row of the back); notes= the NOTES LAYER preference (HIDE
+// hides the marks). The tool prints the marks shown. cycles=<n> builds and removes the editor's views n times first (for leak checkers).
 // Used to check the code-drawn GUI against src/happy-ending/docs/mockups/happy_ending_rack.html on a machine without a
 // host.
 #include "controller.h"
@@ -102,15 +104,20 @@ struct EditorPreview {
     WearLevel wear = WearLevel::Light;
     TapeFont tapeFont = TapeFont::Zeyada;
     bool handwritten = true;
-    int notes = -1;   // -1: the preferences file, 0 hide, 1 show
+    int notes = -1;        // -1: the default (shown), 0 hide, 1 show
+    int recallMode = -1;   // -1: the default (auto), 0 auto, 1 manual
   };
 
   static bool render(Steinberg::Vst::EditController& ctl, const std::string& dir, int scope, const Look& look) {
-    Editor ed(&ctl);   // reads the user's preferences as the plug-in does (SIZE does not change the drawing) ...
-    ed.setWearLevel(look.wear);   // ... but not Wear and the fonts: the command line stands for them
-    ed.setTapeFont(look.tapeFont);
-    ed.setValuesFont(look.handwritten);
-    if (look.notes >= 0) ed.prefs_.notes = look.notes == 1;
+    Editor ed(&ctl);   // reads SIZE as the plug-in does (it does not change the drawing); the common preferences come from
+                       // the command line (main() keeps the real Common.prefs out of reach)
+    FairyTapes::Ui::CommonPrefs common;
+    common.wear = look.wear;
+    common.tapeFont = look.tapeFont;
+    common.handwrittenValues = look.handwritten;
+    if (look.notes >= 0) common.notesShown = look.notes == 1;
+    if (look.recallMode >= 0) common.recallMarks = FairyTapes::Ui::recallModeFromIndex(look.recallMode);
+    ed.applyCommon(common);   // the front's wear, fonts and notes layer, and the options the back is built with
     auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
     ed.createSides(root);
     ed.onTimer();   // the controller's state: dimming and the FINAL tag
@@ -201,6 +208,9 @@ int main(int argc, char** argv) {
 
   bool ok = false;
   {
+    // The common preferences of the picture are the command line's, not the user's: an editor made here looks at a file that
+    // does not exist (and never migrates or writes the real one).
+    FairyTapes::Ui::setCommonPrefsPathOverride(std::filesystem::path(argv[1]) / "no-common-prefs" / "Common.prefs");
     Controller ctl;
     ctl.initialize(nullptr);
     int cycles = 0, scope = 0;
@@ -267,6 +277,8 @@ int main(int argc, char** argv) {
         on(kTilt, 12);
       } else if (!std::strncmp(a, "notes=", 6)) {
         look.notes = !std::strcmp(a + 6, "hide") ? 0 : 1;
+      } else if (!std::strncmp(a, "recall-mode=", 12)) {
+        look.recallMode = !std::strcmp(a + 12, "manual") ? 1 : 0;
       } else if (!std::strcmp(a, "ms")) {
         on(kLmMs, 1);   // MID
         on(kHmMs, 2);   // SIDE
@@ -288,10 +300,6 @@ int main(int argc, char** argv) {
           const int steps = kParams[p].steps, now = indexFromNorm(p, ctl.getParamNormalized(id));
           on(id, now >= steps / 2 ? now - (steps + 3) / 4 : now + (steps + 3) / 4);
         }
-      } else if (!std::strncmp(a, "recall-mode=", 12)) {
-        Decor d = ctl.decor();
-        d.behaviour.recallMode = !std::strcmp(a + 12, "manual") ? 1u : 0u;
-        ctl.editDecor(d);
       }
     }
     if (cycles > 0) Ui::EditorPreview::cycle(ctl, cycles);

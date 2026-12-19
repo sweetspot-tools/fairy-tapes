@@ -6,6 +6,7 @@
 #include "messages.h"
 #include "state.h"
 #include "state_stream.h"
+#include "fairy_ui/common_prefs.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include <algorithm>
@@ -222,7 +223,9 @@ Steinberg::tresult PLUGIN_API Processor::setState(Steinberg::IBStream* state) {
   if (!deserializeState(bytes.data(), bytes.size(), norm, decor))
     return Steinberg::kResultFalse;
   ensureSeed(decor);          // v1, seed 0 or a corrupt decor: a new seed, saved by the next getState
-  applyRecallOnLoad(norm, decor);   // RECALL MARKS Auto: the values just loaded (the controller does the same)
+  // RECALL MARKS of the user (Common.prefs, never the state's): Auto marks the values just loaded (the controller does the
+  // same with its copy). Never on the audio thread; Auto on any error.
+  applyRecallOnLoad(norm, decor, FairyTapes::Ui::commonRecallMode());
   for (int i = 0; i < static_cast<int>(kNumParams); ++i) param_[static_cast<std::size_t>(i)].store(norm[i]);
   listen_.store(-1);          // session parameters: always off after a load
   setActive_.store(false);
@@ -244,6 +247,8 @@ Steinberg::tresult PLUGIN_API Processor::getState(Steinberg::IBStream* state) {
     std::lock_guard<std::mutex> lk(decor_mutex_);
     decor = decor_;
   }
+  // The format keeps the mode field: it carries the user's current choice, so an older version opens the project with it.
+  decor.behaviour.recallMode = static_cast<std::uint32_t>(FairyTapes::Ui::recallModeIndex(FairyTapes::Ui::commonRecallMode()));
   std::vector<std::uint8_t> bytes;
   serializeState(norm, decor, bytes);
   Steinberg::int32 written = 0;

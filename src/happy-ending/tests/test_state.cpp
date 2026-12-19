@@ -625,30 +625,35 @@ void test_recall_marks_follow_the_table_size() {
   }
 }
 
-// A project load (processor setState, controller setComponentState): Auto marks the values just loaded, Manual keeps the
-// saved marks, an older state (Auto) gets marks at its values all the same (The Stripper's rule).
+// A project load (processor setState, controller setComponentState) with the user's RECALL MARKS mode (Common.prefs): Auto
+// marks the values just loaded, Manual keeps the saved marks, an older state gets marks at its values all the same (The
+// Stripper's rule). The mode saved in the state is replaced by the given one, whatever it says.
 void test_project_load_sets_the_marks() {
+  using FairyTapes::Ui::RecallMode;
   double in[kNumParams], out[kNumParams];
   nonDefaultNorms(in);
   Decor a = recallDecor();
-  a.behaviour.recallMode = 0;
+  a.behaviour.recallMode = 1;   // saved in MANUAL: the user's Auto decides
   std::vector<uint8_t> bytes;
   serializeState(in, a, bytes);
   Decor b;
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
-  applyRecallOnLoad(out, b);
-  ASSERT_TRUE(b.recall.valid);
+  applyRecallOnLoad(out, b, RecallMode::Auto);
+  ASSERT_TRUE(b.recall.valid && b.behaviour.recallMode == 0);
   for (int i = 0; i < kNumParams; ++i) ASSERT_TRUE(b.recall.values[static_cast<std::size_t>(i)] == out[i]);
-  a.behaviour.recallMode = 1;
+  a.behaviour.recallMode = 0;   // saved in AUTO: the user's Manual decides and keeps the saved marks
   serializeState(in, a, bytes);
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), out, b));
-  applyRecallOnLoad(out, b);
-  ASSERT_TRUE(b.recall.valid && b.recall.values[kTilt] == (kTilt + 2) / 97.0);
+  applyRecallOnLoad(out, b, RecallMode::Manual);
+  ASSERT_TRUE(b.recall.valid && b.behaviour.recallMode == 1 && b.recall.values[kTilt] == (kTilt + 2) / 97.0);
   const std::vector<uint8_t> old = v2Of(in, a);
   Decor c;
   ASSERT_TRUE(deserializeState(old.data(), old.size(), out, c));
-  applyRecallOnLoad(out, c);
+  applyRecallOnLoad(out, c, RecallMode::Auto);   // an older state has no marks: Auto marks its values all the same
   ASSERT_TRUE(c.recall.valid && c.recall.values[kTilt] == out[kTilt]);
+  ASSERT_TRUE(deserializeState(old.data(), old.size(), out, c));
+  applyRecallOnLoad(out, c, RecallMode::Manual);   // Manual keeps the saved marks: this state never had any
+  ASSERT_TRUE(!c.recall.valid && c.behaviour.recallMode == 1);
 }
 
 void test_decor_message_carries_recall_marks() {

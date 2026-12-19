@@ -862,13 +862,13 @@ row('SIZE',482,'editor size of this plugin');seg(200,482,['75 %','90 %','100 %',
 box(SC,102,602,412,'BEHAVIOUR','top',P);txt('saved with the project',SC+301,130,10,DIMW,'middle',700,P);
 /* RECALL MARKS and MARK NOW first, OVERSAMPLING third with its note under it (as the editor's back_settings.h: the note is a
    second line under the row, so the row after it would meet it) */
-row('RECALL MARKS',146,'auto: set at every load',SC+26);seg(SC+176,146,['AUTO','MANUAL'],0,84);
+row('RECALL MARKS',146,'same for all projects',SC+26);seg(SC+176,146,['AUTO','MANUAL'],0,84);
 row('MARK NOW',194,'marks at the current values',SC+26);act(SC+176,194,120,'MARK NOW',markNow);
 row('OVERSAMPLING',242,'CLIP, TUBE, FINAL, METALHEAD',SC+26);seg(SC+176,242,['OFF','2×','4×'],1,63);
 txt('linear phase; the latency is reported to the host and changes only with this setting',SC+26,292,10,DIMW,'start',700,P);
 box(24,532,1232,120,'NOTES','top',P);
-txt('Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.',50,570,12,DIMW,'start',700,P);
-txt('Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.',50,592,12,DIMW,'start',700,P);
+txt('Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.',50,570,12,DIMW,'start',700,P);
+txt('OVERSAMPLING and the marks set by MARK NOW are saved in the project, together with the parameters.',50,592,12,DIMW,'start',700,P);
 txt('The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.',50,614,12,DIMW,'start',700,P);
 txt('Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).',50,636,12,DIMW,'start',700,P);
 
