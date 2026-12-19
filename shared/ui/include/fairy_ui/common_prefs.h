@@ -16,6 +16,8 @@
  * Reading never throws. Writing (updateCommonPrefs) reads the file again right before it writes, changes only the keys
  * the caller changed, keeps the keys it does not know (a newer plug-in's) and replaces the file atomically, so two
  * plug-ins changing different keys at about the same time do not undo each other. A failed write is reported, never fatal.
+ * A crash between the write of the temporary file and the rename can leave a stale "<file>.<...>.tmp" next to the file:
+ * nothing reads it (the migration looks only at "*.prefs") and the next write uses a new name.
  * CommonPrefsWatcher follows the file for an open editor; commonPrefsCached() / commonRecallMode() give this plug-in
  * binary's view for code with no editor (a project being loaded). The statics below (the cache, its generation, the test
  * path, the temporary-name counter) exist once per plug-in binary: the modules are built with hidden visibility, so on
@@ -32,6 +34,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -262,9 +265,11 @@ inline CommonPrefs loadCommonPrefs(const std::filesystem::path& file) {
 
 /**
  * Reads the file again, applies `mutate`, and writes the file: the keys already in it plus the ones `mutate` changed;
- * lines with a key this version does not know are kept. A missing, binary or oversized file counts as empty (so the
- * write repairs it). Atomic (temporary file in the same folder, then rename); the folders are created. False when
- * nothing was written; never throws (except what `mutate` throws).
+ * lines with a key this version does not know are kept, unless keeping them would make the file larger than
+ * kMaxCommonPrefsBytes (it would then read as defaults): in that case only the known keys are written. A missing, binary
+ * or oversized file counts as empty (so the write repairs it). Atomic (temporary file in the same folder, then rename);
+ * the folders are created. False when nothing was written, including when `mutate` throws (the exception is caught and
+ * the file is left as it was). Never throws.
  */
 inline bool updateCommonPrefs(const std::filesystem::path& file, const std::function<void(CommonPrefs&)>& mutate) {
   namespace fs = std::filesystem;
@@ -288,6 +293,7 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
 
     const uint32_t emit = before.present | changed;
     std::string out = serializeCommonPrefs(after, emit);
+    std::string kept;
     const bool wroteFolders = (emit & kCkFolders) && after.modelFoldersConfigured;
     // The other lines of the old file come along unless this write already says the same thing: lines of keys this
     // version does not know, and lines of known keys with a value it cannot use (a newer plug-in's, or damaged) while
@@ -306,8 +312,10 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
       else if (key == "modelFolder")                      // usable lines are rewritten, unusable ones stay
         keep = !usableFolder(trim(line.substr(eq + 1))) || !(wroteFolders || (changed & kCkFolders));
       else if (bit) keep = !(emit & bit);
-      if (keep) out += line + "\n";
+      if (keep) kept += line + "\n";
     }
+    // A file over the read limit would read as defaults: the known keys win over the lines carried along.
+    if (out.size() + kept.size() <= kMaxCommonPrefsBytes) out += kept;
 
     std::error_code ec;
     if (fs::is_directory(file, ec)) return false;
@@ -339,26 +347,33 @@ inline bool updateCommonPrefs(const std::filesystem::path& file, const std::func
   }
 }
 
-/**
- * Migration from the per-plug-in files (spec §6.4). For every key group that is absent in `commonFile`, looks in the
- * other "*.prefs" files of the same folder (not the temporary "*.tmp" ones; at most kMaxMigrationFiles files actually read,
- * taken in the order of their names, each within kMaxCommonPrefsBytes and not binary) for a value different from the default;
- * a configured folder list, even an empty one, counts as a choice. When several files offer a group the one modified last wins
- * (a tie: the first name). The groups found are added with updateCommonPrefs, so the lines already in `commonFile` stay and
- * nothing else is written; with nothing to migrate the file is not created. The plug-in files are never touched. Returns what
- * loadCommonPrefs gives afterwards; when Common.prefs cannot be written, what it holds with the migrated choices added (they
- * are looked for again at the next call); defaults when the folder is not known. Never throws.
- */
+/// The most "*.prefs" files the migration reads (see loadCommonPrefsMigrated).
 constexpr std::size_t kMaxMigrationFiles = 32;
 
-inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFile) {
+namespace common_prefs_detail {
+
+/// One key group of the migration: its key, whether a value differs from the default (a configured folder list, even an
+/// empty one, counts as a choice), how it is copied, and the best offer found so far.
+struct MigrationGroup {
+  CommonKey key;
+  bool (*differs)(const CommonPrefs&);
+  void (*apply)(CommonPrefs& to, const CommonPrefs& from);
+  bool found = false;
+  std::filesystem::file_time_type when{};
+  CommonPrefs offered;
+};
+
+/// loadCommonPrefsMigrated, telling the caller whether migrated choices are still waiting to be written (`pending`: they
+/// were found but Common.prefs could not be written, so the result holds them and the next call should look again).
+inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFile, bool& pending) {
   namespace fs = std::filesystem;
-  using namespace common_prefs_detail;
+  pending = false;
   if (commonFile.empty() || !commonFile.has_parent_path()) return {};
   try {
     std::string text;
     readText(commonFile, text);   // empty on any problem: then every key counts as absent
-    const uint32_t missing = (kCkWear | kCkNotes | kCkTapeFont | kCkValuesFont | kCkRecall | kCkFolders) & ~parseCommonPrefsEx(text).present;
+    const CommonPrefsRead current = parseCommonPrefsEx(text);
+    const uint32_t missing = (kCkWear | kCkNotes | kCkTapeFont | kCkValuesFont | kCkRecall | kCkFolders) & ~current.present;
 
     if (missing != 0) {
       const fs::path dir = commonFile.parent_path();
@@ -372,51 +387,57 @@ inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFi
       }
       std::sort(candidates.begin(), candidates.end(), [](const fs::path& a, const fs::path& b) { return a.filename().native() < b.filename().native(); });
 
-      // Per key group: the best offer so far (strictly newer replaces; the sorted order makes a tie go to the first name).
-      struct Offer {
-        bool found = false;
-        fs::file_time_type when{};
-        CommonPrefs prefs;
+      MigrationGroup groups[] = {
+          {kCkWear, [](const CommonPrefs& p) { return p.wear != CommonPrefs{}.wear; },
+           [](CommonPrefs& to, const CommonPrefs& from) { to.wear = from.wear; }},
+          {kCkNotes, [](const CommonPrefs& p) { return p.notesShown != CommonPrefs{}.notesShown; },
+           [](CommonPrefs& to, const CommonPrefs& from) { to.notesShown = from.notesShown; }},
+          {kCkTapeFont, [](const CommonPrefs& p) { return p.tapeFont != CommonPrefs{}.tapeFont; },
+           [](CommonPrefs& to, const CommonPrefs& from) { to.tapeFont = from.tapeFont; }},
+          {kCkValuesFont, [](const CommonPrefs& p) { return p.handwrittenValues != CommonPrefs{}.handwrittenValues; },
+           [](CommonPrefs& to, const CommonPrefs& from) { to.handwrittenValues = from.handwrittenValues; }},
+          {kCkRecall, [](const CommonPrefs& p) { return p.recallMarks != CommonPrefs{}.recallMarks; },
+           [](CommonPrefs& to, const CommonPrefs& from) { to.recallMarks = from.recallMarks; }},
+          {kCkFolders, [](const CommonPrefs& p) { return p.modelFoldersConfigured; },
+           [](CommonPrefs& to, const CommonPrefs& from) {
+             to.modelFoldersConfigured = from.modelFoldersConfigured;
+             to.modelFolders = from.modelFolders;
+           }},
       };
-      constexpr CommonKey kGroups[] = {kCkWear, kCkNotes, kCkTapeFont, kCkValuesFont, kCkRecall, kCkFolders};
-      Offer offers[6];
-      const CommonPrefs defaults;
+
+      // Per key group: the best offer so far (strictly newer replaces; the sorted order makes a tie go to the first name).
       std::size_t read = 0;
       for (const fs::path& f : candidates) {
         if (read >= kMaxMigrationFiles) break;
         std::string t;
         if (!readText(f, t)) continue;
         ++read;
-        const CommonPrefs p = parseCommonPrefs(t);
-        const CommonPrefsRead r = parseCommonPrefsEx(t);
+        const CommonPrefsRead r = parseCommonPrefsEx(t);   // parsed once
         std::error_code e3;
         fs::file_time_type when = fs::last_write_time(f, e3);
         if (e3) when = fs::file_time_type::min();
-        const bool differs[6] = {p.wear != defaults.wear, p.notesShown != defaults.notesShown, p.tapeFont != defaults.tapeFont,
-                                 p.handwrittenValues != defaults.handwrittenValues, p.recallMarks != defaults.recallMarks,
-                                 p.modelFoldersConfigured};
-        for (int g = 0; g < 6; ++g) {
-          if (!(missing & kGroups[g]) || !(r.present & kGroups[g]) || !differs[g]) continue;
-          if (!offers[g].found || when > offers[g].when) offers[g] = Offer{true, when, p};
+        for (MigrationGroup& g : groups) {
+          if (!(missing & g.key) || !(r.present & g.key) || !g.differs(r.prefs)) continue;
+          if (!g.found || when > g.when) {
+            g.found = true;
+            g.when = when;
+            g.offered = r.prefs;
+          }
         }
       }
 
-      if (std::any_of(std::begin(offers), std::end(offers), [](const Offer& o) { return o.found; })) {
+      if (std::any_of(std::begin(groups), std::end(groups), [](const MigrationGroup& g) { return g.found; })) {
+        // `c` is the file as read again right before the write: a group someone else has set meanwhile (not the default
+        // any more) is left as it is.
         const auto merge = [&](CommonPrefs& c) {
-          if (offers[0].found) c.wear = offers[0].prefs.wear;
-          if (offers[1].found) c.notesShown = offers[1].prefs.notesShown;
-          if (offers[2].found) c.tapeFont = offers[2].prefs.tapeFont;
-          if (offers[3].found) c.handwrittenValues = offers[3].prefs.handwrittenValues;
-          if (offers[4].found) c.recallMarks = offers[4].prefs.recallMarks;
-          if (offers[5].found) {
-            c.modelFoldersConfigured = offers[5].prefs.modelFoldersConfigured;
-            c.modelFolders = offers[5].prefs.modelFolders;
-          }
+          for (const MigrationGroup& g : groups)
+            if (g.found && !g.differs(c)) g.apply(c, g.offered);
         };
         if (!updateCommonPrefs(commonFile, merge)) {
           // Common.prefs cannot be written (a read-only folder, say): the old choices still hold for this read.
-          CommonPrefs merged = parseCommonPrefs(text);
+          CommonPrefs merged = current.prefs;
           merge(merged);
+          pending = true;
           return merged;
         }
       }
@@ -425,6 +446,24 @@ inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFi
     // a failed migration leaves the file as it was; what is in it is read below
   }
   return loadCommonPrefs(commonFile);
+}
+
+} // namespace common_prefs_detail
+
+/**
+ * Migration from the per-plug-in files (spec §6.4). For every key group that is absent in `commonFile`, looks in the
+ * other "*.prefs" files of the same folder (not the temporary "*.tmp" ones; at most kMaxMigrationFiles files actually read,
+ * taken in the order of their names, each within kMaxCommonPrefsBytes and not binary) for a value different from the default;
+ * a configured folder list, even an empty one, counts as a choice. When several files offer a group the one modified last wins
+ * (a tie: the first name). The groups found are added with updateCommonPrefs, so the lines already in `commonFile` stay and
+ * nothing else is written; a group that another writer set to a value other than the default between the look and the
+ * write is left as that writer set it. With nothing to migrate the file is not created. The plug-in files are never
+ * touched. Returns what loadCommonPrefs gives afterwards; when Common.prefs cannot be written, what it holds with the
+ * migrated choices added (they are looked for again at the next call); defaults when the folder is not known. Never throws.
+ */
+inline CommonPrefs loadCommonPrefsMigrated(const std::filesystem::path& commonFile) {
+  bool pending = false;
+  return common_prefs_detail::loadCommonPrefsMigrated(commonFile, pending);
 }
 
 /// <preferences folder>/FairyTapes/Common.prefs, from the user's home folder, the Linux config folder ($XDG_CONFIG_HOME) and
@@ -626,9 +665,12 @@ inline CacheState& cacheState() {
 /**
  * The preferences as this plug-in binary last saw them (one cache per binary, see the top of this file), for code that has
  * no editor to poll from (a project being loaded in the processor or the controller). The mutex makes it safe from any
- * thread but the audio one: it may read the disk. The first call for a file, and the first one after the test path changes, reads it with loadCommonPrefsMigrated; the following ones
- * look at the file again (a stat) at most once a second and read it only when it changed, and a write made here through
- * updateCommonPrefs is seen at once. On any error: the defaults. Never throws.
+ * thread but the audio one: it may read the disk. The first call for a file, and the first one after the test path
+ * changes to another file, reads it with loadCommonPrefsMigrated; the following ones look at the file again (a stat) at
+ * most once a second and read it only when it changed, and a write made here through updateCommonPrefs is seen at once.
+ * When the migration found old choices but could not write them, they are kept and every later read of the file (a
+ * missing file is read at each look) migrates again, until a write succeeds or nothing is left to migrate. On any error:
+ * the defaults. Never throws.
  */
 inline CommonPrefs commonPrefsCached() noexcept {
   using namespace common_prefs_detail;
@@ -642,19 +684,26 @@ inline CommonPrefs commonPrefsCached() noexcept {
 
     const std::filesystem::path path = commonPrefsPath();
     const FileStamp stamp = readStamp(path);   // before the read: a change during it is seen at the next look
+    // The plug-in files are looked at until the migration is settled for this path: done, or nothing to migrate. While
+    // the migrated choices cannot be written (pending), each look at a changed or missing file migrates again.
+    const auto read = [&]() {
+      if (path == c.migratedFor) return loadCommonPrefs(path);
+      bool pending = false;
+      CommonPrefs v = loadCommonPrefsMigrated(path, pending);
+      if (!pending) c.migratedFor = path;
+      return v;
+    };
     if (current && path == c.path) {
       c.checked = steadyNow;
       if (contentMayHaveChanged(true, c.stamp, stamp, std::filesystem::file_time_type::clock::now())) {
-        c.value = loadCommonPrefs(path);
+        c.value = read();
         c.stamp = stamp;
       }
       return c.value;
     }
 
     c.loaded = false;   // stays false when the read below fails: the next call tries again
-    const bool migrate = path != c.migratedFor;
-    c.value = migrate ? loadCommonPrefsMigrated(path) : loadCommonPrefs(path);
-    if (migrate) c.migratedFor = path;
+    c.value = read();
     c.path = path;
     c.stamp = stamp;
     c.generation = generation;

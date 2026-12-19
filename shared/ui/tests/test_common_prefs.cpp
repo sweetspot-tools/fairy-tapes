@@ -12,6 +12,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 using namespace FairyTapes::Ui;
 namespace fs = std::filesystem;
@@ -113,7 +114,7 @@ void test_load_problems_give_defaults() {
   CHECK(loadCommonPrefs(fs::path{}) == CommonPrefs{});
   fs::create_directories(s / "isdir.prefs");
   CHECK(loadCommonPrefs(s / "isdir.prefs") == CommonPrefs{});
-  write(s / "binary.prefs", std::string("wear=Off\n\0\0\0binary", 18));
+  write(s / "binary.prefs", "wear=Off\n" + std::string(3, '\0') + "binary");
   CHECK(loadCommonPrefs(s / "binary.prefs") == CommonPrefs{});
   write(s / "big.prefs", std::string(kMaxCommonPrefsBytes + 1, 'x'));
   CHECK(loadCommonPrefs(s / "big.prefs") == CommonPrefs{});
@@ -202,7 +203,7 @@ void test_hostile_folder_entries_never_reach_the_file() {
   const std::string tooLong = "/" + std::string(kMaxFolderBytes, 'x');   // kMaxFolderBytes + 1 bytes
   const std::vector<std::string> hostile = {"/ok",
                                             "/bad\nwear=Heavy",
-                                            std::string("/n\0b", 4),
+                                            std::string("/n") + '\0' + "b",
                                             "/cr\rwear=Heavy",
                                             "",
                                             tooLong,
@@ -244,7 +245,7 @@ void test_hostile_folder_entries_never_reach_the_file() {
   Scratch t;
   CHECK(updateCommonPrefs(t / "Common.prefs", [&](CommonPrefs& x) {
     x.modelFoldersConfigured = true;
-    x.modelFolders = {"/bad\nwear=Heavy", "", std::string("\0", 1)};
+    x.modelFolders = {"/bad\nwear=Heavy", "", std::string(1, '\0')};
   }));
   const std::string only = read(t / "Common.prefs");
   CHECK(!contains(only, "wear=") && !contains(only, "modelFolder="));
@@ -359,7 +360,13 @@ void test_update_rereads_before_writing() {
   const CommonPrefs stale = loadCommonPrefs(f);   // the first "plug-in" read it, then looked away
   CHECK(stale.wear == WearLevel::Heavy);
   CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.wear = WearLevel::Off; }));      // the second plug-in
-  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.notesShown = false; }));         // the first, another key
+  // The first plug-in changes another key: mutate must see the file as it is now, not the stale copy.
+  WearLevel seen = WearLevel::Heavy;
+  CHECK(updateCommonPrefs(f, [&](CommonPrefs& p) {
+    seen = p.wear;
+    p.notesShown = false;
+  }));
+  CHECK(seen == WearLevel::Off);
   const CommonPrefs p = loadCommonPrefs(f);
   CHECK(p.wear == WearLevel::Off);
   CHECK(!p.notesShown);
@@ -417,7 +424,7 @@ void test_update_keeps_unusable_known_lines() {
 void test_update_repairs_a_corrupt_file() {
   Scratch s;
   const fs::path f = s / "Common.prefs";
-  write(f, std::string("wear=Off\n\0\0binary\xff\xfe", 20));
+  write(f, "wear=Off\n" + std::string(2, '\0') + "binary\xff\xfe");
   CHECK(loadCommonPrefs(f) == CommonPrefs{});
   CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.wear = WearLevel::Heavy; }));
   CHECK(loadCommonPrefs(f).wear == WearLevel::Heavy);
@@ -601,7 +608,7 @@ void test_migrate_ignores_tmp_and_garbage() {
   write(s / "X.prefs.tmp", "wear=Heavy\n");
   write(s / "X.prefs.123.456.tmp", "wear=Heavy\n");
   write(s / "notes.txt", "wear=Heavy\n");
-  write(s / "Bin.prefs", std::string("wear=Heavy\n\0\0binary", 19));
+  write(s / "Bin.prefs", "wear=Heavy\n" + std::string(2, '\0') + "binary");
   write(s / "Big.prefs", "wear=Heavy\n" + std::string(kMaxCommonPrefsBytes, '#'));
   fs::create_directories(s / "Dir.prefs");
   const fs::path common = s / "Common.prefs";
@@ -610,7 +617,7 @@ void test_migrate_ignores_tmp_and_garbage() {
 
   // At most 32 files are read; the ones that cannot be read do not count.
   Scratch t;
-  for (int i = 0; i < 5; ++i) write(t.dir / ("a" + std::to_string(i) + ".prefs"), std::string("wear=Heavy\n\0", 12));   // binary
+  for (int i = 0; i < 5; ++i) write(t.dir / ("a" + std::to_string(i) + ".prefs"), "wear=Heavy\n" + std::string(1, '\0'));   // binary
   for (int i = 0; i < 31; ++i) {
     char name[32];
     std::snprintf(name, sizeof name, "f%02d.prefs", i);
@@ -744,7 +751,7 @@ void test_watcher_file_removed_and_back() {
 void test_watcher_corrupt_file() {
   Scratch s;
   const fs::path f = s / "Common.prefs";
-  write(f, std::string("wear=Heavy\n\0\0binary", 19));
+  write(f, "wear=Heavy\n" + std::string(2, '\0') + "binary");
   CommonPrefsWatcher w(f);
   bool threw = false;
   bool changed = true;
@@ -833,7 +840,7 @@ void test_cache_never_throws() {
   };
   fs::create_directories(s / "folder.prefs");
   probe(s / "folder.prefs");           // a folder where the file should be
-  write(s / "Binary.prefs", std::string("recallMarks=Manual\n\0\0binary", 26));
+  write(s / "Binary.prefs", "recallMarks=Manual\n" + std::string(2, '\0') + "binary");
   probe(s / "Binary.prefs");
   write(s / "Big.prefs", "recallMarks=Manual\n" + std::string(kMaxCommonPrefsBytes, '#'));
   probe(s / "Big.prefs");
@@ -880,13 +887,20 @@ void test_cache_threads() {
   setCommonPrefsPathOverride(f);
   std::atomic<bool> stop{false};
   std::atomic<int> bad{0};
+  std::atomic<long> reads{0};
+  // Only recallMarks is ever written: every value a reader sees is the defaults, or the defaults with Manual marks.
+  CommonPrefs manual;
+  manual.recallMarks = RecallMode::Manual;
+  const CommonPrefs legal[] = {CommonPrefs{}, manual};
   std::vector<std::thread> readers;
   for (int i = 0; i < 4; ++i)
     readers.emplace_back([&] {
       while (!stop) {
         const CommonPrefs p = commonPrefsCached();
-        if (p.recallMarks != RecallMode::Auto && p.recallMarks != RecallMode::Manual) ++bad;
-        (void)commonRecallMode();
+        if (!(p == legal[0]) && !(p == legal[1])) ++bad;
+        const RecallMode m = commonRecallMode();
+        if (m != RecallMode::Auto && m != RecallMode::Manual) ++bad;
+        ++reads;
       }
     });
   for (int i = 0; i < 100; ++i)
@@ -895,8 +909,127 @@ void test_cache_threads() {
   stop = true;
   for (auto& t : readers) t.join();
   CHECK(bad == 0);
+  CHECK(reads > 0);
   CHECK(commonRecallMode() == RecallMode::Manual);
   setCommonPrefsPathOverride({});
+}
+
+// The cache looks at the file at most once per cacheRecheckMillis (1000 ms), and an old file whose date and size did not
+// change is not read again even when it is looked at.
+void test_cache_throttles_and_skips_an_unchanged_old_file() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  write(f, "recallMarks=Auto\n");
+  setAge(f, 60);
+  CHECK(common_prefs_detail::cacheRecheckMillis() == 1000);
+  setCommonPrefsPathOverride(f);
+  CHECK(commonRecallMode() == RecallMode::Auto);
+  write(f, "recallMarks=Manual\n");   // another size, written behind the cache's back
+  setAge(f, 30);
+  CHECK(commonRecallMode() == RecallMode::Auto);   // within the second: not even looked at
+  common_prefs_detail::cacheRecheckMillis() = 0;
+  CHECK(commonRecallMode() == RecallMode::Manual);   // looked at: the size changed
+  std::error_code ec;
+  const auto old = fs::last_write_time(f, ec);
+  write(f, "recallMarks=Auto\n\n\n");   // same size as "recallMarks=Manual\n", and the same old date
+  fs::last_write_time(f, old, ec);
+  CHECK(!ec && fs::file_size(f) == std::string("recallMarks=Manual\n").size());
+  CHECK(commonRecallMode() == RecallMode::Manual);   // looked at, but date and size say unchanged: not read
+  setAge(f, 10);
+  CHECK(commonRecallMode() == RecallMode::Auto);     // the date moved: read
+  common_prefs_detail::cacheRecheckMillis() = 1000;
+  setCommonPrefsPathOverride({});
+}
+
+// When the migration cannot write Common.prefs, the cache keeps the migrated choices at every later look (it migrates
+// again instead of reading the missing file as defaults), and writes them once the write can succeed.
+void test_cache_keeps_migrating_while_the_write_fails() {
+  Scratch s;
+  write(s / "Old.prefs", "wear=Heavy\nsize=90\n");
+  const fs::path common = s / "Common.prefs";
+  fs::create_directories(common / "blocker");   // a folder where the file should be: every write fails
+  setCommonPrefsPathOverride(common);
+  common_prefs_detail::cacheRecheckMillis() = 0;
+  CHECK(commonPrefsCached().wear == WearLevel::Heavy);
+  CHECK(commonPrefsCached().wear == WearLevel::Heavy);
+  CHECK(commonPrefsCached().wear == WearLevel::Heavy);
+  std::error_code ec;
+  fs::remove_all(common, ec);                     // the obstacle is gone: the next look writes the file
+  CHECK(commonPrefsCached().wear == WearLevel::Heavy);
+  CHECK(fs::is_regular_file(common) && contains(read(common), "wear=Heavy"));
+  // Settled: a plug-in file edited afterwards is not migrated again.
+  write(s / "Old.prefs", "wear=Heavy\ntapeFont=RockSalt\n");
+  CHECK(updateCommonPrefs(common, [](CommonPrefs& p) { p.notesShown = false; }));
+  CHECK(commonPrefsCached().tapeFont == TapeFontId::Zeyada);
+  common_prefs_detail::cacheRecheckMillis() = 1000;
+  setCommonPrefsPathOverride({});
+}
+
+// A file full of lines this version does not know, plus the largest folder list: carrying the foreign lines along would
+// push the file past the read limit (and it would read as defaults), so they are dropped and the known keys are written.
+void test_update_never_writes_past_the_limit() {
+  Scratch s;
+  const fs::path f = s / "Common.prefs";
+  std::string text = "wear=Heavy\n";
+  for (int i = 0; text.size() < kMaxCommonPrefsBytes - 64; ++i) text += "futureKey" + std::to_string(i) + "=" + std::string(40, 'v') + "\n";
+  write(f, text);
+  CHECK(fs::file_size(f) <= kMaxCommonPrefsBytes);
+  CHECK(loadCommonPrefs(f).wear == WearLevel::Heavy);
+  std::vector<std::string> folders;
+  for (std::size_t i = 0; i < kMaxModelFolders; ++i) {
+    std::string d = "/" + std::to_string(1000 + i) + "_";
+    d.resize(kMaxFolderBytes, 'x');
+    folders.push_back(d);
+  }
+  CHECK(updateCommonPrefs(f, [&](CommonPrefs& p) {
+    p.modelFoldersConfigured = true;
+    p.modelFolders = folders;
+  }));
+  CHECK(fs::file_size(f) <= kMaxCommonPrefsBytes);
+  const CommonPrefs r = loadCommonPrefs(f);
+  CHECK(r.wear == WearLevel::Heavy);   // the known key stays
+  CHECK(r.modelFoldersConfigured && r.modelFolders == folders);
+  CHECK(!contains(read(f), "futureKey"));
+  // A small write keeps the foreign lines as before.
+  write(f, "futureKey=7\n");
+  CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.wear = WearLevel::Off; }));
+  CHECK(contains(read(f), "futureKey=7"));
+}
+
+// A binary (damaged) Common.prefs counts as empty for the migration: the old choices are migrated into a repaired file.
+void test_migrate_repairs_a_binary_common_file() {
+  Scratch s;
+  const fs::path common = s / "Common.prefs";
+  write(common, "recallMarks=Manual\n" + std::string(2, '\0') + "binary");
+  write(s / "Old.prefs", "wear=Heavy\n");
+  const CommonPrefs r = loadCommonPrefsMigrated(common);
+  CHECK(r.wear == WearLevel::Heavy);
+  CHECK(r.recallMarks == RecallMode::Auto);   // nothing of the damaged file is read
+  const std::string text = read(common);
+  CHECK(text.find('\0') == std::string::npos && contains(text, "wear=Heavy"));
+  CHECK(loadCommonPrefs(common) == r);
+}
+
+// "modelFolder=" lines without "modelFolders=set": they are read as a list that is not configured, a plug-in file with only
+// such lines offers nothing to the migration, and in Common.prefs they count as the folder key being present.
+void test_folder_lines_without_set() {
+  const CommonPrefsRead r = parseCommonPrefsEx("modelFolder=/x\nmodelFolder=/y\n");
+  CHECK(!r.prefs.modelFoldersConfigured);
+  CHECK((r.prefs.modelFolders == std::vector<std::string>{"/x", "/y"}));
+  CHECK(r.present == kCkFolders);
+
+  Scratch s;
+  write(s / "Old.prefs", "modelFolder=/x\n");
+  CHECK(loadCommonPrefsMigrated(s / "Common.prefs") == CommonPrefs{});
+  CHECK(!fs::exists(s / "Common.prefs"));
+
+  Scratch t;
+  write(t / "Common.prefs", "modelFolder=/x\n");
+  write(t / "Old.prefs", "modelFolders=set\nmodelFolder=/old\n");
+  const CommonPrefs m = loadCommonPrefsMigrated(t / "Common.prefs");
+  CHECK(!m.modelFoldersConfigured);
+  CHECK((m.modelFolders == std::vector<std::string>{"/x"}));
+  CHECK(read(t / "Common.prefs") == "modelFolder=/x\n");   // not migrated, not rewritten
 }
 } // namespace
 
@@ -977,6 +1110,11 @@ int main() {
   test_cache_never_throws();
   test_cache_migrates_once();
   test_cache_threads();
+  test_cache_throttles_and_skips_an_unchanged_old_file();
+  test_cache_keeps_migrating_while_the_write_fails();
+  test_update_never_writes_past_the_limit();
+  test_migrate_repairs_a_binary_common_file();
+  test_folder_lines_without_set();
   if (g_failed) { std::fprintf(stderr, "%d check(s) failed\n", g_failed); return 1; }
   std::puts("fairy_ui_common_prefs_tests: ok");
   return 0;
