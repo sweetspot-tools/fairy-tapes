@@ -6,17 +6,18 @@
 //                      [notes=hide|show]
 // The seed and the tape texts go through the controller's decor (as a stored state would): text= writes on every tape
 // slot, textN= on slot N-1 (only the slots the seed and Wear show are drawn; the tool prints them). The wear level goes
-// through Editor::setWearLevel and the font through Editor::setTapeFont; without wear= / font= they come from the user
-// preferences file, as when the editor opens. screwN= stores the user's rotation of screw N-1 (added to its seeded angle)
-// in the decor; the tool prints each screw's look and shown angle. values= goes through Editor::setHandwrittenValues;
+// through Editor::setWearLevel and the font through Editor::setTapeFont; without wear= / font= they come from the user's
+// common preferences file (Common.prefs), as when the editor opens. screwN= stores the user's rotation of screw N-1
+// (added to its seeded angle) in the decor; the tool prints each screw's look and shown angle. values= goes through Editor::setHandwrittenValues;
 // window= and peaks= are the behaviour settings of the instance (stored in the decor, as the back panel does).
 // back draws the back of the panel (tab= SETTINGS, ROUTING or CREDITS) instead of the front; flip=<p> draws the turn from the
 // front to the back at progress p. cycles=<n> builds and removes the editor's views n times first (for leak checkers).
 // size= picks the SIZE of the window (else the preferences file decides, as when the editor is made): the PNG is drawn
 // through the editor's frame zoom (1000 x 470 times SIZE), as the window shows it.
 // recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns FEEDBACK, TONE,
-// THRESHOLD and MIX away from them, so their blue pen marks show (use after recall). recall-mode= is the RECALL MARKS
-// setting of the instance; notes= the NOTES LAYER preference (HIDE hides the marks). The tool prints the marks shown.
+// THRESHOLD and MIX away from them, so their blue pen marks show (use after recall). recall-mode= and notes= are the
+// RECALL MARKS and NOTES LAYER common preferences (HIDE hides the marks; the file is not written). The tool prints the
+// marks shown.
 // Used to check the look of the code-drawn GUI against docs/mockups/pillow_rack.html on a machine without a host.
 #include "controller.h"
 #include "ui/back_settings.h"
@@ -71,6 +72,7 @@ struct EditorPreview {
     int cycles = 0;
     int size = -1;   // -1: from the preferences, else EditorSize
     int notes = -1;  // -1: from the preferences, 0 = hide, 1 = show
+    int recallMode = -1;   // -1: from the preferences, 0 = auto, 1 = manual
   };
 
   static VSTGUI::SharedPointer<VSTGUI::CBitmap> snap(VSTGUI::CView* v) {
@@ -103,18 +105,16 @@ struct EditorPreview {
 
   static bool render(Steinberg::Vst::EditController& ctl, const char* path, const Options& opt) {
     Editor ed(&ctl);
-    Prefs prefs = loadPrefs(prefsPath());   // what open() does
-    if (opt.customWear) prefs.wear = opt.wear;   // as if chosen on the back (the file is not written)
-    if (opt.customFont)
-      prefs.tapeFont = opt.font == FairyTapes::Ui::TapeFontId::RockSalt        ? TapeFont::RockSalt
-                       : opt.font == FairyTapes::Ui::TapeFontId::HomemadeApple ? TapeFont::HomemadeApple
-                                                                               : TapeFont::Zeyada;
-    if (opt.values >= 0) prefs.handwrittenValues = opt.values == 1;
-    if (opt.notes >= 0) prefs.notes = opt.notes == 1;
-    ed.wearLevel_ = prefs.wear;
-    ed.tapeFont_ = tapeFontIdOf(prefs.tapeFont);
-    ed.prefs_ = prefs;
-    ed.handwrittenValues_ = prefs.handwrittenValues;
+    FairyTapes::Ui::CommonPrefs common = ed.common_;   // what the editor read from Common.prefs, as open() does
+    if (opt.customWear) common.wear = opt.wear;   // as if chosen on the back (the file is not written)
+    if (opt.customFont) common.tapeFont = opt.font;
+    if (opt.values >= 0) common.handwrittenValues = opt.values == 1;
+    if (opt.notes >= 0) common.notesShown = opt.notes == 1;
+    if (opt.recallMode >= 0) common.recallMarks = FairyTapes::Ui::recallModeFromIndex(opt.recallMode);
+    ed.wearLevel_ = common.wear;
+    ed.tapeFont_ = common.tapeFont;
+    ed.common_ = common;
+    ed.handwrittenValues_ = common.handwrittenValues;
     ed.refreshDecor();
     auto root = VSTGUI::makeOwned<VSTGUI::CViewContainer>(VSTGUI::CRect(0, 0, Editor::kWidth, Editor::kHeight));
     ed.createViews(root);
@@ -280,9 +280,7 @@ int main(int argc, char** argv) {
         ctl.setParamNormalized(id, v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v);
       }
     } else if (!std::strncmp(argv[i], "recall-mode=", 12)) {
-      Decor d = ctl.decor();
-      d.behaviour.recallMode = !std::strcmp(argv[i] + 12, "manual") ? 1u : 0u;
-      ctl.editDecor(d);
+      opt.recallMode = !std::strcmp(argv[i] + 12, "manual") ? 1 : 0;
     } else if (!std::strncmp(argv[i], "notes=", 6)) {
       opt.notes = !std::strcmp(argv[i] + 6, "hide") ? 0 : 1;
     } else if (!std::strncmp(argv[i], "seed=", 5)) {

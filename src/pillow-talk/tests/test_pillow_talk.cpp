@@ -9,6 +9,7 @@
 #include "engine.h"
 #include "state.h"
 #include "messages.h"
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/knob_math.h"
 #include "ui/editor_size.h"
 #include "ui/history.h"
@@ -22,6 +23,8 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <new>
 #include <vector>
 
@@ -404,7 +407,7 @@ PluginState sampleState() {
   const float angles[kNumScrews] = {0.f, 45.5f, 180.f, 359.f};
   for (int i = 0; i < kNumScrews; ++i) s.decor.screwAngles[i] = angles[i];
   s.decor.tapeTexts = {"VOX DUB", "", "take 3"};
-  s.decor.behaviour.recallMode = 1;   // Manual: the saved marks are kept at a load
+  s.decor.behaviour.recallMode = 1;   // saved in MANUAL (still in the format; a load takes the mode from Common.prefs)
   s.decor.recall.valid = true;
   for (int i = 0; i < (int)kNumParams; ++i) s.decor.recall.values[(size_t)i] = (i + 2) / 23.0;
   return s;
@@ -782,28 +785,73 @@ void test_recall_marks_are_sanitised() {
   ASSERT_TRUE(!deserializeState(bad.data(), bad.size(), c));
 }
 
-// A project load (processor setState, controller setComponentState): Auto marks the values just loaded, Manual keeps the
-// saved marks, an older state in Auto gets marks at its values all the same (The Stripper's rule).
+// A scratch folder for the common preferences file (never the user's).
+std::filesystem::path scratchDir() {
+  static std::filesystem::path dir;
+  if (dir.empty()) {
+    std::error_code ec;
+    dir = std::filesystem::temp_directory_path(ec) / ("pillow_talk_tests_" + std::to_string(std::rand()));
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+  }
+  return dir;
+}
+// commonPrefsPath() made to give a scratch Common.prefs holding `text`.
+std::filesystem::path useCommon(const std::string& text) {
+  const auto file = scratchDir() / "FairyTapes" / "Common.prefs";
+  std::filesystem::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+  FairyTapes::Ui::setCommonPrefsPathOverride(file);   // also tells the cache
+  return file;
+}
+
+// A project load (processor setState, controller setComponentState): the RECALL MARKS mode of the common preferences
+// (Common.prefs, a user choice for every project) decides, the mode saved in the state is replaced by it. Auto marks the
+// values just loaded, Manual keeps the saved marks, an older state in Auto gets marks at its values all the same (The
+// Stripper's rule).
 void test_project_load_sets_the_marks() {
-  PluginState a = sampleState();
-  a.decor.behaviour.recallMode = 0;
+  using FairyTapes::Ui::RecallMode;
+  PluginState a = sampleState();   // saved in MANUAL
   std::vector<uint8_t> bytes;
   serializeState(a, bytes);
   PluginState b;
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), b));
-  applyRecallOnLoad(b);
-  ASSERT_TRUE(b.decor.recall.valid);
+  applyRecallOnLoad(b, RecallMode::Auto);
+  ASSERT_TRUE(b.decor.recall.valid && b.decor.behaviour.recallMode == 0);
   for (int i = 0; i < (int)kNumParams; ++i) ASSERT_TRUE(b.decor.recall.values[(size_t)i] == b.params[i]);
-  a.decor.behaviour.recallMode = 1;
+  a.decor.behaviour.recallMode = 0;   // saved in AUTO, the user's choice is MANUAL
   serializeState(a, bytes);
+  useCommon("recallMarks=Manual\n");
   ASSERT_TRUE(deserializeState(bytes.data(), bytes.size(), b));
-  applyRecallOnLoad(b);
-  ASSERT_TRUE(b.decor.recall.valid && b.decor.recall.values[kMix] == (kMix + 2) / 23.0);
+  applyRecallOnLoad(b, FairyTapes::Ui::commonRecallMode());
+  ASSERT_TRUE(b.decor.recall.valid && b.decor.recall.values[kMix] == (kMix + 2) / 23.0 && b.decor.behaviour.recallMode == 1);
   const std::vector<uint8_t> old = v3Bytes(a);
   PluginState c;
   ASSERT_TRUE(deserializeState(old.data(), old.size(), c));
-  applyRecallOnLoad(c);
+  applyRecallOnLoad(c, RecallMode::Auto);
   ASSERT_TRUE(c.decor.recall.valid && c.decor.recall.values[kMix] == c.params[kMix]);
+  FairyTapes::Ui::setCommonPrefsPathOverride({});
+}
+
+// A Common.prefs that cannot be read (a folder in its place, binary content) gives Auto at a project load, never an
+// exception.
+void test_unreadable_common_means_auto() {
+  using FairyTapes::Ui::RecallMode;
+  const auto file = useCommon("recallMarks=Manual\n");
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == RecallMode::Manual);
+  std::filesystem::remove(file);
+  std::filesystem::create_directories(file);   // a folder where the file should be
+  FairyTapes::Ui::setCommonPrefsPathOverride(file);
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == RecallMode::Auto);
+  std::filesystem::remove(file);
+  useCommon(std::string("recallMarks=Manual\n\0\0binary", 27));
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == RecallMode::Auto);
+  PluginState s = sampleState();   // saved in MANUAL with marks
+  applyRecallOnLoad(s, FairyTapes::Ui::commonRecallMode());
+  ASSERT_TRUE(s.decor.behaviour.recallMode == 0 && s.decor.recall.values[kMix] == s.params[kMix]);
+  FairyTapes::Ui::setCommonPrefsPathOverride({});
+  std::error_code ec;
+  std::filesystem::remove_all(scratchDir(), ec);
 }
 
 void test_decor_message_carries_recall_marks() {
@@ -1735,6 +1783,7 @@ int main() {
   RUN_TEST(test_older_states_load_without_marks);
   RUN_TEST(test_recall_marks_are_sanitised);
   RUN_TEST(test_project_load_sets_the_marks);
+  RUN_TEST(test_unreadable_common_means_auto);
   RUN_TEST(test_decor_message_carries_recall_marks);
   RUN_TEST(test_tempo_for_block_uses_the_fallback);
   RUN_TEST(test_history_resized_keeps_the_newest);

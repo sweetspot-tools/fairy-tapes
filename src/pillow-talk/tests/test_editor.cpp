@@ -6,11 +6,16 @@
  * friend of Editor) builds both sides of the panel in a container instead of a frame. The preferences live in a scratch
  * $XDG_CONFIG_HOME, never the user's. Model: Deep Throat's tests/test_editor.cpp.
  * Also the recall marks (shared fairy_ui/recall_marks.h, mandatory for every plug-in since 2026-12-04): the pen marks on
- * the knobs, MARK NOW and RECALL MARKS on the back, NOTES LAYER, Alt/Ctrl + double click, the load rule of the controller;
- * and that the SETTINGS labels and hints fit the label column (measured with the back's font).
+ * the knobs, MARK NOW and RECALL MARKS on the back, NOTES LAYER, Alt/Ctrl + double click, the load rule of the controller
+ * and of the processor; and that the SETTINGS labels and hints fit the label column (measured with the back's font).
+ * Also the preferences common to the suite (fairy_ui/common_prefs.h, Common.prefs in the same scratch folder): the back's
+ * appearance rows and RECALL MARKS write that file and not PillowTalk.prefs, an editor opens with it and follows it while
+ * it is open (EditorTest::pollCommon stands for the timer), a deleted file means the defaults, an unknown folder still
+ * applies the choice to the editor, and a project load takes the RECALL MARKS mode from it (processor and controller).
  */
 #include "controller.h"
 #include "params.h"
+#include "processor.h"
 #include "ui/back_layout.h"
 #include "ui/back_settings.h"
 #include "ui/editor.h"
@@ -19,6 +24,7 @@
 
 #include "fairy_ui/back_view.h"
 #include "fairy_ui/back_widgets.h"
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/flip_view.h"
 #include "fairy_ui/knob_math.h"
 #include "fairy_ui/rack_controls.h"
@@ -75,6 +81,11 @@ struct EditorTest {
   }
   static FairyTapes::Ui::BackView* back(const Editor& ed) { return ed.back_; }
   static const Prefs& prefs(const Editor& ed) { return ed.prefs_; }
+  static const FairyTapes::Ui::CommonPrefs& common(const Editor& ed) { return ed.common_; }
+  // What the timer does about once a second: the common preferences file again, what changed applied.
+  static void pollCommon(Editor& ed) { ed.pollCommon(); }
+  // A choice on the back, as its row reports it (also for the TAPE FONT stepper).
+  static void changeSetting(Editor& ed, int key, int index) { ed.changeSetting(key, index); }
   static void tick(Editor& ed) { ed.onTimer(); }
   static void loadAppearance(Editor& ed, const std::filesystem::path& file) { ed.loadAppearance(file); }
   // What open() does with the preferences (Wear and the fonts again, never SIZE).
@@ -126,6 +137,21 @@ void resetRecall() {
 
 // The plug-in's preferences file in the scratch folder.
 std::filesystem::path userPrefsFile() { return g_prefsHome / "FairyTapes" / "PillowTalk.prefs"; }
+// The suite's common preferences file in the scratch folder (what commonPrefsPath() gives with the scratch
+// $XDG_CONFIG_HOME).
+std::filesystem::path commonFile() { return g_prefsHome / "FairyTapes" / "Common.prefs"; }
+// No common preferences file (the defaults), and the process cache told so.
+void resetCommon() {
+  std::error_code ec;
+  std::filesystem::remove(commonFile(), ec);
+  FairyTapes::Ui::invalidateCommonPrefsCache();
+}
+// The common preferences file holding `text` only (the cache told so).
+void writeCommon(const std::string& text) {
+  std::filesystem::create_directories(commonFile().parent_path());
+  std::ofstream(commonFile(), std::ios::binary | std::ios::trunc) << text;
+  FairyTapes::Ui::invalidateCommonPrefsCache();
+}
 void writePrefs(const std::filesystem::path& file, const std::string& text) {
   std::filesystem::create_directories(file.parent_path());
   std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
@@ -338,20 +364,24 @@ void test_size_change_refused_by_host() {
 // open() reads Wear and the fonts again but never SIZE: the window was fixed when the editor was made (the host knows it).
 void test_open_does_not_reread_size() {
   std::filesystem::remove(userPrefsFile());
+  resetCommon();
   Editor ed(g_ctl);
   ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && EditorTest::appliedSize(ed) == EditorSize::S100);
-  writePrefs(userPrefsFile(), "size=125\nwear=Heavy\n");
+  writePrefs(userPrefsFile(), "size=125\n");
+  writeCommon("wear=Heavy\n");
   EditorTest::reloadAppearanceOnOpen(ed);
   std::filesystem::remove(userPrefsFile());
+  resetCommon();
   ASSERT_TRUE(windowOf(ed).getWidth() == 1000 && windowOf(ed).getHeight() == 470);
   ASSERT_TRUE(EditorTest::appliedSize(ed) == EditorSize::S100 && EditorTest::prefs(ed).size == EditorSize::S100);
-  ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy);   // the rest is read again
+  ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy);   // the common preferences are read again
 }
 
 // The pen marks on the front: none on a fresh instance; MARK NOW (back, BEHAVIOUR) marks the current values; a knob moved
 // away shows its mark (2 % of the travel); knobs only; a knob hidden by SYNC shows none; NOTES LAYER HIDE hides them all.
 void test_recall_marks_on_the_front() {
   std::filesystem::remove(userPrefsFile());
+  resetCommon();
   resetRecall();
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
@@ -412,19 +442,21 @@ void test_recall_marks_on_the_front() {
   EditorTest::syncAll(ed);
   ASSERT_TRUE(marks->markShown(kTimeMs));
 
-  // NOTES LAYER: HIDE hides the marks, SHOW brings them back (a preference, saved in the user's file)
+  // NOTES LAYER: HIDE hides the marks, SHOW brings them back (a preference, saved in the common file)
   ASSERT_TRUE(chooseOption(back, kSetNotes, 0));
-  ASSERT_TRUE(!marks->isVisible() && !EditorTest::prefs(ed).notes);
+  ASSERT_TRUE(!marks->isVisible() && !EditorTest::common(ed).notesShown);
   ASSERT_TRUE(chooseOption(back, kSetNotes, 1));
   ASSERT_TRUE(marks->isVisible());
   EditorTest::destroy(ed, root);
   std::filesystem::remove(userPrefsFile());
+  resetCommon();
   resetRecall();
 }
 
-// RECALL MARKS on the back goes to the instance (saved with the project); marks changed elsewhere (a state, the processor)
-// reach the front on the timer.
+// Marks changed elsewhere (a state, the processor) reach the front on the timer; the mode stored in the instance decor
+// (a state, an undo) does not move the RECALL MARKS row, which shows the common preference.
 void test_recall_mode_and_marks_from_the_controller() {
+  resetCommon();
   resetRecall();
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
@@ -432,23 +464,20 @@ void test_recall_mode_and_marks_from_the_controller() {
   FairyTapes::Ui::BackView* back = EditorTest::back(ed);
   FairyTapes::Ui::RecallMarksView* marks = EditorTest::recallView(ed);
   ASSERT_TRUE(back != nullptr && marks != nullptr && back->selected(kSetRecallMode) == 0);
-  ASSERT_TRUE(chooseOption(back, kSetRecallMode, 1));
-  ASSERT_TRUE(g_ctl->decor().behaviour.recallMode == 1 && back->selected(kSetRecallMode) == 1);
   Decor d = g_ctl->decor();
   d.recall.valid = true;
   d.recall.values.fill(0.0);
+  d.behaviour.recallMode = 1;   // a state saved in MANUAL: not the user's choice any more
   g_ctl->editDecor(d);
   EditorTest::tick(ed);
   ASSERT_TRUE(marks->markShown(kMix));   // MIX at its default (not 0) now sits away from its mark
-  d.behaviour.recallMode = 0;            // undo / a state: the back follows
-  g_ctl->editDecor(d);
-  EditorTest::tick(ed);
   ASSERT_TRUE(back->selected(kSetRecallMode) == 0);
   EditorTest::destroy(ed, root);
   resetRecall();
 }
 
-// The controller's load rule (setComponentState): Auto marks the values just loaded, Manual keeps the saved marks.
+// The controller's load rule (setComponentState): the RECALL MARKS mode of Common.prefs decides, the mode saved in the
+// state is ignored (and replaced by the common one): Auto marks the values just loaded, Manual keeps the saved marks.
 void test_controller_marks_at_project_load() {
   Controller ctl;
   ctl.initialize(nullptr);
@@ -459,7 +488,8 @@ void test_controller_marks_at_project_load() {
   s.decor.recall.valid = true;
   s.decor.recall.values.fill(0.7);
   for (uint32_t mode : {0u, 1u}) {
-    s.decor.behaviour.recallMode = mode;
+    writeCommon(mode == 1 ? "recallMarks=Manual\n" : "recallMarks=Auto\n");
+    s.decor.behaviour.recallMode = 1u - mode;   // the state says the other mode
     std::vector<uint8_t> bytes;
     serializeState(s, bytes);
     auto* stream = new Steinberg::MemoryStream(bytes.data(), static_cast<Steinberg::TSize>(bytes.size()));
@@ -469,13 +499,214 @@ void test_controller_marks_at_project_load() {
     ASSERT_TRUE(d.recall.valid && d.behaviour.recallMode == mode);
     ASSERT_TRUE(d.recall.values[kMix] == (mode == 0 ? 0.2 : 0.7));
   }
+  resetCommon();   // no file: Auto
+  s.decor.behaviour.recallMode = 1;
+  std::vector<uint8_t> bytes;
+  serializeState(s, bytes);
+  auto* stream = new Steinberg::MemoryStream(bytes.data(), static_cast<Steinberg::TSize>(bytes.size()));
+  ASSERT_TRUE(ctl.setComponentState(stream) == Steinberg::kResultOk);
+  stream->release();
+  ASSERT_TRUE(ctl.decor().recall.values[kMix] == 0.2 && ctl.decor().behaviour.recallMode == 0);
   ctl.terminate();
+}
+
+// The state a processor writes (getState), read back.
+bool processorState(Processor& proc, PluginState& out) {
+  auto* stream = new Steinberg::MemoryStream();
+  const bool ok = proc.getState(stream) == Steinberg::kResultOk;
+  defaultState(out);
+  const bool read = ok && deserializeState(reinterpret_cast<const uint8_t*>(stream->getData()),
+                                           static_cast<size_t>(stream->getSize()), out);
+  stream->release();
+  return read;
+}
+// Loads `s` into the processor (setState).
+bool loadProcessor(Processor& proc, const PluginState& s) {
+  std::vector<uint8_t> bytes;
+  serializeState(s, bytes);
+  auto* stream = new Steinberg::MemoryStream(bytes.data(), static_cast<Steinberg::TSize>(bytes.size()));
+  const bool ok = proc.setState(stream) == Steinberg::kResultOk;
+  stream->release();
+  return ok;
+}
+
+// The processor's load rule (setState) is the controller's: the mode of Common.prefs, not the one in the state. Manual
+// keeps the saved marks; Auto, and a missing file, mark the values just loaded.
+void test_load_uses_common_recall_mode() {
+  PluginState s;
+  defaultState(s);
+  s.decor.seed = 9;
+  s.params[kMix] = 0.2;
+  s.decor.recall.valid = true;
+  s.decor.recall.values.fill(0.7);
+  s.decor.behaviour.recallMode = 0;   // saved in AUTO
+  {
+    writeCommon("recallMarks=Manual\n");
+    Processor proc;
+    ASSERT_TRUE(loadProcessor(proc, s));
+    PluginState out;
+    ASSERT_TRUE(processorState(proc, out));
+    ASSERT_TRUE(out.decor.recall.valid && out.decor.recall.values[kMix] == 0.7 && out.params[kMix] == 0.2);   // kept
+  }
+  s.decor.behaviour.recallMode = 1;   // saved in MANUAL
+  for (const char* text : {"recallMarks=Auto\n", static_cast<const char*>(nullptr)}) {
+    if (text) writeCommon(text);
+    else resetCommon();   // no file: Auto
+    Processor proc;
+    ASSERT_TRUE(loadProcessor(proc, s));
+    PluginState out;
+    ASSERT_TRUE(processorState(proc, out));
+    ASSERT_TRUE(out.decor.recall.valid && out.decor.recall.values[kMix] == 0.2);   // the values just loaded
+  }
+  resetCommon();
+}
+
+// getState writes the common mode into the saved state (the format is unchanged, an older version reads it), whatever
+// the instance had: here the instance was loaded in Auto and the user then chose MANUAL in another plug-in.
+void test_get_state_writes_common_recall_mode() {
+  resetCommon();
+  PluginState s;
+  defaultState(s);
+  s.decor.seed = 9;
+  Processor proc;
+  ASSERT_TRUE(loadProcessor(proc, s));
+  PluginState out;
+  ASSERT_TRUE(processorState(proc, out) && out.decor.behaviour.recallMode == 0);
+  ASSERT_TRUE(FairyTapes::Ui::updateCommonPrefs(commonFile(), [](FairyTapes::Ui::CommonPrefs& c) {
+    c.recallMarks = FairyTapes::Ui::RecallMode::Manual;
+  }));
+  ASSERT_TRUE(processorState(proc, out) && out.decor.behaviour.recallMode == 1);
+  resetCommon();
+  ASSERT_TRUE(processorState(proc, out) && out.decor.behaviour.recallMode == 0);
+}
+
+// WEAR on the back writes Common.prefs (only its own key) and never PillowTalk.prefs; the other appearance rows too.
+void test_wear_change_writes_common_file() {
+  std::filesystem::remove(userPrefsFile());
+  resetCommon();
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  ASSERT_TRUE(back != nullptr);
+  ASSERT_TRUE(chooseOption(back, kSetWear, 2));
+  ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && back->selected(kSetWear) == 2);
+  ASSERT_TRUE(FairyTapes::Ui::loadCommonPrefs(commonFile()).wear == FairyTapes::Ui::WearLevel::Heavy);
+  ASSERT_TRUE(fileText(commonFile()).find("notes=") == std::string::npos);   // the keys never chosen are not written
+  ASSERT_TRUE(fileText(userPrefsFile()).find("wear=Heavy") == std::string::npos);
+  EditorTest::changeSetting(ed, kSetTapeFont, 2);
+  ASSERT_TRUE(chooseOption(back, kSetValuesFont, 0) && chooseOption(back, kSetNotes, 0));
+  const FairyTapes::Ui::CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(commonFile());
+  ASSERT_TRUE(c.tapeFont == FairyTapes::Ui::TapeFontId::HomemadeApple && !c.handwrittenValues && !c.notesShown);
+  ASSERT_TRUE(ed.tapeFont() == FairyTapes::Ui::TapeFontId::HomemadeApple && !ed.handwrittenValues());
+  const std::string own = fileText(userPrefsFile());
+  for (const char* key : {"wear=", "notes=", "tapeFont=", "valuesFont="}) ASSERT_TRUE(own.find(key) == std::string::npos);
+  EditorTest::destroy(ed, root);
+  resetCommon();
+}
+
+// An editor opens with what Common.prefs says (written by another plug-in): the tape font is used and its row selected.
+void test_editor_opens_with_common_values() {
+  resetCommon();
+  Editor ed(g_ctl);
+  ASSERT_TRUE(ed.tapeFont() == FairyTapes::Ui::TapeFontId::Zeyada);
+  writeCommon("tapeFont=RockSalt\nsomeday=kept\n");
+  EditorTest::reloadAppearanceOnOpen(ed);
+  ASSERT_TRUE(ed.tapeFont() == FairyTapes::Ui::TapeFontId::RockSalt);
+  auto root = EditorTest::buildSides(ed);
+  ASSERT_TRUE(EditorTest::back(ed) != nullptr && EditorTest::back(ed)->selected(kSetTapeFont) == 1);
+  EditorTest::changeSetting(ed, kSetWear, 0);   // a later choice keeps the line of a newer version
+  ASSERT_TRUE(fileText(commonFile()).find("someday=kept") != std::string::npos);
+  EditorTest::destroy(ed, root);
+  resetCommon();
+}
+
+// Two editors (two instances, or two plug-ins): a choice in one reaches the other at its next poll, the timer polls about
+// once a second (Editor::kCommonPollTicks ticks), and two choices of different rows made without a poll in between both
+// stay in the file.
+void test_editor_follows_the_file() {
+  resetCommon();
+  Editor first(g_ctl), second(g_ctl);
+  auto rootA = EditorTest::buildSides(first);
+  auto rootB = EditorTest::buildSides(second);
+  EditorTest::pollCommon(second);   // nothing changed yet: nothing happens
+  ASSERT_TRUE(second.wearLevel() == FairyTapes::Ui::WearLevel::Light);
+  EditorTest::changeSetting(first, kSetWear, 2);
+  EditorTest::pollCommon(second);
+  ASSERT_TRUE(second.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && EditorTest::back(second)->selected(kSetWear) == 2);
+  EditorTest::changeSetting(second, kSetNotes, 0);   // the second writes another row before the first has polled
+  const FairyTapes::Ui::CommonPrefs c = FairyTapes::Ui::loadCommonPrefs(commonFile());
+  ASSERT_TRUE(c.wear == FairyTapes::Ui::WearLevel::Heavy && !c.notesShown);
+  EditorTest::pollCommon(first);
+  ASSERT_TRUE(!EditorTest::common(first).notesShown && EditorTest::back(first)->selected(kSetNotes) == 0);
+  ASSERT_TRUE(EditorTest::recallView(first) != nullptr && !EditorTest::recallView(first)->isVisible());
+  EditorTest::changeSetting(first, kSetValuesFont, 0);   // the timer: a poll every kCommonPollTicks ticks
+  for (int i = 0; i < 2 * Editor::kCommonPollTicks && second.handwrittenValues(); ++i) EditorTest::tick(second);
+  ASSERT_TRUE(!second.handwrittenValues() && Editor::kCommonPollTicks == 33);
+  EditorTest::destroy(first, rootA);
+  EditorTest::destroy(second, rootB);
+  resetCommon();
+}
+
+// The user deletes Common.prefs while an editor is open: the next poll gives the defaults.
+void test_poll_applies_removal() {
+  writeCommon("wear=Heavy\nnotes=Hide\n");
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && !EditorTest::recallView(ed)->isVisible());
+  resetCommon();
+  EditorTest::pollCommon(ed);
+  ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Light && EditorTest::back(ed)->selected(kSetWear) == 1);
+  ASSERT_TRUE(EditorTest::recallView(ed)->isVisible());
+  EditorTest::destroy(ed, root);
+}
+
+// RECALL MARKS on the back reads and writes Common.prefs: the instance decor is not touched (no project change) and the
+// processor's next load uses the new mode.
+void test_recall_row_reads_common() {
+  resetRecall();
+  writeCommon("recallMarks=Manual\n");
+  Editor ed(g_ctl);
+  auto root = EditorTest::buildSides(ed);
+  FairyTapes::Ui::BackView* back = EditorTest::back(ed);
+  ASSERT_TRUE(back != nullptr && back->selected(kSetRecallMode) == 1);
+  resetCommon();
+  EditorTest::pollCommon(ed);
+  ASSERT_TRUE(back->selected(kSetRecallMode) == 0);
+  const uint32_t revision = g_ctl->decorRevision();
+  ASSERT_TRUE(chooseOption(back, kSetRecallMode, 1));
+  ASSERT_TRUE(fileText(commonFile()).find("recallMarks=Manual") != std::string::npos && back->selected(kSetRecallMode) == 1);
+  ASSERT_TRUE(g_ctl->decorRevision() == revision && g_ctl->decor().behaviour.recallMode == 0);
+  ASSERT_TRUE(FairyTapes::Ui::commonRecallMode() == FairyTapes::Ui::RecallMode::Manual);
+  EditorTest::destroy(ed, root);
+  resetCommon();
+  resetRecall();
+}
+
+// The preferences folder is not usable (here its parent is a file, so nothing can be written): the choice still applies
+// to this editor, without an exception, and a poll does not take it back.
+void test_unknown_folder_still_applies() {
+  const auto blocker = g_prefsHome / "blocker";
+  writePrefs(blocker, "a file, not a folder");
+  FairyTapes::Ui::setCommonPrefsPathOverride(blocker / "FairyTapes" / "Common.prefs");
+  {
+    Editor ed(g_ctl);
+    auto root = EditorTest::buildSides(ed);
+    EditorTest::changeSetting(ed, kSetWear, 2);
+    ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy && EditorTest::back(ed)->selected(kSetWear) == 2);
+    EditorTest::pollCommon(ed);
+    ASSERT_TRUE(ed.wearLevel() == FairyTapes::Ui::WearLevel::Heavy);
+    EditorTest::changeSetting(ed, kSetRecallMode, 1);
+    ASSERT_TRUE(EditorTest::back(ed)->selected(kSetRecallMode) == 1);
+    EditorTest::destroy(ed, root);
+  }
+  FairyTapes::Ui::setCommonPrefsPathOverride({});
+  std::filesystem::remove(blocker);
 }
 
 // SETTINGS: every label (13 px) and hint (10 px, bold Arial as BackView draws them) ends before its row's control, so a
 // hint never runs under the controls of its row or the next one.
 void test_settings_text_fits_the_label_column() {
-  const auto content = backContent(Prefs{}, Behaviour{});
+  const auto content = backContent(FairyTapes::Ui::CommonPrefs{}, Prefs{}, Behaviour{});
   auto ctx = VSTGUI::COffscreenContext::create(VSTGUI::CPoint(100, 100), 1.0);
   ASSERT_TRUE(ctx != nullptr);
   ctx->beginDraw();
@@ -528,6 +759,7 @@ struct EditCounter : Steinberg::Vst::IComponentHandler {
 // by BYPASS the knobs stay operable, as by the drag.
 void test_wheel_turns_every_knob() {
   std::filesystem::remove(userPrefsFile());
+  resetCommon();
   resetRecall();
   Editor ed(g_ctl);
   auto root = EditorTest::buildSides(ed);
@@ -612,6 +844,14 @@ int main() {
   RUN_TEST(test_recall_marks_on_the_front);
   RUN_TEST(test_recall_mode_and_marks_from_the_controller);
   RUN_TEST(test_controller_marks_at_project_load);
+  RUN_TEST(test_load_uses_common_recall_mode);
+  RUN_TEST(test_get_state_writes_common_recall_mode);
+  RUN_TEST(test_wear_change_writes_common_file);
+  RUN_TEST(test_editor_opens_with_common_values);
+  RUN_TEST(test_editor_follows_the_file);
+  RUN_TEST(test_poll_applies_removal);
+  RUN_TEST(test_recall_row_reads_common);
+  RUN_TEST(test_unknown_folder_still_applies);
   RUN_TEST(test_settings_text_fits_the_label_column);
   RUN_TEST(test_wheel_turns_every_knob);
   ctl.terminate();

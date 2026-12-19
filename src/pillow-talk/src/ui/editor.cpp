@@ -88,9 +88,9 @@ constexpr CCoord kTapeEditMinWidth = 120, kTapeEditHeight = 24;
 constexpr uint32_t kBackWearSalt = 0x77u;   // the back's wear: another pattern from the same seed (as The Stripper)
 constexpr double kPeakFallDbPerSecond = 20.0;   // fall of the held peak in dB/s of kMeterScale (MeterBar default)
 
+// The behaviour the editor shows (RECALL MARKS is a common preference, not compared).
 bool sameBehaviour(const Behaviour& a, const Behaviour& b) {
-  return a.displayWindow == b.displayWindow && a.displayPeaks == b.displayPeaks && a.tempoFallbackBpm == b.tempoFallbackBpm &&
-         a.recallMode == b.recallMode;
+  return a.displayWindow == b.displayWindow && a.displayPeaks == b.displayPeaks && a.tempoFallbackBpm == b.tempoFallbackBpm;
 }
 
 bool sameRecall(const RecallMarks& a, const RecallMarks& b) { return a.valid == b.valid && a.values == b.values; }
@@ -126,6 +126,18 @@ std::filesystem::path userPrefsFile() {
   }
 }
 
+// The suite's common preferences file (Common.prefs); empty when the folder is unknown.
+std::filesystem::path userCommonFile() {
+  try {
+    return FairyTapes::Ui::commonPrefsPath();
+  } catch (...) {
+    return {};
+  }
+}
+
+// The back's rows that show a common preference.
+constexpr int kCommonKeys[] = {kSetWear, kSetNotes, kSetTapeFont, kSetValuesFont, kSetRecallMode};
+
 } // namespace
 
 Editor::Editor(Steinberg::Vst::EditController* controller)
@@ -138,6 +150,7 @@ Editor::Editor(Steinberg::Vst::EditController* controller)
   // writing is laid out; without them the writing falls back to the system font.
   FairyTapes::Ui::loadBundledTapeFonts();
   loadAppearance(userPrefsFile());   // SIZE, so the host's first getSize is the window it will open
+  loadCommon();
 }
 
 Editor::~Editor() {
@@ -197,7 +210,7 @@ bool Editor::applyWindowSize(double scale, EditorSize size) {
 
 void Editor::setSize(EditorSize size) {
   prefs_.size = size;
-  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_, behaviour_));
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, common_, prefs_, behaviour_));
   if (size != size_) applyWindowSize(scale_, size);   // refused: the window stays; the preference applies at the next open
 }
 
@@ -210,17 +223,38 @@ void Editor::loadAppearance(const std::filesystem::path& file, bool withSize) {
   }
   const EditorSize sizeChoice = prefs_.size;
   prefsFile_ = file;
-  prefs_ = p;   // the fields the editor does not show are kept for the next save
+  prefs_ = p;
   if (!withSize) prefs_.size = sizeChoice;   // SIZE stays as this editor has it (a choice the host refused included)
-  setWearLevel(p.wear);
-  setTapeFont(tapeFontIdOf(p.tapeFont));
-  setHandwrittenValues(p.handwrittenValues);
-  applyNotesLayer();
   if (withSize) applyWindowSize(scale_, p.size);
-  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, prefs_, behaviour_));
+  if (back_) back_->setSelected(kSetSize, selectedFor(kSetSize, common_, prefs_, behaviour_));
 }
 
-void Editor::reloadAppearanceOnOpen() { loadAppearance(userPrefsFile(), false); }
+void Editor::loadCommon() {
+  commonFile_ = userCommonFile();
+  commonWatcher_ = FairyTapes::Ui::CommonPrefsWatcher(commonFile_);
+  applyCommon(FairyTapes::Ui::loadCommonPrefsMigrated(commonFile_));   // never throws: defaults on any problem
+  commonWatcher_.poll();   // in step with the file: the timer's first poll is a no-op
+  commonTicks_ = 0;
+}
+
+void Editor::pollCommon() {
+  if (commonWatcher_.poll()) applyCommon(commonWatcher_.prefs());
+}
+
+void Editor::applyCommon(const FairyTapes::Ui::CommonPrefs& c) {
+  common_ = c;
+  setWearLevel(c.wear);   // each setter does nothing when the value is the one shown
+  if (c.tapeFont != tapeFont_) setTapeFont(c.tapeFont);
+  setHandwrittenValues(c.handwrittenValues);
+  applyNotesLayer();
+  if (back_)
+    for (int key : kCommonKeys) back_->setSelected(key, selectedFor(key, common_, prefs_, behaviour_));
+}
+
+void Editor::reloadAppearanceOnOpen() {
+  loadAppearance(userPrefsFile(), false);
+  loadCommon();
+}
 
 bool PLUGIN_API Editor::open(void* parent, const PlatformType& platformType) {
   if (frame) return false;
@@ -381,8 +415,8 @@ void Editor::applyBehaviour(const Behaviour& in) {
   for (MeterBar* bar : bars_)
     if (bar) bar->setHoldSettings(displayPeakHoldSeconds(b.displayPeaks), kPeakFallDbPerSecond);
   if (back_) {
-    for (int key : {kSetDisplayWindow, kSetDisplayPeaks, kSetTempoFallback, kSetRecallMode})
-      back_->setSelected(key, selectedFor(key, prefs_, b));
+    for (int key : {kSetDisplayWindow, kSetDisplayPeaks, kSetTempoFallback})
+      back_->setSelected(key, selectedFor(key, common_, prefs_, b));
   }
 }
 
@@ -399,7 +433,7 @@ void Editor::createSides(CViewContainer* host) {
 
 void Editor::buildBack(CViewContainer* host) {
   if (!host) return;
-  BackContent content = backContent(prefs_, behaviour_);
+  BackContent content = backContent(common_, prefs_, behaviour_);
   for (auto& item : content.items) {
     if (item.kind == BackItemKind::Button) {
       if (item.key == kSetMarkNow) item.onPress = [this] { markRecallNow(); };
@@ -425,19 +459,29 @@ void Editor::startFlip(bool toBack) {
 }
 
 void Editor::changeSetting(int key, int index) {
+  FairyTapes::Ui::CommonPrefs c = common_;
   Prefs p = prefs_;
   Behaviour b = behaviour_;
-  switch (applySetting(key, index, p, b)) {
+  switch (applySetting(key, index, c, p, b)) {
+  case SettingTarget::Common:
+    try {
+      // Only the key of this row is written, over the file as it is now: what another plug-in changed since the last poll
+      // stays. A failed write is ignored: the setting still applies to this editor.
+      FairyTapes::Ui::updateCommonPrefs(commonFile_, [key, index](FairyTapes::Ui::CommonPrefs& x) {
+        Prefs ownPrefs;
+        Behaviour ownBehaviour;
+        applySetting(key, index, x, ownPrefs, ownBehaviour);
+      });
+    } catch (...) {
+    }
+    applyCommon(c);
+    break;
   case SettingTarget::Prefs:
     prefs_ = p;
     try {
       savePrefs(prefsFile_, prefs_);   // a failed write is ignored: the setting still applies to this editor
     } catch (...) {
     }
-    setWearLevel(p.wear);
-    setTapeFont(tapeFontIdOf(p.tapeFont));
-    setHandwrittenValues(p.handwrittenValues);
-    applyNotesLayer();
     if (key == kSetSize) setSize(p.size);   // only the SIZE choice asks the host for a window (a refused one is not asked again)
     break;
   case SettingTarget::Behaviour:
@@ -484,9 +528,9 @@ void Editor::updateRecallMarks() {
   }
 }
 
-// NOTES LAYER (a preference): the recall marks are the notes layer of Pillow Talk.
+// NOTES LAYER (a common preference): the recall marks are the notes layer of Pillow Talk.
 void Editor::applyNotesLayer() {
-  if (recallView_ && recallView_->isVisible() != prefs_.notes) recallView_->setVisible(prefs_.notes);
+  if (recallView_ && recallView_->isVisible() != common_.notesShown) recallView_->setVisible(common_.notesShown);
 }
 
 // LOOK > RE-ROLL: a new seed (new wear, tapes and screws), the screws' rotations back to 0 and the tapes blank.
@@ -729,6 +773,10 @@ void Editor::onTimer() {
   for (ParamID id = 0; id < kNumParams; ++id)
     if (changed & bit(id)) syncFromController(id);
   refreshDecor();
+  if (++commonTicks_ >= kCommonPollTicks) {   // about once a second: another instance or plug-in may have changed it
+    commonTicks_ = 0;
+    pollCommon();
+  }
   if (tapeEdit_ && frame && frame->getFocusView() != tapeEdit_) closeTapeEdit(false);   // the field is done
   updateDisplays();
 }

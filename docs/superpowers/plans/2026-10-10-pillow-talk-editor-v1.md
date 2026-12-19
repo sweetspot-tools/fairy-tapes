@@ -241,6 +241,17 @@ Regola comune (`docs/DESIGN_SYSTEM.md`, 2026-12-04: segni di richiamo obbligator
 
 ---
 
+### Task 14: Preferenze comuni a tutta la suite (2026-12-18)
+
+Spec della suite `docs/superpowers/specs/2026-12-18-common-prefs-design.md`, piano `docs/superpowers/plans/2026-12-18-common-prefs.md` (Task 4, Pillow Talk pilota); spec §10.
+
+- [x] **Step 1: Test che prima falliscono** (visti fallire: `test_prefs.cpp` con `FAIL` su `test_only_size_is_kept`, gli altri non compilavano): `test_prefs.cpp`, `test_back_settings.cpp`, `test_editor.cpp`, `test_pillow_talk.cpp`; `test_state_module.cpp` adeguato (cartella delle preferenze di prova, modo dal file comune).
+- [x] **Step 2: Implementare** `Prefs` con sola `size`, `SettingTarget::Common`, `selectedFor` / `applySetting` / `backContent` con `CommonPrefs`; editor con `loadCommon`, `pollCommon`, `applyCommon`, `CommonPrefsWatcher` dal timer (`kCommonPollTicks = 33`), scrittura della sola chiave della riga; `applyRecallOnLoad(stato, commonRecallMode())` in processor e controller, `getState` col modo comune; `pillow_talk_render`.
+- [x] **Step 3:** README, spec, preview (suggerimento di RECALL MARKS e prima nota del retro).
+- [ ] **Step 4:** prova in Reaper e Cubase (due istanze e due plugin aperti che si seguono, progetto salvato in MANUAL riaperto in AUTO); build Windows e macOS.
+
+---
+
 ### Correzioni comuni (2026-12-09 / 10)
 
 - [x] Rotellina del mouse sulle manopole: kit comune `b6408b0`, plugin `2da2ee3`.

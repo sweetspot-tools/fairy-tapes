@@ -549,10 +549,10 @@ box(SC,102,462,254,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10
 row('DISPLAY WINDOW',138,'time on the ducking display',SC+26);seg(SC+176,138,['3 S','6 S','12 S'],1,function(){},84);
 row('DISPLAY PEAKS',174,'hold the highest peak',SC+26);seg(SC+176,174,['OFF','1.5 S','3 S'],1,function(){},84);
 row('TEMPO FALLBACK',210,'BPM if the host sends none',SC+26);seg(SC+176,210,['90','100','120','140'],2,function(){},63);
-row('RECALL MARKS',246,'auto: set at every load',SC+26);seg(SC+176,246,['AUTO','MANUAL'],0,function(){},84);
+row('RECALL MARKS',246,'same for all projects',SC+26);seg(SC+176,246,['AUTO','MANUAL'],0,function(){},84);
 row('MARK NOW',282,'marks at the current values',SC+26);act(SC+176,282,120,'MARK NOW',markNow);
 box(24,364,952,88,'NOTES','top');
-txt('Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.',50,390,12,DIMW,'start',700);
+txt('Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.',50,390,12,DIMW,'start',700);
 txt('Behaviour settings change how the plugin works: they are saved in the project, together with the parameters.',50,408,12,DIMW,'start',700);
 txt('The wear layout (scratches, tape, screws) is generated once per instance from a saved seed and never changes by itself.',50,426,12,DIMW,'start',700);
 txt('Double-click on a knob returns it to its default; Alt + double-click returns it to the recalled value (the blue mark).',50,444,12,DIMW,'start',700);

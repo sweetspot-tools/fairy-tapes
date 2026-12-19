@@ -137,7 +137,7 @@ Il test nasce prima del codice e si vede fallire.
 
 ## 10. Decisioni aperte
 
-1. **Testo del suggerimento di RECALL MARKS:** da scrivere in modo che stia nella colonna e dica "all projects". Scelta della formulazione a chi costruisce, da mostrare all'utente.
+1. **Testo del suggerimento di RECALL MARKS:** da scrivere in modo che stia nella colonna e dica "all projects". Scelta della formulazione a chi costruisce, da mostrare all'utente. Proposta del Task 4 (Pillow Talk): "same for all projects" (sta nella colonna con largo margine: 144 px disponibili in Pillow Talk su Linux); l'alternativa "auto: every load, all projects", che spiega anche AUTO, sta nella colonna su Linux ma con poco margine. Da confermare con l'utente prima di copiarla negli altri plugin.
 2. **Cartelle dei modelli diverse in The Stripper e in Doggystyle:** la migrazione tiene la lista del file modificato più di recente e scarta l'altra. Se l'utente vuole l'unione delle due liste, va detto. È una scelta mia, non ancora confermata.
 3. **Prova in host:** la rilettura dal vivo tra istanze e tra plugin va provata dall'utente in un host vero.
 
