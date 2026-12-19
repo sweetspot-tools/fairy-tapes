@@ -198,7 +198,7 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of the prefe
 - `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide`, `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual` (and the model folders of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and to the ones opened later; an editor that is already open follows the file within about a second. Only the keys you changed are written, and keys the plug-in does not know (from a newer version) are kept.
 - `DeepThroat.prefs`, this plug-in's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are taken over into `Common.prefs` once (when that file has no value of its own for them) and are otherwise ignored.
 
-Written atomically; a failed write is ignored (the choice still applies to the open editor). A missing, empty, binary or oversized file (over 256 KB for `Common.prefs`, 64 KB for `DeepThroat.prefs`) or an invalid value gives the defaults, one setting at a time. Either file can be deleted safely.
+Written atomically; a failed write is ignored (the choice still applies to the open editor). A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `DeepThroat.prefs`) or an invalid value gives the defaults, one setting at a time. Either file can be deleted safely.
 
 ### Offscreen render
 

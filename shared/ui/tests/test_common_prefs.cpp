@@ -364,10 +364,16 @@ void test_update_repairs_a_corrupt_file() {
   CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.wear = WearLevel::Heavy; }));
   CHECK(loadCommonPrefs(f).wear == WearLevel::Heavy);
   CHECK(read(f).find('\0') == std::string::npos);
-  // too big
-  write(f, std::string(300 * 1024, 'x'));
+  // Too big: valid lines, one byte over the limit. Without the size check the old content would be read and carried over.
+  std::string big;
+  while (big.size() <= kMaxCommonPrefsBytes) big += "wear=Heavy\n";
+  write(f, big);
+  CHECK(fs::file_size(f) > kMaxCommonPrefsBytes);
+  CHECK(loadCommonPrefs(f) == CommonPrefs{});
   CHECK(updateCommonPrefs(f, [](CommonPrefs& p) { p.notesShown = false; }));
-  CHECK(!loadCommonPrefs(f).notesShown);
+  const CommonPrefs repaired = loadCommonPrefs(f);
+  CHECK(!repaired.notesShown);
+  CHECK(repaired.wear == CommonPrefs{}.wear);   // the old oversized content did not come along
   CHECK(fs::file_size(f) < 1024);
 }
 

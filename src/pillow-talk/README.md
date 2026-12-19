@@ -159,7 +159,7 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of your pref
 | macOS | `~/Library/Application Support/FairyTapes/` |
 | Windows | `%APPDATA%\FairyTapes\` |
 
-A missing, empty, binary or oversized file (over 256 KB for `Common.prefs`, 64 KB for `PillowTalk.prefs`), or an
+A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `PillowTalk.prefs`), or an
 invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is ignored (the
 choice still applies to the open editor). You can delete either file safely.
 
