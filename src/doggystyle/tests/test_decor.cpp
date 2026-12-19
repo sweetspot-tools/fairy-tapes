@@ -416,8 +416,9 @@ void prefsMissingEmptyOrCorruptFileGivesDefaults() {
   ASSERT_TRUE(isDefault(loadPrefs(f)));
 }
 
-// What older versions wrote here (wear, notes, tapeFont, valuesFont and the model folders) is ignored when read (Common.prefs
-// takes it over once, loadCommonPrefsMigrated) and never written again: the file holds the comment and size= only.
+// What older versions wrote here (wear, notes, tapeFont, valuesFont and the model folders) is ignored when read
+// (loadCommonPrefsMigrated takes it over into Common.prefs for each key still absent there) and never written again: the file
+// holds the comment and size= only.
 void test_only_size_is_kept() {
   using FairyTapes::Ui::EditorSize;
   const Prefs p = parsePrefs("wear=Heavy\nnotes=Hide\ntapeFont=RockSalt\nvaluesFont=Standard\nsize=90\nmodelFolders=set\nmodelFolder=/m\n");

@@ -5,11 +5,11 @@
  * Common.prefs) live in a scratch $XDG_CONFIG_HOME, never the user's.
  *
  * Covered (spec 2026-12-18-common-prefs-design.md): wear, notes layer, tape font, values font, RECALL MARKS and the NAM model
- * folders are read from Common.prefs when an editor is made (the old TheStripper.prefs taken over once), followed about once a
- * second, written one key at a time (a stale editor never overwrites another plug-in's choice), never written to
- * TheStripper.prefs, which keeps the meter times and the back tab; RECALL MARKS never touches the controller, and the mode of
- * a project load (Controller::setState) comes from Common.prefs, the state's own field ignored and written with the common
- * value by getState.
+ * folders are read from Common.prefs when an editor is made (the old TheStripper.prefs taken over for each key still absent),
+ * followed about once a second, written one key at a time (a stale editor never overwrites another plug-in's choice), never
+ * written to TheStripper.prefs, which keeps the meter times and the back tab; RECALL MARKS never touches the controller, and
+ * the mode of a project load (Controller::setState) comes from Common.prefs, the state's own field ignored and written with
+ * the common value by getState.
  */
 #include "controller.h"
 #include "params.h"
@@ -326,8 +326,8 @@ void test_rows_write_the_right_file() {
   ctl.terminate();
 }
 
-// An older TheStripper.prefs (appearance and folders in it) is taken over once into Common.prefs when an editor is made; the
-// meter times stay in the plug-in's own file.
+// An older TheStripper.prefs (appearance and folders in it) is taken over into Common.prefs, for each key still absent
+// there, when an editor is made; the meter times stay in the plug-in's own file.
 void test_old_stripper_prefs_are_taken_over() {
   writeFile(ownFile(), "wear=Heavy\nnotes=Hide\nmeterHoldSeconds=3\nmeterReleaseDbPerSec=40\ntapeFont=HomemadeApple\n"
                        "valuesFont=Standard\nbackTab=Routing\nmodelFolders=set\nmodelFolder=/old/models\n");

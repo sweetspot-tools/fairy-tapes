@@ -142,14 +142,15 @@ LED dims. Dimmed controls still respond (on purpose).
 Two small text files (lines `key=value`) in the `FairyTapes` folder of your preferences folder:
 
 - `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide` (NOTES LAYER),
-  `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard` and `recallMarks=Auto|Manual` (and the model folders
-  of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and to the ones
-  opened later; an editor that is already open follows the file within about a second. Only the keys you changed are
-  written, and keys Hotline does not know (from a newer version) are kept.
+  `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard` and `recallMarks=Auto|Manual` (and the model
+  folders of the plug-ins that load models). A choice made in any plug-in applies to all of them, to every instance and
+  to the ones opened later; an editor that is already open follows the file within about a second. Only the keys you
+  changed are written, and keys Hotline does not know (from a newer version) are kept.
 - `Hotline.prefs`, Hotline's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they are
-  copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. They stay in
-  this file only until Hotline next rewrites it (when you change SIZE), which writes only its own keys; a downgrade to a
-  version older than the common preferences will not see the choices made since.
+  copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. This is
+  checked again, for each key `Common.prefs` still lacks, whenever an editor is created or opened and at the first
+  project load. They stay in this file only until Hotline next rewrites it (when you change SIZE), which writes only its
+  own keys; a downgrade to a version older than the common preferences will not see the choices made since.
 
 | System | Folder |
 |---|---|
@@ -157,10 +158,11 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of your pref
 | macOS | `~/Library/Application Support/FairyTapes/` |
 | Windows | `%APPDATA%\FairyTapes\` |
 
-A missing, unreadable, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `Hotline.prefs`), or an invalid
-value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice
-still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens
-copies back the appearance choices still left in the plug-ins' own files (else the defaults are used).
+A missing, unreadable, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `Hotline.prefs`), or an
+invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the
+choice still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor
+that opens copies back the appearance choices and the model folders still left in the plug-ins' own files (else the
+defaults are used); RECALL MARKS was never kept in those files and goes back to Auto.
 
 ## Install and build
 
@@ -257,13 +259,13 @@ python3 shared/ui/tools/gen_tape_fonts.py --zeyada Zeyada.ttf --rocksalt RockSal
 `meters`, `clips`, `no-grain`, `wear=off|light|heavy`, `seed=<n>`, `tape<slot>=<text>`, `screw<i>=<degrees>`,
 `tapefont=<0..2>`, `back=settings|devices|routing|credits`, `flip=<0..1>`, `set=<key>:<index>`, `size=75|90|100|125`
 (the PNG drawn at that zoom: 1250 x 588 at 125 %; default 100 %), `recall` (MARK NOW at the current values) then `moved`
-(four knobs turned away, so their recall marks show), `recall-mode=auto|manual`, `notes=hide|show`. `wear=`, `tapefont=`,
-`notes=` and `recall-mode=` are in-memory overrides of the common preferences (the front and the SETTINGS tab both show
-them); without them the defaults are drawn: the tool points `Common.prefs` at a missing path next to the PNG, so it
-never reads, migrates or writes your common preferences. `set=` writes as a click on the back would: the common choices
-go to that scratch `no-common-prefs/Common.prefs`, but SIZE (`set=4:…`) goes to your own `Hotline.prefs`, so point
-`XDG_CONFIG_HOME` at a scratch folder when you use it. The full list is at the top of
-`tools/render_editor.cpp`.
+(four knobs turned away, so their recall marks show), `recall-mode=auto|manual`, `notes=hide|show`. `wear=`,
+`tapefont=`, `notes=` and `recall-mode=` are in-memory overrides of the common preferences (the front and the SETTINGS
+tab both show them); without them the defaults are drawn: the tool points `Common.prefs` at a scratch folder of its own
+under the system temporary folder, empty at the start and removed when the tool ends, so it never reads, migrates or
+writes your common preferences. `set=` writes as a click on the back would: the common choices go to that scratch
+`Common.prefs`, but SIZE (`set=4:…`) goes to your own `Hotline.prefs`, so point `XDG_CONFIG_HOME` at a scratch folder
+when you use it. The full list is at the top of `tools/render_editor.cpp`.
 
 The back of the HTML preview (`docs/mockups/hotline_rack.html`) matches the editor since 2026-11-02: 470 px tall, tabs
 SETTINGS, DEVICES, ROUTING and CREDITS, with the editor's texts and diagram.

@@ -6,8 +6,9 @@
 // model folders are the user's preferences common to the suite, in Common.prefs (fairy_ui/common_prefs.h); METER HOLD,
 // METER RELEASE and the last tab of the back are The Stripper's own, in TheStripper.prefs (preferences.h). Common.prefs is
 // read when the editor is made and when it opens (loadCommon: loadCommonPrefsMigrated, so the choices of older versions, the
-// model folders included, are taken over once) and followed while the editor lives: about once a second (kCommonPollTicks
-// timer ticks) a CommonPrefsWatcher looks at the file and what another instance or plug-in changed is applied (pollCommon).
+// model folders included, are taken over for each key still absent from Common.prefs) and followed while the editor lives:
+// about once a second (kCommonPollTicks timer ticks) a CommonPrefsWatcher looks at the file and what another instance or
+// plug-in changed is applied (pollCommon).
 // A choice on the back writes only its own key (changeCommon: updateCommonPrefs over the file as it is now) and applies to
 // this editor even when the file cannot be written. RECALL MARKS never reaches the controller (the project is not marked
 // modified); the next project load (Controller::setState) uses the new mode.
@@ -134,8 +135,8 @@ private:
   // (updateCommonPrefs), so what another plug-in changed since the last poll stays, and to this editor at once (a failed
   // write is ignored).
   void changeCommon(const std::function<void(FairyTapes::Ui::CommonPrefs&)>& mutate);
-  // Common.prefs at commonPrefsPath() (the per-plug-in files taken over once; any problem: the defaults) read and applied. The
-  // watcher starts in step with the file, so its first poll changes nothing.
+  // Common.prefs at commonPrefsPath() (the per-plug-in files taken over for each key still absent there; any problem: the
+  // defaults) read and applied. The watcher starts in step with the file, so its first poll changes nothing.
   void loadCommon();
   // From the timer (and the tests): when the watcher saw Common.prefs change, what differs from this editor is applied.
   void pollCommon();

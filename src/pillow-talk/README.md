@@ -151,9 +151,10 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of your pref
   ones you open later; an editor that is already open follows the file within about a second. Only the keys you changed
   are written, and keys the plug-in does not know (from a newer version) are kept.
 - `PillowTalk.prefs`, Pillow Talk's own: `size=75|90|100|125`. Older versions also wrote the appearance keys here; they
-  are copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. They stay
-  in this file only until Pillow Talk next rewrites it (when you change SIZE), which writes only its own keys; a downgrade
-  to a version older than the common preferences will not see the choices made since.
+  are copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. This is
+  checked again, for each key `Common.prefs` still lacks, whenever an editor is created or opened and at the first
+  project load. They stay in this file only until Pillow Talk next rewrites it (when you change SIZE), which writes only
+  its own keys; a downgrade to a version older than the common preferences will not see the choices made since.
 
 | System | Folder |
 |---|---|
@@ -161,10 +162,11 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of your pref
 | macOS | `~/Library/Application Support/FairyTapes/` |
 | Windows | `%APPDATA%\FairyTapes\` |
 
-A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `PillowTalk.prefs`), or an
-invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is ignored (the
-choice still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that
-opens copies back the appearance choices still left in the plug-ins' own files (else the defaults are used).
+A missing, empty, binary or oversized file (over 512 KB for `Common.prefs`, 64 KB for `PillowTalk.prefs`), or an invalid
+value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is ignored (the choice still
+applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens
+copies back the appearance choices and the model folders still left in the plug-ins' own files (else the defaults are
+used); RECALL MARKS was never kept in those files and goes back to Auto.
 
 ## Install and build
 

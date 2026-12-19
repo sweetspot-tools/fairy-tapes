@@ -26,9 +26,10 @@
 // Common preferences (spec 2026-12-18-common-prefs-design.md): WEAR, NOTES LAYER, TAPE FONT, VALUES FONT and RECALL MARKS are
 // the user's preferences common to the suite, saved to Common.prefs (fairy_ui/common_prefs.h); SIZE is this plug-in's own, in
 // Doggystyle.prefs. Common.prefs is read when the editor is made and opens (loadCommon: loadCommonPrefsMigrated, so the choices
-// of older versions, the model folders included, are taken over once) and followed while the editor lives: about once a
-// second (kCommonPollTicks timer ticks) a CommonPrefsWatcher looks at the file and what another instance or plug-in changed is
-// applied (pollCommon). A choice on the back writes only its own key (updateCommonPrefs, so the model folders and the other
+// of older versions, the model folders included, are taken over for each key still absent from Common.prefs) and followed
+// while the editor lives: about once a second (kCommonPollTicks timer ticks) a CommonPrefsWatcher looks at the file and what
+// another instance or plug-in changed is applied (pollCommon).
+// A choice on the back writes only its own key (updateCommonPrefs, so the model folders and the other
 // plug-ins' keys stay) and applies to this editor even when the file cannot be written. RECALL MARKS does not go through the
 // instance decor: the project is not marked modified by it, and the next project load (processor, controller) uses the new
 // mode.
@@ -196,9 +197,9 @@ private:
   // Reads this plug-in's preferences in `file` (any problem: the defaults); with `withSize` applies SIZE (the window). `file`
   // is also where a SIZE choice on the back is saved (empty: nowhere).
   void loadAppearance(const std::filesystem::path& file, bool withSize = true);
-  // The common preferences (Common.prefs at commonPrefsPath(); the per-plug-in files taken over once, any problem: the
-  // defaults) read and applied: wear, tape font, values font, notes layer and the rows of the back. The watcher starts in step
-  // with the file, so its first poll changes nothing.
+  // The common preferences (Common.prefs at commonPrefsPath(); the per-plug-in files taken over for each key still absent
+  // there; any problem: the defaults) read and applied: wear, tape font, values font, notes layer and the rows of the back.
+  // The watcher starts in step with the file, so its first poll changes nothing.
   void loadCommon();
   // From the timer (and the tests): when the watcher saw Common.prefs change, what differs from this editor is applied.
   void pollCommon();

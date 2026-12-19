@@ -125,10 +125,11 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of the prefe
   instance and to the ones opened later; an editor that is already open follows the file within about a second. Only the
   key you changed is written, and keys Doggystyle does not know (from a newer version) are kept.
 - `Doggystyle.prefs`, Doggystyle's own: `size=75|90|100|125` (default 100). SIZE is a setting of this plug-in only: the
-  other plug-ins keep their own. Older versions also wrote the appearance keys and the model folders here; they are copied
-  into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. They stay in this
-  file only until Doggystyle next rewrites it (when you change SIZE), which writes only its own keys; a downgrade to a
-  version older than the common preferences will not see the choices made since.
+  other plug-ins keep their own. Older versions also wrote the appearance keys and the model folders here; they are
+  copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. This is
+  checked again, for each key `Common.prefs` still lacks, whenever an editor is created or opened and at the first
+  project load. They stay in this file only until Doggystyle next rewrites it (when you change SIZE), which writes only
+  its own keys; a downgrade to a version older than the common preferences will not see the choices made since.
 
 | System | Folder |
 |---|---|
@@ -137,9 +138,10 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of the prefe
 | Windows | `%APPDATA%\FairyTapes\` |
 
 A missing, unreadable, binary or oversized file, or an invalid value, falls back to the defaults, one setting at a time.
-Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file
-safely: without `Common.prefs`, the next editor that opens copies back the choices (appearance, model folders) still left
-in the plug-ins' own files (else the defaults are used).
+Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either
+file safely: without `Common.prefs`, the next editor that opens copies back the choices (appearance, model folders)
+still left in the plug-ins' own files (else the defaults are used); RECALL MARKS was never kept in those files and goes
+back to Auto.
 
 ## Install and build
 

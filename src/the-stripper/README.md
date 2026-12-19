@@ -106,7 +106,7 @@ Notes:
 Two small text files (lines `key=value`) in the `FairyTapes` folder of the preferences folder:
 
 - `Common.prefs`, shared by every Fairy Tapes plug-in: `wear=Off|Light|Heavy`, `notes=Show|Hide` (NOTES LAYER), `tapeFont=Zeyada|RockSalt|HomemadeApple`, `valuesFont=Tape|Standard`, `recallMarks=Auto|Manual`, and the NAM model folders: `modelFolders=set` (the list was touched, even when it is empty) and one `modelFolder=<path>` line per folder (the same list for every plug-in that loads models). A choice made in any plug-in applies to all of them, to every instance and to the ones opened later; an editor that is already open follows the file within about a second. Only the key you changed is written, and keys The Stripper does not know (from a newer version) are kept.
-- `TheStripper.prefs`, The Stripper's own: `meterHoldSeconds`, `meterReleaseDbPerSec` (METER HOLD and METER RELEASE) and `backTab` (the tab of the back you looked at last). Older versions also wrote the appearance keys and the model folders here; they are copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. They stay in this file only until The Stripper next rewrites it (when you change METER HOLD or METER RELEASE, or click a tab of the back), which writes only its own keys; a downgrade to a version older than the common preferences will not see the choices made since.
+- `TheStripper.prefs`, The Stripper's own: `meterHoldSeconds`, `meterReleaseDbPerSec` (METER HOLD and METER RELEASE) and `backTab` (the tab of the back you looked at last). Older versions also wrote the appearance keys and the model folders here; they are copied into `Common.prefs` when that file has no value of its own for them, and are ignored from then on. This is checked again, for each key `Common.prefs` still lacks, whenever an editor is created or opened and at the first project load. They stay in this file only until The Stripper next rewrites it (when you change METER HOLD or METER RELEASE, or click a tab of the back), which writes only its own keys; a downgrade to a version older than the common preferences will not see the choices made since.
 
 | System | Folder |
 |---|---|
@@ -114,7 +114,7 @@ Two small text files (lines `key=value`) in the `FairyTapes` folder of the prefe
 | macOS | `~/Library/Application Support/FairyTapes/` |
 | Windows | `%APPDATA%\FairyTapes\` |
 
-A missing, unreadable, binary or oversized file, or an invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens copies back the choices (appearance, model folders) still left in the plug-ins' own files (else the defaults are used).
+A missing, unreadable, binary or oversized file, or an invalid value, falls back to the defaults, one setting at a time. Writes are atomic; a failed write is never fatal (the choice still applies to the open editor). You can delete either file safely: without `Common.prefs`, the next editor that opens copies back the choices (appearance, model folders) still left in the plug-ins' own files (else the defaults are used); RECALL MARKS was never kept in those files and goes back to Auto.
 
 ## NAM models
 

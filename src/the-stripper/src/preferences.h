@@ -6,7 +6,8 @@
  * Only what exists in The Stripper alone lives here: the meter times (METER HOLD, METER RELEASE) and the tab of the back
  * looked at last. The appearance (wear, notes layer, tape font, values font), RECALL MARKS and the NAM model folders are the
  * suite's common preferences, in Common.prefs (fairy_ui/common_prefs.h, spec 2026-12-18-common-prefs-design.md); the lines of
- * older versions for them ("wear=", "modelFolder=", ...) are ignored here and taken over once by loadCommonPrefsMigrated.
+ * older versions for them ("wear=", "modelFolder=", ...) are ignored here; loadCommonPrefsMigrated takes them over for each
+ * key still absent from Common.prefs.
  *
  * Format: UTF-8 lines "key=value"; '#' starts a comment; unknown keys and bad lines are ignored; a missing,
  * unreadable, oversized or corrupt file means defaults (each invalid value falls back on its own).

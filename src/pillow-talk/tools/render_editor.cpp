@@ -5,9 +5,10 @@
 //                      [flip=<0..1>] [cycles=<n>] [size=75|90|100|125] [recall] [moved] [recall-mode=auto|manual]
 //                      [notes=hide|show]
 // The seed and the tape texts go through the controller's decor (as a stored state would): text= writes on every tape
-// slot, textN= on slot N-1 (only the slots the seed and Wear show are drawn; the tool prints them). The wear level goes
-// through Editor::setWearLevel and the font through Editor::setTapeFont; without wear= / font= the defaults are drawn: the
-// tool points Common.prefs at a missing path next to out.png, so it never reads, migrates or writes the user's file. screwN= stores the user's rotation of screw N-1
+// slot, textN= on slot N-1 (only the slots the seed and Wear show are drawn; the tool prints them). wear= and font= are set
+// in the editor's copy of the common preferences before its views are built, as if chosen on the back (the file is not
+// written); without them the defaults are drawn: the tool points Common.prefs at a missing path next to out.png, so it
+// never reads, migrates or writes the user's file. screwN= stores the user's rotation of screw N-1
 // (added to its seeded angle) in the decor; the tool prints each screw's look and shown angle. values= goes through Editor::setHandwrittenValues;
 // window= and peaks= are the behaviour settings of the instance (stored in the decor, as the back panel does).
 // back draws the back of the panel (tab= SETTINGS, ROUTING or CREDITS) instead of the front; flip=<p> draws the turn from the
