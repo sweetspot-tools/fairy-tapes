@@ -579,10 +579,10 @@ row('SIZE',386,'editor size of this plugin');(function(){var Z=['75','90','100',
 /* behaviour (saved with the project): LATENCY, RECALL MARKS and MARK NOW, as the editor (ui/back_settings.h) */
 box(SC,102,462,364,'BEHAVIOUR','top');txt('saved with the project',SC+231,130,10,DIMW,'middle',700);
 row('LATENCY',146,'LIVE: no delay',SC+26);seg(SC+176,146,['MIX','LIVE'],LATENCY==='live'?1:0,function(i){LATENCY=i?'live':'mix';lsSet('dt_latency',LATENCY);refreshRO();},84);
-row('RECALL MARKS',194,'auto: set at every load',SC+26);seg(SC+176,194,['AUTO','MANUAL'],0,function(){},84);
+row('RECALL MARKS',194,'same for all projects',SC+26);seg(SC+176,194,['AUTO','MANUAL'],0,function(){},84);
 row('MARK NOW',242,'marks at the current values',SC+26);act(SC+176,242,120,'MARK NOW',markNow);
 box(24,484,952,120,'NOTES','top');
-['Appearance settings belong to you: they are kept in your preferences and apply to every project and every instance.',
+['Appearance settings and RECALL MARKS belong to you: they apply to every project and every Fairy Tapes plugin.',
  'LATENCY is saved in the project: MIX looks about 100 ms ahead (host compensated), LIVE has no delay but reduces breaths late.',
  'The wear layout (scratches, tape, screws) is generated once per instance from a saved seed: RE-ROLL gives a new one.',
  'Double-click a knob for its default, Alt + double-click for the recalled value (the blue mark); click a clip LED to clear it.'].forEach(function(s,i){txt(s,50,522+i*22,12,DIMW,'start',700);});

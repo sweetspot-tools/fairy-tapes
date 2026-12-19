@@ -174,11 +174,11 @@
 
 **Interfaces:** come il Task 4, con queste differenze. `applySetting(key, index, Prefs&)` e `applyBehaviourSetting(key, index, Behaviour&)` restano due funzioni: `applySetting` prende `(int, int, CommonPrefs&, Prefs&)` e dà `bool` per le chiavi comuni e `kSetSize`; `applyBehaviourSetting` perde `kSetRecallMode` e tiene `kSetLatency`. `applyRecallOnLoad(const double* values, Decor& d, RecallMode mode)`. L'editor ha già `applyRecallMode(uint32_t)` (riga 1012): diventa `applyRecallRow(RecallMode)` che aggiorna solo la riga del retro.
 
-- [ ] **Step 1: Test che falliscono**: gli stessi nomi di test del Task 4, riscritti sui test esistenti (`test_ui.cpp` per prefs e back settings, `test_editor.cpp`, `test_deep_throat.cpp` per il caricamento).
-- [ ] **Step 2: Esegui** `deep_throat_ui_tests`, `deep_throat_editor_tests`, `deep_throat_tests`. Atteso: falliscono.
-- [ ] **Step 3: Implementa** come il Task 4. Il decor viaggia in un messaggio al processore: la scelta del modo comune non lo attraversa più, quindi `Controller::editDecor` non si chiama per RECALL MARKS.
-- [ ] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
-- [ ] **Step 5: Documenti e commit** `feat(deep-throat): share appearance and recall marks settings across all plug-ins`.
+- [x] **Step 1: Test che falliscono**: gli stessi nomi di test del Task 4, riscritti sui test esistenti (`test_ui.cpp` per prefs e back settings, `test_editor.cpp`, `test_deep_throat.cpp` per il caricamento).
+- [x] **Step 2: Esegui** `deep_throat_ui_tests`, `deep_throat_editor_tests`, `deep_throat_tests`. Atteso: falliscono.
+- [x] **Step 3: Implementa** come il Task 4. Il decor viaggia in un messaggio al processore: la scelta del modo comune non lo attraversa più, quindi `Controller::editDecor` non si chiama per RECALL MARKS.
+- [x] **Step 4: Esegui** gli stessi target. Atteso: nessun `FAIL`.
+- [x] **Step 5: Documenti e commit** `feat(deep-throat): share appearance and recall marks settings across all plug-ins`.
 
 ---
 

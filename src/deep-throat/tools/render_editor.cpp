@@ -14,11 +14,11 @@
 // slot, textN= on slot N-1 (only the slots the seed and Wear show are drawn; the tool prints them), screwN= is the user's
 // rotation of screw N-1. latency= sets BEHAVIOUR > LATENCY of the instance decor the same way (LIVE: the amber
 // "LEVEL DETECTOR . LIVE" in MODE, LIVE selected on SETTINGS). wear=, font= and values= go through
-// Editor::setWearLevel / setTapeFont / setValuesFont; without them the user preferences file decides, as when the
-// editor opens. recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns
+// Editor::setWearLevel / setTapeFont / setValuesFont; without them the user's common preferences file (Common.prefs)
+// decides, as when the editor opens. recall sets the recall marks at the current values (MARK NOW, stored in the decor); moved then turns
 // INPUT GAIN, TONE, COMP AMOUNT and EQ AMOUNT away from them, so their blue pen marks show (use after recall).
-// recall-mode= is the RECALL MARKS setting of the instance; notes= the NOTES LAYER preference (HIDE hides the marks). The
-// tool prints the marks shown. cycles=<n> builds
+// recall-mode= and notes= are the RECALL MARKS and NOTES LAYER common preferences (HIDE hides the marks; the file is not
+// written, the choice only applies to this render). The tool prints the marks shown. cycles=<n> builds
 // and removes the editor's views n times first (for leak checkers). Used to check the code-drawn GUI against
 // docs/mockups/deep_throat_rack.html on a machine without a host.
 #include "controller.h"
@@ -70,6 +70,7 @@ struct EditorPreview {
     int back = -1;     // -1: front only, 0..3 one tab of the back, 4 every tab
     int size = -1;     // -1: from the preferences, else EditorSize
     int notes = -1;    // -1: from the preferences, 0 hide, 1 show
+    int recallMode = -1;   // -1: from the preferences, 0 auto, 1 manual
   };
   static constexpr const char* kTabNames[] = {"settings", "modes", "routing", "credits"};
 
@@ -137,10 +138,14 @@ struct EditorPreview {
     if (opt.font >= 0) ed.setTapeFont(static_cast<TapeFont>(opt.font));
     if (opt.values >= 0) ed.setValuesFont(opt.values == 1);
     if (opt.size >= 0) ed.setSize(static_cast<EditorSize>(opt.size));   // no host: the window is just reported
-    if (opt.notes >= 0) {
-      ed.prefs_.notes = opt.notes == 1;
+    if (opt.notes >= 0) {   // as if chosen on the back (the file is not written)
+      ed.common_.notesShown = opt.notes == 1;
       ed.applyNotesLayer();
       if (ed.back_) ed.back_->setSelected(kSetNotes, opt.notes);
+    }
+    if (opt.recallMode >= 0) {
+      ed.common_.recallMarks = FairyTapes::Ui::recallModeFromIndex(opt.recallMode);
+      ed.applyRecallRow(ed.common_.recallMarks);
     }
     const PixelSize window = ed.windowSize();
     const double zoom = FairyTapes::Ui::frameZoom(ed.scale_, ed.size_);
@@ -327,9 +332,7 @@ int main(int argc, char** argv) {
         ctl.setParamNormalized(id, v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v);
       }
     } else if (!std::strncmp(argv[i], "recall-mode=", 12)) {
-      Decor d = ctl.decor();
-      d.behaviour.recallMode = !std::strcmp(argv[i] + 12, "manual") ? 1u : 0u;
-      ctl.editDecor(d);
+      opt.recallMode = !std::strcmp(argv[i] + 12, "manual") ? 1 : 0;
     }
   }
   const bool ok = Ui::EditorPreview::render(ctl, argv[1], opt);

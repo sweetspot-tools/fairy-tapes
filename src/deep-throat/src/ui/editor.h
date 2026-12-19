@@ -13,8 +13,15 @@
 // Back of the panel (shared FairyTapes::Ui::BackView, contents from ui/back_settings.h: SETTINGS, MODES, ROUTING,
 // CREDITS): "BACK ->" turns the panel (FairyTapes::Ui::PanelFlip, about 0.8 s, run by the UI timer), "<- BACK" turns it
 // again; a text field open on a tape or a value is confirmed first. The editor remembers the tab while it lives. The
-// SETTINGS choices change the preferences: applied at once and saved in the file read at open (a failed write is
-// ignored, the choice stays for the session); RE-ROLL gives the instance a new seed. BEHAVIOUR > LATENCY (MIX / LIVE,
+// SETTINGS choices change the preferences: applied at once and saved (a failed write is ignored, the choice stays for the
+// session): wear, notes layer, tape font, values font and RECALL MARKS in the suite's Common.prefs, SIZE in
+// DeepThroat.prefs; RE-ROLL gives the instance a new seed.
+// Common preferences (spec 2026-12-18-common-prefs-design.md): Common.prefs (fairy_ui/common_prefs.h) is read when the
+// editor is made and opens (loadCommon: loadCommonPrefsMigrated, so the choices of older versions are taken over once) and
+// followed while the editor lives: about once a second (kCommonPollTicks timer ticks) a CommonPrefsWatcher looks at the
+// file and what another instance or plug-in changed is applied (pollCommon). A choice on the back writes only its own key
+// (updateCommonPrefs) and applies to this editor even when the file cannot be written. RECALL MARKS does not go through
+// the instance decor: the project is not marked modified by it. BEHAVIOUR > LATENCY (MIX / LIVE,
 // spec 9b) goes to the instance decor (Controller::editDecor: saved with the project, sent to the processor, latency
 // restart asked of the host); with LIVE the front shows "LEVEL DETECTOR . LIVE" in amber in MODE, under the mode
 // buttons, and the faint detector tag of BREATH says LEVEL in every mode.
@@ -22,12 +29,13 @@
 // mandatory for every plug-in, DESIGN_SYSTEM.md 2026-12-04; model: Pillow Talk's editor): a blue pen mark on the scale of
 // every knob that moved by 2 % or more from the value it had at the project load (RECALL MARKS AUTO) or at the last MARK
 // NOW (back, BEHAVIOUR); the marks live in the instance decor (state v4), MARK NOW stores the current values there
-// (Controller::editDecor). Knobs only. NOTES LAYER (APPEARANCE, a preference) shows or hides them. Alt/Ctrl + double click
+// (Controller::editDecor); the mode is a common preference (the one the processor and the controller use at the next
+// project load). Knobs only. NOTES LAYER (APPEARANCE, a common preference) shows or hides them. Alt/Ctrl + double click
 // on a knob returns it to its mark while the mark shows (AnalogKnob::altDoubleClickTarget), else the plain double click
 // gives the default.
-// Wear: the seed comes from the instance decor (Controller::decor, saved with the project), the level from the user
-// preferences (ui/prefs.h, read when the editor opens; a missing or bad file gives Light / Zeyada / values in the tape
-// font). The marks change in place when the seed or the level changes (no rebuild); the UI timer polls
+// Wear: the seed comes from the instance decor (Controller::decor, saved with the project), the level from the common
+// preferences (Common.prefs, read when the editor is made and opens; a missing or bad file gives Light / Zeyada / values
+// in the tape font). The marks change in place when the seed or the level changes (no rebuild); the UI timer polls
 // Controller::decorRevision and applies a changed decor (state recall, undo, another editor) only then.
 // Paper tapes: placed by layoutFromSeed (ui/decor.h) for the seed and the Wear level, written in the tape font of the
 // preferences; a click opens a text field over the tape (Enter or leaving it confirms, Escape cancels) and the text
@@ -54,6 +62,7 @@
 #include "ui/layout.h"
 #include "ui/prefs.h"
 
+#include "fairy_ui/common_prefs.h"
 #include "fairy_ui/flip_view.h"
 #include "fairy_ui/skin.h"
 #include "fairy_ui/tape_font.h"
@@ -112,6 +121,8 @@ public:
   // Wear seed when the controller is not Deep Throat's (cannot happen in the plug-in).
   static constexpr uint32_t kFallbackWearSeed = FairyTapes::Ui::kDefaultWearSeed;
   static constexpr int kNumScrewViews = 4;   // one per kScrewPos (checked against the state in editor.cpp)
+  // The timer looks at Common.prefs every this many ticks: about once a second at its 30 ms.
+  static constexpr int kCommonPollTicks = 33;
   // Timer runs (30 ms) with no display value from the host after which processing counts as stopped (about 0.5 s; the
   // processor writes every 16 ms) and the displays show neutral values.
   static constexpr int kDisplayStaleRuns = 17;
@@ -195,11 +206,20 @@ private:
   // Removes the text field; without `confirm` what was typed is dropped (Escape).
   void closeValueEdit(bool confirm);
 
-  // Reads the preferences in `file` (any problem: the defaults) and applies them; with `withSize` also SIZE (the window).
-  // The constructor passes prefsPath() with SIZE; open() reads the rest again (reloadAppearanceOnOpen).
+  // Reads this plug-in's preferences in `file` (any problem: the defaults); with `withSize` applies SIZE (the window).
+  // The constructor passes prefsPath() with SIZE; open() reads it again without (reloadAppearanceOnOpen). SIZE chosen on
+  // the back is written to `file`.
   void loadAppearance(const std::filesystem::path& file, bool withSize = true);
-  // The preferences again when the view opens: Wear and the fonts may have changed in another instance since this editor
-  // was made; SIZE is not read again (the host was told the window size, it changes only from the back).
+  // The common preferences (Common.prefs at commonPrefsPath(); the per-plug-in files taken over once, any problem: the
+  // defaults) read and applied: wear, tape font, values font, notes layer and the rows of the back. The watcher starts in
+  // step with the file, so its first poll changes nothing.
+  void loadCommon();
+  // From the timer (and the tests): when the watcher saw Common.prefs change, what differs from this editor is applied.
+  void pollCommon();
+  // `c` becomes the editor's common preferences; only what differs is applied (no redraw for an unchanged value).
+  void applyCommon(const FairyTapes::Ui::CommonPrefs& c);
+  // The preferences again when the view opens: the common ones may have changed since this editor was made; SIZE is not
+  // read again (the host was told the window size, it changes only from the back).
   void reloadAppearanceOnOpen();
   // The window for a host factor and a SIZE: the reported size (setRect), the frame's zoom and, while the views are
   // shown, a request to the host (IPlugFrame::resizeView). The host may refuse: then everything stays as it was and false
@@ -233,13 +253,13 @@ private:
   void applyBackWear();
   // Turns the panel to the back (true) or to the front; open text fields are confirmed first.
   void startFlip(bool toBack);
-  // A SETTINGS choice on the back: applied to the preferences, saved (a failed write is ignored) and shown at once; a
-  // BEHAVIOUR choice goes to the instance decor instead.
+  // A SETTINGS choice on the back: applied to the preferences, saved (a failed write is ignored) and shown at once (only
+  // the field of its row goes to Common.prefs, over the file as it is now); LATENCY goes to the instance decor instead.
   void changeSetting(int key, int index);
   // The LATENCY of the instance (decor) on the back's row and in the front's texts (MODE, BREATH tag).
   void applyLatency(LatencyMode latency);
-  // RECALL MARKS of the instance (decor) on the back's row.
-  void applyRecallMode(uint32_t mode);
+  // RECALL MARKS (a common preference) on the back's row; nothing else changes: the marks are set at a project load.
+  void applyRecallRow(FairyTapes::Ui::RecallMode mode);
   // Recall marks: MARK NOW (the current values into the instance decor), the pen marks of every knob, NOTES LAYER.
   void markRecallNow();
   void updateRecallMarks();
@@ -272,21 +292,26 @@ private:
   // plug-in shows neutral values, not the last ones, until the first new display value arrives.
   int displayIdleRuns_ = kDisplayStaleRuns;
 
-  // Appearance from the user preferences (defaults until open() reads them). prefs_ always holds what is applied;
-  // prefsFile_ is where a SETTINGS choice is saved (empty: nowhere, e.g. in the tests and the render tool).
+  // This plug-in's preferences (SIZE), as loaded and changed on the back; prefsFile_ is where a SIZE choice is saved
+  // (empty: nowhere, e.g. in the tests and the render tool).
   Prefs prefs_;
   std::filesystem::path prefsFile_;
+  // The common preferences, as loaded, followed and changed on the back; commonFile_ is Common.prefs (empty when the
+  // folder is not known: the choices apply to this editor only).
+  std::filesystem::path commonFile_;
+  FairyTapes::Ui::CommonPrefs common_;
+  FairyTapes::Ui::CommonPrefsWatcher commonWatcher_{std::filesystem::path()};   // follows commonFile_ (made by loadCommon)
+  int commonTicks_ = 0;                      // timer ticks since the last look at commonFile_
   Controller* owner_ = nullptr;   // the same object as getController(), when it is Deep Throat's controller
   WearLevel wearLevel_ = WearLevel::Light;
   TapeFont tapeFont_ = TapeFont::Zeyada;
   // The yellow values (under the knobs, the Comp selectors, the amber read-outs) in the tape font or in plain text.
   bool valuesHandwritten_ = true;
-  FairyTapes::Ui::TapeFontId valuesFont_ = FairyTapes::Ui::TapeFontId::Zeyada;   // tapeFontIdOf(tapeFont_)
+  FairyTapes::Ui::TapeFontId valuesFont_ = FairyTapes::Ui::TapeFontId::Zeyada;   // the same font as tapeFont_
 
   // The instance decor as last seen (seed_ also varies the handwriting per control).
   uint32_t seed_ = kFallbackWearSeed;
   LatencyMode latency_ = LatencyMode::Mix;   // BEHAVIOUR > LATENCY of the instance
-  uint32_t recallMode_ = 0;                  // BEHAVIOUR > RECALL MARKS of the instance (0 Auto, 1 Manual)
   RecallMarks recall_;                       // the decor's recall marks
   uint32_t decorRevision_ = 0;
   bool decorKnown_ = false;
