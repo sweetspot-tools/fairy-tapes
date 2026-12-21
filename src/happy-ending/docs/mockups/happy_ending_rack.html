@@ -349,8 +349,8 @@ function recallStroke(cx,cy,R,v,seed){var rr=mulberry32(seed>>>0),a=(225-270*v)*
 function markNow(){RECALL.forEach(function(k){k.rec=k.get();k.paint();});}
 function showNotes(on){NOTES=on;lsSet('he_notes',on?'1':'0');RECALL.forEach(function(k){k.paint();});}
 /* steps and end labels may be functions: the scale of a knob can change with a mode (high pass on the Side) */
-function knob(cx,cy,label,steps,fmt,end,state,key,def,p,Rk){
-  var R=Rk||17,g=el('g',{},p),dots=el('g',{},g);
+function knob(cx,cy,label,steps,fmt,end,state,key,def,p,Rk,dotEvery){
+  var R=Rk||17,g=el('g',{},p),dots=el('g',{},g),de=dotEvery||1;   /* de: steps per printed dot (INPUT and OUTPUT GAIN: 4, one dot every 2 dB) */
   function S(){return typeof steps==='function'?steps():steps;}
   function E(){return typeof end==='function'?end():end;}
   var ex=(R+8)*0.7071,e0=txt('',cx-ex-3,cy+ex+9,7.5,W,'end',700,g),e1=txt('',cx+ex+3,cy+ex+9,7.5,W,'start',700,g);
@@ -365,7 +365,7 @@ function knob(cx,cy,label,steps,fmt,end,state,key,def,p,Rk){
   var hit=el('circle',{cx:cx,cy:cy,r:R+12,fill:'transparent'},k);
   function draw(){var st=S(),n=st.length;if(state[key]>n-1)state[key]=n-1;
     while(dots.firstChild)dots.removeChild(dots.firstChild);
-    for(var i=0;i<n;i++){var a=polar(cx,cy,R+8,225-270*i/(n-1));el('circle',{cx:a[0],cy:a[1],r:(i===0||i===n-1||i===def)?1.8:1.1,fill:W},dots);}
+    for(var i=0;i<n;i+=de){var a=polar(cx,cy,R+8,225-270*i/(n-1));el('circle',{cx:a[0],cy:a[1],r:(i===0||i===n-1||i===def)?1.8:1.1,fill:W},dots);}
     e0.textContent=E()[0];e1.textContent=E()[1];
     var ang=225-270*state[key]/(n-1);pg.setAttribute('transform','rotate('+(-ang)+' '+cx+' '+cy+')');vt.textContent=fmt(st[state[key]]);rk.paint();}
   function set(v){v=Math.max(0,Math.min(S().length-1,v));if(v!==state[key]){state[key]=v;draw();REDRAW();}}
@@ -734,7 +734,7 @@ var GB=false,IO={},GAINIO=[];for(var gq=-24;gq<=24;gq++)GAINIO.push(gq/2);
 function ioflat(){Object.assign(IO,{gin:24,gout:24});GB=false;if(window.LD)Object.assign(LD,{l:0,applied:0,tg:0,flash:0});}ioflat();
 function fmtDb(v){return (v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+' dB';}
 box(24,92,130,190,'INPUT','bottom');
-var ioIn=el('g',{});knob(89,188,'GAIN',GAINIO,fmtDb,['-12','+12'],IO,'gin',24,ioIn,22);
+var ioIn=el('g',{});knob(89,188,'GAIN',GAINIO,fmtDb,['-12','+12'],IO,'gin',24,ioIn,22,4);
 /* LEVEL: peak meters IN / OUT and clip LEDs as in The Stripper, plus the loudness readout (LUFS, no true peak) */
 box(160,92,652,190,'LEVEL','bottom');
 var LX=242,STEP=24,NL=15,OFFL='#2a2a2c',GRN='#37d04a';
@@ -773,7 +773,7 @@ button(1001,230,'TARGET',YEL,function(){return LD.tg!==0;},function(){LD.tg=(LD.
 function applyLoud(){if(LD.l===LD.applied)return;LD.applied=LD.l;var v=LOUDS[LD.l],cl=function(x){return Math.max(0,Math.min(1,x));};
   LDX.clip=1.5*cl(v/3.33);LDX.thr=3*cl((v-3.33)/3.33);LDX.fin=cl((v-6.67)/3.33);}
 box(1036,92,220,190,'OUTPUT','bottom');
-var ioOut=el('g',{});knob(1110,188,'GAIN',GAINIO,fmtDb,['-12','+12'],IO,'gout',24,ioOut,22);
+var ioOut=el('g',{});knob(1110,188,'GAIN',GAINIO,fmtDb,['-12','+12'],IO,'gout',24,ioOut,22,4);
 button(1227,130,'BYPASS',RED,function(){return GB;},function(){GB=!GB;},svg);
 var ceilG=el('g',{});button(1227,230,'CEIL',YEL,function(){return Lm.ceil!==1;},function(){Lm.ceil=(Lm.ceil+1)%CEILS.length;},ceilG,function(){return CEILS[Lm.ceil].toFixed(1)+' dB';});
 var FINEMAX=0,VIBEMAX=0;

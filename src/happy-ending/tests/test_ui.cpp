@@ -403,8 +403,13 @@ void test_silkscreen_items_cover_controls() {
       if (c.kind == Kind::Knob) {
         ASSERT_TRUE(it.kind == PrintKind::Knob && it.capRadius == c.capRadius);
         ASSERT_TRUE(it.lo == c.lo && it.hi == c.hi && !it.lo.empty() && !it.hi.empty());
-        // One dot per step, as the preview's knob(): the bigger dot on the default step.
-        ASSERT_TRUE(it.steps == kParams[c.id].steps && it.defaultStep == kParams[c.id].defaultIndex);
+        // One dot per printed step, as the preview's knob(): the bigger dot on the default step. INPUT and OUTPUT GAIN
+        // (49 steps of 0.5 dB) print one dot every 2 dB, 13 like CLIP DRIVE and PUSH: 49 dots made a ring unlike the
+        // others (2026-12-21).
+        const int stride = scaleDotStride(c.id);
+        ASSERT_TRUE((kParams[c.id].steps - 1) % stride == 0 && kParams[c.id].defaultIndex % stride == 0);
+        ASSERT_TRUE(it.steps == (kParams[c.id].steps - 1) / stride + 1 && it.defaultStep == kParams[c.id].defaultIndex / stride);
+        ASSERT_TRUE(it.steps <= 21);   // no ring denser than the 21-step knobs
       } else if (c.kind == Kind::Cycle) {
         ASSERT_TRUE(it.kind == PrintKind::Cycle);
       } else {
@@ -420,6 +425,7 @@ void test_silkscreen_items_cover_controls() {
   for (const PrintedItem& it : items)
     if (it.id == actionPrintId(Action::Match) && it.kind == PrintKind::Button && it.name == "MATCH") ++match;
   ASSERT_TRUE(match == 1);
+  ASSERT_TRUE(scaleDotStride(kInputGain) == 4 && scaleDotStride(kOutputGain) == 4 && scaleDotStride(kLoudness) == 1);
   // HI PASS FREQ is printed a second time with the SIDE scale (the editor shows one of the two, as the M/S says)
   const ControlSpec* hp = controlOf(kHpFreq);
   int side = 0;

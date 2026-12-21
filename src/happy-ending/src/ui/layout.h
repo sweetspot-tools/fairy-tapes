@@ -642,6 +642,11 @@ constexpr bool tagDimmed(Box b, const UiState& s) { return printedDimmed(stageOf
 // ---- Silkscreen: the printed parts of every control (fairy_ui/silkscreen.h); ids are ParamIDs ----------------------
 // Knobs, on/off buttons, cycling selectors and MATCH, keyed by printId (each LISTEN button its own key); HI PASS FREQ once
 // more with the SIDE scale (kHpSidePrintId). The face-lit choices and the DYN buttons carry their names on the faces.
+// Steps per printed dot of a knob's scale. INPUT and OUTPUT GAIN have 49 steps of 0.5 dB: one dot each made a dense ring
+// unlike every other knob, so they print one dot every 2 dB (13 dots, 0 dB the big one; 2026-12-21). The knob still moves
+// in 0.5 dB steps.
+constexpr int scaleDotStride(VstParamID id) { return id == kInputGain || id == kOutputGain ? 4 : 1; }
+
 inline std::vector<FairyTapes::Ui::PrintedItem> silkscreenItems() {
   using FairyTapes::Ui::PrintedItem;
   using FairyTapes::Ui::PrintKind;
@@ -658,8 +663,9 @@ inline std::vector<FairyTapes::Ui::PrintedItem> silkscreenItems() {
       it.capRadius = c.capRadius;
       it.lo = c.lo;
       it.hi = c.hi;
-      it.steps = kParams[c.id].steps;              // one dot per step, as the preview's knob()
-      it.defaultStep = kParams[c.id].defaultIndex;
+      const int stride = scaleDotStride(c.id);
+      it.steps = (kParams[c.id].steps - 1) / stride + 1;   // one dot per printed step, as the preview's knob()
+      it.defaultStep = kParams[c.id].defaultIndex / stride;
     } else {
       const Point p = faceCentre(c);
       it.kind = c.kind == Kind::Cycle ? PrintKind::Cycle : PrintKind::Button;

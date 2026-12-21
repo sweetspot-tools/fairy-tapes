@@ -356,3 +356,8 @@ Spec della suite `docs/superpowers/specs/2026-12-18-common-prefs-design.md`, pia
 - **Copertura della spec:** §3 riga di servizio → Task 4, 9, 10; §4 schermo → Task 2, 6, 11; §5 stadi e comandi → Task 4, 9; §5.1 LISTEN e §5.5 SET (non salvati, spenti alla chiusura) → Task 9; §6 MATCH → Task 9; §7 grafica (sigle, layout, usura, viti, retro con SIZE e OVERSAMPLING, BUTTONS, ROUTING) → Task 1, 4, 8, 12-14; §8 licenze nei CREDITS → Task 14; §9 stato (LISTEN/SET fuori dallo stato, display) → Task 2, 3; §11 editor → Task 16; §13 scelte tecniche dell'editor → Task 1-3, 6, 9, 13; minori rimandati del registro (LISTEN e via dissolti, setter solo al cambio, `add_dependencies`, numero digitato su HI PASS SIDE) → Task 15, vincoli globali, Task 5.
 - **Coerenza dei tipi:** `EditorSize`, `BackLayout` con la larghezza (Task 1) usati nei Task 7, 8 e 13; `Decor` (Task 3) nei Task 7 e 12; i nuovi `DisplayID` (Task 2) nei Task 6, 10, 11; `ControlSpec`, `UiState` (Task 4) nei Task 5, 9-11; `ScreenView`, `EqCurves`, `ScrollHistory` (Task 6) nei Task 9 e 11; `Prefs` (Task 7) nei Task 12 e 13.
 - **Coordinate:** vengono dalla preview con la regola dei gruppi; i test del Task 4 fissano invarianti (parametri legati una volta, rettangoli dentro i riquadri, IN in alto a destra), non i pixel; il controllo dei pixel è a occhio sui render.
+
+### Nota (2026-12-21): ghiera di INPUT e OUTPUT (spec §13, "Usura e caratteri")
+
+- [x] Un puntino ogni 2 dB sulle due GAIN (`scaleDotStride`), test in `test_silkscreen_items_cover_controls` visto non compilare, poi verde; preview (`knob(..., dotEvery)`) e `panel.png` rigenerata.
+- [x] Retro cliccabile in un host: correzione comune di `BackView` (`shared/ui`, piano dello Stripper Task 24).
