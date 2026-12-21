@@ -234,6 +234,46 @@ void test_unrouted_sidechain_does_not_key_the_compressor() {
   CHECK(keyed < 0.1);   // a routed but silent key keeps it open
 }
 
+// Steady 1 kHz sine through the compressor alone: output level re input (dB) and the gain reduction meter (dB) at the end.
+struct CompressorLevel { double gainDb, grDb; };
+CompressorLevel compressorLevel(double strip, double mode, double amount, float amp) {
+  Host h; CHECK(h.open());
+  MockChanges c; c.set(kStripMode, strip); c.set(kCompressorMode, mode); c.set(kCompressAmount, amount);
+  for (const auto id : {kBypassEQ, kBypassLPHP, kBypassDrive, kBypassLimiter, kBypassGate}) c.set(id, 1.0);
+  h.sine(amp, 1000.0, &c);
+  double in = 0.0, out = 0.0;
+  for (int b = 0; b < 1600; ++b) {
+    h.sine(amp, 1000.0);
+    if (b < 1552) continue;
+    for (int i = 0; i < 64; ++i) { in += static_cast<double>(h.inL[i]) * h.inL[i]; out += static_cast<double>(h.outL[i]) * h.outL[i]; }
+  }
+  const double gr = -20.0 * std::log10(1.0 - h.last(kMeterGrComp));
+  h.close();
+  return {10.0 * std::log10(out / in), gr};
+}
+
+// AMOUNT sets how hard the compressor works, not how loud it plays: a steady -18 dBFS sine (the reference level) comes out
+// at its input level over the whole travel, in the four characters. Before, VOICE added 3.5 dB at rest and DRUMS went from
+// -10 dB to +26 dB, so the knob acted as a volume control. At rest (AMOUNT 0) nothing compresses up to -6 dBFS.
+void test_compress_amount_keeps_the_reference_level() {
+  struct Character { const char* name; double strip, mode; };
+  const Character characters[] = {{"VOICE", kStripModeChannel, 0.0}, {"DRUMS", kStripModeChannel, 0.5},
+                                  {"CLASSIC", kStripModeChannel, 1.0}, {"BUS", kStripModeMixBus, 0.0}};
+  const float reference = static_cast<float>(std::pow(10.0, -18.0 / 20.0));
+  for (const auto& ch : characters) {
+    for (int k = 0; k <= 20; ++k) {
+      const double amount = k / 20.0;
+      const auto level = compressorLevel(ch.strip, ch.mode, amount, reference);
+      if (!(std::fabs(level.gainDb) < 1.0))
+        std::fprintf(stderr, "  %s amount %.2f: %+.2f dB at -18 dBFS\n", ch.name, amount, level.gainDb);
+      CHECK(std::fabs(level.gainDb) < 1.0);
+    }
+    const auto rest = compressorLevel(ch.strip, ch.mode, 0.0, 0.5f);
+    if (!(rest.grDb < 0.5)) std::fprintf(stderr, "  %s at rest: %.2f dB of reduction at -6 dBFS\n", ch.name, rest.grDb);
+    CHECK(rest.grDb < 0.5);
+  }
+}
+
 // Output of a fresh plug-in after a few blocks, with the given parameter values set once.
 std::vector<float> outputWith(std::initializer_list<std::pair<PID, double>> params) {
   Host h; CHECK(h.open());
@@ -507,6 +547,7 @@ int main() {
   test_global_bypass_is_transparent_and_only_input_output_clip();
   test_compressor_gain_reduction_uses_the_ssl_encoding();
   test_unrouted_sidechain_does_not_key_the_compressor();
+  test_compress_amount_keeps_the_reference_level();
   test_bus_compressor_keeps_state_across_blocks();
   test_channel_compressors_keep_state_across_blocks();
   test_bus_compressor_restarts_after_a_stop_or_bypass_flush();

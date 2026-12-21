@@ -446,4 +446,7 @@ Due correzioni separate, in due commit (la prima in `shared/ui`, la seconda nel 
 - [x] HIGH PASS logaritmico (`eqNormToHPFFreq`, `eqHPFFreqToNorm`), stato v14 con conversione dei valori vecchi; test in `test_params.cpp` e `test_state.cpp`.
 - [x] Meter IN dopo INPUT (`processor.cpp`); test `test_input_meter_follows_the_input_knob`, visto fallire. ROUTING, preview, immagini, README, `docs/CONTROLS.md`.
 - [x] Sidechain `kAux` spento all'avvio, letto solo quando l'host lo attiva; test `test_unrouted_sidechain_does_not_key_the_compressor`, visto fallire.
+- [x] AMOUNT tarato: soglie distribuite sulla corsa, recupero automatico a −18 dBFS (`compression_stub.cpp`); test `test_compress_amount_keeps_the_reference_level`, visto fallire.
+- [x] Trasformatori con il polo esatto alla frequenza del profilo (`shared/hardware_emulation`); test `hardware_emulation_tests`, visto fallire.
+- [x] HIGH PASS fuori a 20 Hz, aperto progressivamente da 30 Hz; test `test_fourkeq_hpf_opens_at_the_bottom`, visto fallire.
 - [ ] Prova d'ascolto in un host (VOICE e DRUMS con AMOUNT basso, corsa dell'HIGH PASS, retro cliccabile), build Windows e macOS.

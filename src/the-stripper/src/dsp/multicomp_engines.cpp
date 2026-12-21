@@ -94,8 +94,9 @@ void MultiCompOpto::setParams(float amount, float mix) {
 void MultiCompOpto::processStereo(float* left, float* right, int numSamples,
                                   const float* sidechainL, const float* sidechainR) {
   const float dryMul = 1.f - mix_;
-  const float wetMul = mix_;
-  const float sidechainGain = dbToGain(4.f + peakReduction_ * 0.36f);
+  const float wetMul = mix_ * makeup_;   // the automatic makeup acts on the compressed signal only
+  // PEAK REDUCTION: -10 dB of detector gain at 0 (no reduction up to 0 dBFS), +40 dB at full travel.
+  const float sidechainGain = dbToGain(-10.f + peakReduction_ * 0.5f);
   const float fastAttackCoeff = std::exp(-1.f / static_cast<float>(T4B_FAST_ATTACK * sampleRate_));
   const float fastReleaseCoeff = std::exp(-1.f / static_cast<float>(T4B_FAST_RELEASE * sampleRate_));
   const float slowPersistCoeff = std::exp(-1.f / static_cast<float>(T4B_SLOW_PERSISTENCE * sampleRate_));
@@ -218,7 +219,7 @@ void MultiCompFET::setParams(float amount, float mix) {
 void MultiCompFET::processStereo(float* left, float* right, int numSamples,
                                  const float* sidechainL, const float* sidechainR) {
   const float dryMul = 1.f - mix_;
-  const float wetMul = mix_;
+  const float wetMul = mix_ * makeup_;   // the automatic makeup acts on the compressed signal only
   const float threshold = dbToGain(FET_THRESHOLD_DB);
   const float inputGainLin = dbToGain(inputGainDb_);
   const float ratio = 4.f;
@@ -287,7 +288,7 @@ void MultiCompVCA::prepare(double sampleRate) {
 }
 
 void MultiCompVCA::setParams(float amount, float mix) {
-  thresholdDb_ = 6.f - amount * 30.f;  // +6 to -24 dB
+  thresholdDb_ = -amount * 36.f;  // 0 to -36 dBFS: nothing at rest, the travel spread over program levels
   ratio_ = 3.f;
   mix_ = clamp(mix, 0.f, 1.f);
 }
@@ -295,7 +296,7 @@ void MultiCompVCA::setParams(float amount, float mix) {
 void MultiCompVCA::processStereo(float* left, float* right, int numSamples,
                                  const float* sidechainL, const float* sidechainR) {
   const float dryMul = 1.f - mix_;
-  const float wetMul = mix_;
+  const float wetMul = mix_ * makeup_;   // the automatic makeup acts on the compressed signal only
   const float thresholdLin = dbToGain(thresholdDb_);
   const float rmsAlpha = std::exp(-1.f / static_cast<float>(VCA_RMS_TIME * sampleRate_));
   const float attackTime = 0.003f;
@@ -397,7 +398,7 @@ void MultiCompBus::prepare(double sampleRate) {
 }
 
 void MultiCompBus::setParams(float amount, float mix, float transient) {
-  thresholdDb_ = 6.f - amount * 30.f;
+  thresholdDb_ = -amount * 30.f;  // 0 to -30 dBFS
   ratio_ = 2.5f;
   mix_ = clamp(mix, 0.f, 1.f);
   transientAmount_ = std::isfinite(transient) ? clamp(transient, 0.f, 1.f) : 0.f;
@@ -406,7 +407,7 @@ void MultiCompBus::setParams(float amount, float mix, float transient) {
 void MultiCompBus::processStereo(float* left, float* right, int numSamples,
                                 const float* sidechainL, const float* sidechainR) {
   const float dryMul = 1.f - mix_;
-  const float wetMul = mix_;
+  const float wetMul = mix_ * makeup_;   // the automatic makeup acts on the compressed signal only
   const float thresholdLin = dbToGain(thresholdDb_);
   const float hpAlpha = std::min(1.f, static_cast<float>(BUS_HP_FREQ / sampleRate_));
   const float attackTime = BUS_ATTACK_MS * 0.001f;

@@ -17,6 +17,8 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 | **Drums**               | Vintage FET (1176)   | Drums, percussion, punch | Very fast attack, aggressive. Fits drums and transient-heavy material. |
 | **Classic**             | Classic VCA (dbx 160)| Bass, punch, general | OverEasy soft knee, punchy; ideal for bass and all-round use. |
 
+**Amount** sets how hard the compressor works, not how loud it plays. A steady signal at the reference level of −18 dBFS comes out at its input level over the whole travel, in every character (automatic makeup). Louder parts come down, quieter parts come up. At 0% nothing compresses up to −6 dBFS.
+
 **Parameter:** One enum (or stepped) parameter **Compressor Mode** (Channel only), values 0…2 → Voice, Drums, Classic. In Mix bus mode the editor hides the three buttons and the processor ignores the parameter (its value is kept); the engine is always Bus.
 
 ---

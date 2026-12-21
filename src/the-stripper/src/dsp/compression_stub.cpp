@@ -22,6 +22,34 @@ void CompressionStub::prepare(int /* maxBlockSize */) {
   markBusIdle();
 }
 
+namespace {
+// Automatic makeup per character, every 0.05 of AMOUNT: minus the level a steady 1 kHz sine at -18 dBFS (the reference
+// level) takes through the engine at 48 kHz. With it the reference comes out at its input level over the whole travel, so
+// AMOUNT changes the dynamics and not the loudness (measured on 2026-12-21; the test fails if an engine drifts from it).
+constexpr int kMakeupPoints = 21;
+constexpr float kMakeupDb[4][kMakeupPoints] = {
+    // Opto (VOICE): +3.5 dB of tube and transformers at rest, then the reduction.
+    {-3.54f, -3.54f, -3.54f, -3.54f, -3.54f, -3.54f, -3.54f, -3.00f, -1.51f, 0.13f, 1.84f,
+     3.60f, 5.37f, 7.16f, 8.96f, 10.76f, 12.56f, 14.35f, 16.15f, 17.94f, 19.72f},
+    // FET (DRUMS): the input gain (-10 to +40 dB) into a fixed threshold, minus the reduction.
+    {9.93f, 7.43f, 4.93f, 2.43f, -0.07f, -2.57f, -5.06f, -7.56f, -9.19f, -10.62f, -12.06f,
+     -13.49f, -14.92f, -16.35f, -17.78f, -19.21f, -20.61f, -22.00f, -23.40f, -24.81f, -26.22f},
+    // VCA (CLASSIC)
+    {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
+     0.f, 0.15f, 0.92f, 2.46f, 4.05f, 5.23f, 6.43f, 7.63f, 8.82f, 10.02f},
+    // Bus (Mix bus): transformers -0.05 dB at rest.
+    {0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f,
+     0.05f, 0.06f, 0.88f, 1.75f, 2.62f, 3.50f, 4.38f, 5.26f, 6.15f, 7.04f},
+};
+
+float makeupDb(int engine, float amount) {
+  const float x = std::max(0.f, std::min(1.f, amount)) * (kMakeupPoints - 1);
+  const int i = std::min(static_cast<int>(x), kMakeupPoints - 2);
+  const float t = x - static_cast<float>(i);
+  return kMakeupDb[engine][i] + t * (kMakeupDb[engine][i + 1] - kMakeupDb[engine][i]);
+}
+}  // namespace
+
 void CompressionStub::prepareChannel() {
   opto_.prepare(sampleRate_);
   fet_.prepare(sampleRate_);
@@ -42,6 +70,10 @@ void CompressionStub::setParams(float amount, float mix, float transient) {
   fet_.setParams(amount_, mix_);
   vca_.setParams(amount_, mix_);
   bus_.setParams(amount_, mix_, transient);
+  opto_.setMakeupDb(makeupDb(0, amount_));
+  fet_.setMakeupDb(makeupDb(1, amount_));
+  vca_.setMakeupDb(makeupDb(2, amount_));
+  bus_.setMakeupDb(makeupDb(3, amount_));
 }
 
 float CompressionStub::currentGainReductionDb() const {

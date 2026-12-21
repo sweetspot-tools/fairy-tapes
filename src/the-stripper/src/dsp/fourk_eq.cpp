@@ -13,6 +13,18 @@ namespace {
 constexpr float kPi = 3.14159265358979f;
 constexpr float kTwoPi = 6.28318530718f;
 constexpr float kLpfOpenHz = 20000.f;
+// The HPF opens over the bottom of its travel, like the LPF at the top: from 30 Hz down its corner slides towards 0 Hz,
+// and at 20 Hz (the bottom, the default) it is out exactly. A 20 Hz corner took 4 dB off at 30 Hz.
+constexpr float kHpfOpenHz = 20.f;
+constexpr float kHpfOpenEndHz = 30.f;
+
+// Corner the HPF uses for a knob frequency: the knob's from kHpfOpenEndHz up, then sliding to 0 Hz at kHpfOpenHz.
+float hpfCornerHz(float knobHz) {
+  if (knobHz >= kHpfOpenEndHz)
+    return knobHz;
+  const float t = std::max(0.f, (knobHz - kHpfOpenHz) / (kHpfOpenEndHz - kHpfOpenHz));
+  return knobHz * t * t;
+}
 
 template <typename T>
 T clamp(T v, T lo, T hi) {
@@ -233,10 +245,13 @@ float FourKEQ::calculateDynamicQ(float gain, float baseQ) const {
 void FourKEQ::updateHPF(float hpfFreq) {
   if (sampleRate_ <= 0.0f)
     return;
-  setCoeffsFirstOrderHP(sampleRate_, hpfFreq, hpf_.stage1L);
-  setCoeffsFirstOrderHP(sampleRate_, hpfFreq, hpf_.stage1R);
+  const float corner = hpfCornerHz(hpfFreq);
+  if (corner <= 0.f)
+    return;   // out (see process())
+  setCoeffsFirstOrderHP(sampleRate_, corner, hpf_.stage1L);
+  setCoeffsFirstOrderHP(sampleRate_, corner, hpf_.stage1R);
   const float sslHPFQ = 0.54f;
-  setCoeffsHighPass(sampleRate_, hpfFreq, sslHPFQ, hpf_.stage2.filterL, hpf_.stage2.filterR);
+  setCoeffsHighPass(sampleRate_, corner, sslHPFQ, hpf_.stage2.filterL, hpf_.stage2.filterR);
 }
 
 void FourKEQ::updateLPF(float lpfFreq, bool isBlack) {
@@ -343,9 +358,10 @@ void FourKEQ::process(float* left, float* right, int numSamples, const FourKEQPa
   coeffsStale_ = false;
   lastParams_ = p;
 
-  if (p.hpfEnabled && !lastHpfEnabled_)
+  const bool highPassActive = p.hpfEnabled && hpfCornerHz(p.hpfFreq) > 0.f;
+  if (highPassActive && !lastHpfEnabled_)
     hpf_.reset();
-  lastHpfEnabled_ = p.hpfEnabled;
+  lastHpfEnabled_ = highPassActive;
   const bool lowPassActive = p.lpfEnabled && p.lpfFreq < kLpfOpenHz;
   if (lowPassActive && !lastLpfEnabled_)
     lpf_.reset();
@@ -365,7 +381,7 @@ void FourKEQ::process(float* left, float* right, int numSamples, const FourKEQPa
     float l = left[i];
     float r = right[i];
 
-    if (p.hpfEnabled) {
+    if (highPassActive) {
       l = hpf_.processL(l);
       r = hpf_.processR(r);
     }
