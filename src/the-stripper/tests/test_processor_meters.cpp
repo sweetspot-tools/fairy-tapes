@@ -98,6 +98,9 @@ struct Host {
     return true;
   }
 
+  /// What a host does when the user routes a signal to the sidechain input.
+  void activateSidechain(bool on = true) { comp->activateBus(kAudio, kInput, 1, on); }
+
   /// One 64-sample block with the given constant amplitude (alternating sign) and optional parameter changes.
   void block(float amp, MockChanges* inChanges = nullptr) {
     for (int i = 0; i < 64; ++i) { inL[i] = inR[i] = (i & 1) ? -amp : amp; }
@@ -199,6 +202,36 @@ void test_compressor_gain_reduction_uses_the_ssl_encoding() {
   CHECK(db > 0.05 && db < 40.0);                 // this steady sine is only lightly compressed
   CHECK(std::fabs(v - (1.0 - std::pow(10.0, -db / 20.0))) < 1e-9);
   h.close();
+}
+
+// Gain reduction (dB) of the Voice compressor at full Amount on a steady 1 kHz sine, with the host passing a silent sidechain.
+double voiceReductionWithSilentSidechain(bool sidechainRouted) {
+  Host h; CHECK(h.open());
+  h.side.assign(64, 0.f);   // hosts hand over the sidechain buffer, silent, even when nothing is routed to it
+  if (sidechainRouted) h.activateSidechain();
+  MockChanges c; c.set(kCompressAmount, 1.0); c.set(kCompressorMode, 0.0);
+  for (const auto id : {kBypassEQ, kBypassLPHP, kBypassDrive, kBypassLimiter, kBypassGate}) c.set(id, 1.0);
+  h.sine(0.25f, 1000.0, &c);
+  for (int i = 0; i < 400; ++i) h.sine(0.25f, 1000.0);
+  const double v = h.last(kMeterGrComp);
+  h.close();
+  return -20.0 * std::log10(1.0 - v);
+}
+
+// The sidechain is an aux input, off until the host routes something to it. The compressor used to listen to it whenever the
+// host passed its buffer: a silent sidechain then held it open and Compress Amount did nothing over its whole travel.
+void test_unrouted_sidechain_does_not_key_the_compressor() {
+  Host h; CHECK(h.open());
+  BusInfo info{};
+  CHECK(h.comp->getBusInfo(kAudio, kInput, 1, info) == kResultOk);
+  CHECK(info.busType == kAux);
+  CHECK((info.flags & BusInfo::kDefaultActive) == 0);
+  h.close();
+  const double open = voiceReductionWithSilentSidechain(false);
+  const double keyed = voiceReductionWithSilentSidechain(true);
+  if (!(open > 3.0) || !(keyed < 0.1)) std::fprintf(stderr, "  reduction: unrouted %g dB, routed silent %g dB\n", open, keyed);
+  CHECK(open > 3.0);    // own signal: full Amount compresses a -12 dBFS sine
+  CHECK(keyed < 0.1);   // a routed but silent key keeps it open
 }
 
 // Output of a fresh plug-in after a few blocks, with the given parameter values set once.
@@ -434,7 +467,7 @@ void test_non_finite_input_does_not_crash_or_stick() {
           Host h; CHECK(h.open());
           MockChanges c;
           c.set(kStripMode, strip); c.set(kCompressorMode, mode); c.set(kBypassCompression, 0.0); c.set(kCompressAmount, 0.7);
-          if (onSidechain) h.side.assign(64, x);
+          if (onSidechain) { h.side.assign(64, x); h.activateSidechain(); }
           h.block(0.25f, &c);
           if (!onSidechain) { h.inL.assign(64, x); h.inR.assign(64, x); h.run(nullptr); }
           if (onSidechain) h.side.assign(64, 0.25f);
@@ -473,6 +506,7 @@ int main() {
   test_input_meter_follows_the_input_knob();
   test_global_bypass_is_transparent_and_only_input_output_clip();
   test_compressor_gain_reduction_uses_the_ssl_encoding();
+  test_unrouted_sidechain_does_not_key_the_compressor();
   test_bus_compressor_keeps_state_across_blocks();
   test_channel_compressors_keep_state_across_blocks();
   test_bus_compressor_restarts_after_a_stop_or_bypass_flush();

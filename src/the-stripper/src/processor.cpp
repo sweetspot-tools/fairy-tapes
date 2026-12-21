@@ -48,7 +48,9 @@ Steinberg::tresult PLUGIN_API Processor::initialize(Steinberg::FUnknown* context
   namDrive_.setLoadCallback([this] { sendModelStatus(); });
 
   addAudioInput(STR16("Main Input"), Steinberg::Vst::SpeakerArr::kStereo);
-  addAudioInput(STR16("Sidechain"), Steinberg::Vst::SpeakerArr::kStereo);
+  // Aux and off by default: the host turns it on when something is routed to it. Hosts pass its buffer, silent, even when
+  // nothing is routed; read as a key, that silence held the compressor open and Compress Amount did nothing.
+  addAudioInput(STR16("Sidechain"), Steinberg::Vst::SpeakerArr::kStereo, Steinberg::Vst::kAux, 0);
   addAudioOutput(STR16("Main Output"), Steinberg::Vst::SpeakerArr::kStereo);
 
   return Steinberg::kResultOk;
@@ -354,7 +356,9 @@ Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& da
 
   const float* scL = nullptr;
   const float* scR = nullptr;
-  if (data.numInputs >= 2 && data.inputs[1].channelBuffers32 && data.inputs[1].numChannels >= 1) {
+  const auto* sidechainBus = getAudioInput(1);
+  const bool sidechainRouted = sidechainBus != nullptr && sidechainBus->isActive();
+  if (sidechainRouted && data.numInputs >= 2 && data.inputs[1].channelBuffers32 && data.inputs[1].numChannels >= 1) {
     scL = data.inputs[1].channelBuffers32[0];
     scR = (data.inputs[1].numChannels >= 2) ? data.inputs[1].channelBuffers32[1] : scL;
   }

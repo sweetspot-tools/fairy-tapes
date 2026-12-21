@@ -41,7 +41,7 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 
 The plugin exposes a **stereo sidechain input** (second audio bus). When the host routes a signal to this bus (e.g. kick to duck the bass), the compressor uses that signal **only for envelope detection**; gain reduction is still applied to the main input. So you get classic sidechain ducking or “key” compression.
 
-- **Bus layout:** Main Input (stereo) + optional **Sidechain** (stereo). If the host uses only one input bus, detection is internal (main signal). If two input busses are active, the second is the sidechain.
+- **Bus layout:** Main Input (stereo) + optional **Sidechain** (stereo aux bus, off by default). The compressor listens to the sidechain only while the host has the bus switched on, that is while something is routed to it. Otherwise detection is internal (main signal), even if the host passes a silent sidechain buffer.
 - **All four engines** (Opto, FET, VCA, Bus) support external sidechain: when sidechain is present, detection is driven by the sidechain; when not connected, detection uses the main input.
 - **Bus engine:** External sidechain is high-pass filtered at 60 Hz (same as internal detection) for consistent behaviour.
 
