@@ -126,6 +126,14 @@ void test_eqNormToHPFFreq() {
   ASSERT_APPROX(eqNormToHPFFreq(0.0), 20.0f);
   ASSERT_APPROX(eqNormToHPFFreq(1.0), 500.0f);
   ASSERT_TRUE(eqNormToHPFFreq(0.5) > 20.0f && eqNormToHPFFreq(0.5) < 500.0f);
+  // Logarithmic taper (2026-12-21): the middle of the knob is 100 Hz, the geometric middle of 20..500. The linear one put
+  // 116 Hz at a fifth of the travel, so the first touch already cut the bass hard.
+  ASSERT_APPROX_EPS(eqNormToHPFFreq(0.5), 100.0f, 0.01f);
+  ASSERT_APPROX_EPS(eqNormToHPFFreq(0.2), 20.0f * std::pow(25.0f, 0.2f), 0.01f);   // about 38 Hz
+  for (double f : {20.0, 45.0, 100.0, 250.0, 500.0})
+    ASSERT_APPROX_EPS(eqNormToHPFFreq(eqHPFFreqToNorm(f)), static_cast<float>(f), 0.01f);
+  ASSERT_APPROX_EPS(eqHPFFreqToNorm(10.0), 0.0, 1e-12);   // clamped to the range
+  ASSERT_APPROX_EPS(eqHPFFreqToNorm(900.0), 1.0, 1e-12);
 }
 
 void test_eqNormToLPFFreq() {

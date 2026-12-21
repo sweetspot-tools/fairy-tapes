@@ -26,6 +26,7 @@ void CompressionStub::prepareChannel() {
   opto_.prepare(sampleRate_);
   fet_.prepare(sampleRate_);
   vca_.prepare(sampleRate_);
+  preparedChannelMode_ = mode_ != 3 ? mode_ : -1;
 }
 
 void CompressionStub::setMode(int mode) {
@@ -57,6 +58,16 @@ void CompressionStub::process(float* left, float* right, int numSamples,
                               const float* sidechainL, const float* sidechainR) {
   const float* scL = sidechainL;
   const float* scR = (sidechainR != nullptr) ? sidechainR : sidechainL;
+  // A Channel engine is prepared only when it comes in (new mode, new rate, stage back in): its envelope, transformers and
+  // tube must carry across blocks. Preparing it at every block reset them and made Voice and Drums distort.
+  if (mode_ != 3 && preparedChannelMode_ != mode_) {
+    switch (mode_) {
+      case 0: opto_.prepare(sampleRate_); break;
+      case 1: fet_.prepare(sampleRate_); break;
+      default: vca_.prepare(sampleRate_); break;
+    }
+    preparedChannelMode_ = mode_;
+  }
   switch (mode_) {
     case 0:
       opto_.processStereo(left, right, numSamples, scL, scR);

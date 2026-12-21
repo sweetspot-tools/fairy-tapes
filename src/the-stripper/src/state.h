@@ -6,6 +6,7 @@
  * and so does the in-memory stream used by the tests).
  *
  * v8 = the parameters, then the NAM model path (int32 length + UTF-8 bytes, empty when no model).
+ * v14 = the layout of v13; the HIGH PASS value is on a logarithmic taper, older values are converted at the load.
  * Older versions stay readable; parameters they do not know get their defaults.
  *
  * RECALL MARKS: since 2026-12-18 the mode is the user's choice in the suite's Common.prefs (fairy_ui/common_prefs.h,
@@ -25,7 +26,7 @@
 
 namespace FairyTapes::TheStripper {
 
-constexpr int kStateVersion = 13;
+constexpr int kStateVersion = 14;   // v14: HIGH PASS on a logarithmic taper (same layout as v13)
 constexpr std::int32_t kMaxModelPathBytes = 4096;
 constexpr int kMaxTapePieces = 4;            // pieces of tape whose writing is saved
 constexpr std::int32_t kMaxTapeTextBytes = 64;   // 14 characters, UTF-8, with room to spare
@@ -287,7 +288,7 @@ bool readState(S& s, PluginState& out) {
   }
   // Parameters introduced after state v7 keep their defaults when an older state is read.
   if (version < 8) {
-    P[kLimiterPound] = kDefaultLimiterPound;
+    P[kLimiterPound] = kLegacyLimiterPound;   // the pound these projects were made with, not today's default
     P[kGateThreshold] = kDefaultGateThreshold;
   }
   if (version < 9)
@@ -295,6 +296,10 @@ bool readState(S& s, PluginState& out) {
   if (version < 12) {
     P[kDriveTapeOn] = 0.0;   // TAPE did not exist: off, so the project keeps its sound
     P[kDriveTapeAmount] = kDefaultDriveTapeAmount;
+  }
+  if (version < 14) {   // HIGH PASS stored on the linear taper: the same frequency on the logarithmic one
+    P[kEqHPFFreq] = eqHPFNormFromLinearTaper(P[kEqHPFFreq]);
+    if (out.recallValid) out.recall[kEqHPFFreq] = eqHPFNormFromLinearTaper(out.recall[kEqHPFFreq]);
   }
   return true;
 }

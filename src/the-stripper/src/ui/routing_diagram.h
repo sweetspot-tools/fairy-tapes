@@ -34,10 +34,9 @@ inline FairyTapes::Ui::BackRouting stripperRouting() {
   b.jack(60, Y1, "IN L \xC2\xB7 R");
   b.ln("M69 " + s(Y1) + " H100");
   b.dot(82, Y1);
-  b.tap(91, Y1, 50, "IN METER");   // raw input, before the gain (processor.cpp, peakIn_)
   b.amp(100, Y1, "INPUT");
   b.ln("M128 " + s(Y1) + " H176");
-  b.tap(148, Y1, 50, "CLIP IN");   // output of the input gain stage
+  b.tap(148, Y1, 50, "IN METER", "CLIP IN");   // output of the input gain stage (processor.cpp, peakIn_ and clip_[0])
   b.ln("M188 " + s(Y1) + " H192");
   b.block(192, 282, Y1, 48, "DRIVE", {"NAM \xC2\xB7 TAPE"});
   modeSwitch(176, Y1, 298, 150, "CHAN", true);

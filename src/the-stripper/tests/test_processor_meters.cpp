@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -156,6 +157,23 @@ void test_meters_are_published_at_most_every_16ms() {
   h.close();
 }
 
+// The IN meter reads the line after the INPUT knob, like the INPUT clip LED (all the suite, 2026-12-21): before, it read the
+// raw input, so turning INPUT did not move it.
+void test_input_meter_follows_the_input_knob() {
+  for (const auto& [gain, amp, db] : {std::tuple{1.0, 0.05f, -6.0}, std::tuple{0.0, 0.5f, -26.0}}) {
+    Host h; CHECK(h.open());
+    MockChanges c; c.set(kInputGain, gain);
+    h.block(amp, &c);
+    for (int i = 0; i < 188; ++i) h.block(amp);
+    const double expected = (db + 60.0) / 66.0;
+    if (std::fabs(h.last(kMeterInL) - expected) >= 0.02)
+      std::fprintf(stderr, "  IN meter at INPUT %g: %g, expected %g\n", gain, h.last(kMeterInL), expected);
+    CHECK(std::fabs(h.last(kMeterInL) - expected) < 0.02);
+    CHECK(std::fabs(h.last(kMeterInR) - expected) < 0.02);
+    h.close();
+  }
+}
+
 void test_global_bypass_is_transparent_and_only_input_output_clip() {
   Host h; CHECK(h.open());
   MockChanges c; c.set(kBypass, 1.0);
@@ -201,7 +219,7 @@ double maxDiff(const std::vector<float>& a, const std::vector<float>& b) {
 }
 
 std::vector<float> renderCompressor(int blockSize, double transient, bool bus, double mix = 1.0,
-                                    bool intermittentContext = false) {
+                                    bool intermittentContext = false, double compressorMode = 0.0) {
   Host h;
   if (!h.open(blockSize)) { CHECK(false); return {}; }
   MockChanges c;
@@ -209,6 +227,7 @@ std::vector<float> renderCompressor(int blockSize, double transient, bool bus, d
   c.set(kCompressAmount, 0.8);
   c.set(kCompressMix, mix);
   c.set(kCompressTransient, transient);
+  c.set(kCompressorMode, compressorMode);
   for (const auto id : {kBypassEQ, kBypassLPHP, kBypassDrive, kBypassLimiter, kBypassGate})
     c.set(id, 1.0);
 
@@ -231,6 +250,16 @@ void test_bus_compressor_keeps_state_across_blocks() {
   CHECK(renderCompressor(64, 0.0, true) == renderCompressor(1024, 0.0, true));
   CHECK(renderCompressor(64, 1.0, true) == renderCompressor(1024, 1.0, true));
   CHECK(renderCompressor(256, 1.0, true) == renderCompressor(256, 1.0, true, 1.0, true));
+}
+
+// Voice, Drums and Classic keep their state across blocks too: the processor used to re-prepare the Channel engines at every
+// block, which reset the envelopes, the transformers and the tube of Voice and Drums and made them buzz like a distortion.
+void test_channel_compressors_keep_state_across_blocks() {
+  for (const double mode : {0.0, 0.5, 1.0}) {
+    const bool same = renderCompressor(64, 0.0, false, 1.0, false, mode) == renderCompressor(1024, 0.0, false, 1.0, false, mode);
+    if (!same) std::fprintf(stderr, "  Channel compressor mode %g depends on the block size\n", mode);
+    CHECK(same);
+  }
 }
 
 void test_bus_compressor_restarts_after_a_stop_or_bypass_flush() {
@@ -441,9 +470,11 @@ int main() {
   struct stat st{};
   if (stat(THE_STRIPPER_MODULE, &st) != 0) { std::printf("SKIP: module not built: %s\n", THE_STRIPPER_MODULE); return kSkip; }
   test_meters_are_published_at_most_every_16ms();
+  test_input_meter_follows_the_input_knob();
   test_global_bypass_is_transparent_and_only_input_output_clip();
   test_compressor_gain_reduction_uses_the_ssl_encoding();
   test_bus_compressor_keeps_state_across_blocks();
+  test_channel_compressors_keep_state_across_blocks();
   test_bus_compressor_restarts_after_a_stop_or_bypass_flush();
   test_bus_transient_control_restores_attack();
   test_saturation_belongs_to_the_eq_again();

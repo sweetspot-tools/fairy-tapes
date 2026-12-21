@@ -26,7 +26,7 @@ The CHAN / BUS switch in the OUTPUT box picks one of two setups. It changes the 
 
 In both modes the compressor has a stereo sidechain input. Route a signal to it in your host (a kick to duck the bass, for example) and the compressor listens to that signal instead of the main one.
 
-A new instance is not fully transparent: every module is in, TAPE is on (tape colour even at 0) and the limiter works at POUND 5.0. Switch off what you do not want.
+A new instance is not fully transparent: every module is in and TAPE is on (tape colour even at 0). The limiter starts at POUND 0. Switch off what you do not want.
 
 ## Signal flow
 
@@ -34,7 +34,7 @@ A new instance is not fully transparent: every module is in, TAPE is on (tape co
 
 The same diagram is on the ROUTING tab of the back panel. In engine order:
 
-1. **Input.** The input level meter reads the raw input. Then the input gain, -20 to +20 dB, and the IN clip LED.
+1. **Input.** The input gain, -20 to +20 dB. The input level meter and the IN clip LED read the signal after it.
 2. **Drive, CHAN only at this point.** NAM, then TAPE, each with its own on/off switch. The Drive IN takes out both. NAM is disabled for now: only TAPE runs.
 3. **Filters and EQ.** One 4K-EQ engine: high pass first, then the four bands (LF, LM, HM, HF), then the low pass. SATURATE adds the console saturation as the last step of the EQ. The filters follow only their own IN: with the EQ IN off and the FILTERS IN on, the high pass and low pass still work while the bands and SATURATE are out.
 4. **Compression.** Amount and Mix, with the character set by CHAN / BUS and VOICE / DRUMS / CLASSIC. The sidechain input feeds the detector.
@@ -52,7 +52,7 @@ Every control is a VST3 parameter, so the host can automate it and show it in it
 | Module | Control | Range | Default |
 |---|---|---|---|
 | INPUT | GAIN (Input Gain) | -20 to +20 dB | 0 dB |
-| FILTERS | HIGH PASS (EQ HPF Freq) | 20 to 500 Hz | 20 Hz |
+| FILTERS | HIGH PASS (EQ HPF Freq) | 20 to 500 Hz, logarithmic (100 Hz at the middle) | 20 Hz |
 | FILTERS | LOW PASS (EQ LPF Freq) | 3 to 20 kHz | 20 kHz |
 | FILTERS | IN (LP/HP Bypass, inverted) | in / out | in |
 | EQUALISER | LF GAIN, FREQ | -20 to +20 dB; 30 to 480 Hz | 0 dB; 100 Hz |
@@ -72,7 +72,7 @@ Every control is a VST3 parameter, so the host can automate it and show it in it
 | DRIVE | TAPE knob (Tape) | 0 to 10 | 0 |
 | DRIVE | TAPE switch (Drive Tape) | on / off | on |
 | DRIVE | IN (Drive Bypass, inverted) | in / out | in |
-| LIMITER | POUND (Limiter Pound) | 0 to 10 | 5.0 |
+| LIMITER | POUND (Limiter Pound) | 0 to 10 | 0 |
 | LIMITER | IN (Limiter Bypass, inverted) | in / out | in |
 | GATE | THRESH (Gate Threshold) | -inf (fully left, gate open) to about -48 dBFS (fully right) | fully left |
 | GATE | IN (Gate Bypass, inverted) | in / out | in |

@@ -25,7 +25,7 @@ Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (
 | 12 | `kCompressAmount` | Compress Amount | 0…100 % | Amount compressione (Multi-Comp). Default 0 %. |
 | 13 | `kCompressMix` | Compress Mix | 0…100 % | Dry/wet compressione (0 = dry, 1 = wet). Default 100 %. |
 | 14 | `kCompressorMode` | Compressor Mode | Voice / Drums / Classic | Solo Channel: 0=Voice (Opto), 1=Drums (FET), 2=Classic (VCA, dbx 160). Mix bus ignora; engine = Bus. Default Voice. |
-| 15 | `kEqHPFFreq` | EQ HPF Freq | Hz | Frequenza high-pass 4K-EQ (20…500 Hz, lineare). Default 20 Hz. Entrambe le modalità. |
+| 15 | `kEqHPFFreq` | EQ HPF Freq | Hz | Frequenza high-pass 4K-EQ (20…500 Hz, logaritmica dal 2026-12-21: 100 Hz a metà corsa; prima lineare, gli stati < v14 sono convertiti alla stessa frequenza). Default 20 Hz. Entrambe le modalità. |
 | 16 | `kEqHPFOn` | EQ HPF On | On/Off | Abilita HPF 4K-EQ. Default On; nessun controllo nell'editor (solo host). |
 | 17 | `kEqLPFFreq` | EQ LPF Freq | Hz | Frequenza low-pass 4K-EQ (3–20 kHz), in entrambe le modalità. Apertura progressiva tra 18 e 20 kHz, anticipata a sample rate bassi. A 20 kHz (default) il passa-basso è completamente aperto. |
 | 18 | `kEqLPFOn` | EQ LPF On | On/Off | Abilita LPF 4K-EQ. Default On; nessun controllo nell'editor (solo host). |
@@ -43,7 +43,7 @@ Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (
 | 30 | `kEqHFBell` | EQ HF Bell | Shelf/Bell | 0 = shelf, 1 = bell (solo Black, cioè Channel; in Mix bus è ignorato). Default shelf. |
 | 31 | `kEqSaturation` | EQ Saturation | % | Saturazione console 4K (0…100%), **ultimo passo dell'EQ** (manopola SATURATE; serie G in Channel, E in Mix bus; si spegne con l'IN dell'EQ). Dal 2026-10-14 al 2026-10-24 era il motore alternativo del Drive. |
 | 32 | `kDriveAmount` | Drive | 0…100 % | Quantità del Drive con il NAM acceso: 0 = unità (solo la colorazione del modello), 1 = +20 dB nel modello; uscita compensata. Senza modello il NAM è in passthrough. Default 0 %. |
-| 33 | `kLimiterPound` | Limiter Pound | 0…10 | Quantità del limiter (BlockParty "pound", normalizzato 0…1, mostrato 0…10). Default 0.5 (5.0). |
+| 33 | `kLimiterPound` | Limiter Pound | 0…10 | Quantità del limiter (BlockParty "pound", normalizzato 0…1, mostrato 0…10). Default 0 (dal 2026-12-21; prima 0.5 = 5.0, che resta per gli stati < v8). |
 | 34 | `kGateThreshold` | Gate Threshold | dB (−∞…−48) | Soglia del gate (DeNoise, uguale per le sue 6 bande). Default 0.0 = gate aperto. Nel DSP la soglia è `(t/4)^4` in ampiezza; host ed editor mostrano lo stesso valore, `80·log10(t/4)` dB: `-inf dB` a 0, −72 dB a 0,5, −48 dB a 1 (dal 2026-11-02; prima la scritta diceva −72…0 dB). Serigrafia −∞…−48. |
 | 35 | `kDriveNamOn` | Drive NAM | On / Off | Motore NAM del Drive acceso (1) o saltato (0), pulsante NAM. Default 1. Fino al 2026-10-24: 1 = NAM, 0 = saturazione 4K. |
 | 36 | `kDriveTapeOn` | Drive Tape | On / Off | Motore TAPE del Drive acceso (1) o saltato (0), pulsante TAPE. Default 1; spento negli stati salvati prima della v12. |

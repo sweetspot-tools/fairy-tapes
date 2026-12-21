@@ -61,6 +61,7 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
     sidechainScratch_[0].resize(kMaxBlockSize);
     sidechainScratch_[1].resize(kMaxBlockSize);
     compressionStub_.markBusIdle();
+    compressionStub_.markChannelIdle();
     // A new rate resets the NAM model (it allocates): do it here, not on the audio thread (process() repeats the call,
     // which is free while the rate is unchanged).
     if (processSetup.sampleRate > 0.0)
@@ -75,8 +76,10 @@ Steinberg::tresult PLUGIN_API Processor::setActive(Steinberg::TBool state) {
 }
 
 Steinberg::tresult PLUGIN_API Processor::setProcessing(Steinberg::TBool state) {
-  if (state)
+  if (state) {
     compressionStub_.markBusIdle();
+    compressionStub_.markChannelIdle();
+  }
   return Steinberg::kResultOk;
 }
 
@@ -146,9 +149,12 @@ void Processor::processChain(float* const* out, const float* const* in,
     }
     // Bypassed: output equals input, no stage works, so only the Input and Output clip LEDs can light.
     clip_[0].process(L, R, numSamples);
+    peakIn_[0].process(L, numSamples);   // bypassed: the input gain is out too, the IN meter reads the input
+    peakIn_[1].process(R, numSamples);
     clip_[5].process(L, R, numSamples);
     for (int i = 1; i <= 4; ++i)
       clip_[i].clear();
+    compressionStub_.markChannelIdle();
     grComp_.reset();
     grLimiter_.reset();
     grGate_.reset();
@@ -164,6 +170,8 @@ void Processor::processChain(float* const* out, const float* const* in,
   }
 
   clip_[0].process(L, R, numSamples);   // Input: output of the input gain stage
+  peakIn_[0].process(L, numSamples);    // the IN meter reads the same line: after the INPUT knob (all the suite, 2026-12-21)
+  peakIn_[1].process(R, numSamples);
 
   // Drive block, Channel position: preamp / capture (NAM) and multitrack tape (TAPE, Tracking voicing) before the console.
   if (driveBlockAtStart(param_value_[kStripMode]))
@@ -231,9 +239,7 @@ void Processor::processChain(float* const* out, const float* const* in,
   if (!bypass_compression) {
     // The setup rate keeps Bus timing stable even when the host omits the optional process context.
     const double compressorRate = !channel_mode && processSetup.sampleRate > 0.0 ? processSetup.sampleRate : sampleRate;
-    compressionStub_.setSampleRate(compressorRate);
-    if (channel_mode)
-      compressionStub_.prepareChannel();
+    compressionStub_.setSampleRate(compressorRate);   // prepares the engines only when the rate changes
     const int effective_mode = channel_mode
         ? static_cast<int>(param_value_[kCompressorMode] * 2.0 + 0.5)  // 0, 0.5, 1 -> 0, 1, 2 (Voice, Drums, Classic)
         : 3;  // Mix bus: Bus
@@ -259,6 +265,7 @@ void Processor::processChain(float* const* out, const float* const* in,
     grComp_.updateDb(compressionStub_.currentGainReductionDb(), numSamples);
     clip_[2].process(L, R, numSamples);
   } else {
+    compressionStub_.markChannelIdle();
     grComp_.reset();
     clip_[2].clear();
   }
@@ -354,11 +361,6 @@ Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& da
 
   if (sample_rate != meterSampleRate_)
     prepareMeters(sample_rate);
-  if (num_channels >= 2 && num_samples > 0) {
-    peakIn_[0].process(in.channelBuffers32[0], num_samples);    // raw input, before everything
-    peakIn_[1].process(in.channelBuffers32[1], num_samples);
-  }
-
   processChain(out.channelBuffers32, in.channelBuffers32, num_channels, num_samples, sample_rate,
                scL, scR);
 

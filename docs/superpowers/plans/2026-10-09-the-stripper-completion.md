@@ -437,3 +437,12 @@ Due correzioni separate, in due commit (la prima in `shared/ui`, la seconda nel 
 - [x] `kNamEnabled = false` e `namStageOn` in `src/params.h`; `processor.cpp`, `ui/back_content.h`, `ui/back_panel.h`, `ui/model_strip.*`, `ui/editor.cpp`.
 - [x] Preview (interruttore NAM spento e attenuato, striscia `No model`, MANAGE... disabilitato), `panel.png` rigenerata, README.
 
+
+### Task 24 (2026-12-21): correzioni segnalate dall'utente (spec §11, "Correzioni del 2026-12-21")
+
+- [x] Retro: `BackView` e `ModelBrowser` su `onMouseDownEvent` (`shared/ui`); test `test_back_view_routes_frame_events_to_children` con eventi veri, visto fallire.
+- [x] Compressione CHAN: niente `prepareChannel()` a ogni blocco; `CompressionStub` prepara il motore che entra (`markChannelIdle` al bypass, all'attivazione e al Bypass globale); test `test_channel_compressors_keep_state_across_blocks`, visto fallire per i tre modi.
+- [x] POUND predefinito 0 (`kDefaultLimiterPound`, tabella congelata aggiornata di proposito), stati < v8 a `kLegacyLimiterPound` 0,5.
+- [x] HIGH PASS logaritmico (`eqNormToHPFFreq`, `eqHPFFreqToNorm`), stato v14 con conversione dei valori vecchi; test in `test_params.cpp` e `test_state.cpp`.
+- [x] Meter IN dopo INPUT (`processor.cpp`); test `test_input_meter_follows_the_input_knob`, visto fallire. ROUTING, preview, immagini, README, `docs/CONTROLS.md`.
+- [ ] Prova d'ascolto in un host (VOICE e DRUMS con AMOUNT basso, corsa dell'HIGH PASS, retro cliccabile), build Windows e macOS.

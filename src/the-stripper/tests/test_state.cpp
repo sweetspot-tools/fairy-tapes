@@ -96,7 +96,7 @@ void test_state_v8_loads_with_nam_on() {
   for (int i = 0; i < kNumParamsV8; ++i) s.writeDouble(0.01 * (i + 1));
   s.writeInt32(0);   // empty model path
   PluginState out; CHECK(readState(s, out));
-  for (int i = 0; i < kNumParamsV8; ++i) CHECK(out.params[i] == 0.01 * (i + 1));
+  for (int i = 0; i < kNumParamsV8; ++i) CHECK(i == kEqHPFFreq || out.params[i] == 0.01 * (i + 1));
   CHECK(out.params[kDriveNamOn] == 1.0);   // NAM on, as before the switch existed
   CHECK(s.pos == s.buf.size());
 }
@@ -228,22 +228,57 @@ void test_state_v11_loads_with_tape_off() {
   s.writeInt32(0);
   PluginState out; CHECK(readState(s, out));
   CHECK(s.pos == s.buf.size());
-  for (int i = 0; i < kNumParamsV11; ++i) CHECK(out.params[i] == 0.01 * (i + 1));
+  for (int i = 0; i < kNumParamsV11; ++i) CHECK(i == kEqHPFFreq || out.params[i] == 0.01 * (i + 1));
   CHECK(out.params[kDriveTapeOn] == 0.0);                       // a project saved before TAPE keeps its sound
   CHECK(out.params[kDriveTapeAmount] == kDefaultDriveTapeAmount);
   CHECK(out.recallValid);
-  for (int i = 0; i < kNumParamsV11; ++i) CHECK(out.recall[i] == 0.5);
+  for (int i = 0; i < kNumParamsV11; ++i) CHECK(i == kEqHPFFreq || out.recall[i] == 0.5);
   CHECK(out.recall[kDriveTapeAmount] == out.params[kDriveTapeAmount]);   // no mark away from the loaded value
 }
 
 // ---- older states keep loading ----------------------------------------------------------
+// ---- state v14: HIGH PASS on a logarithmic taper ------------------------------------------------
+// A project saved before v14 stored the HIGH PASS on the linear 20..500 Hz taper: it loads at the same frequency.
+void test_state_v13_hpf_keeps_its_frequency() {
+  MemStream s;
+  s.writeInt32(13);
+  for (int i = 0; i < kNumParams; ++i) s.writeDouble(i == kEqHPFFreq ? 0.25 : 0.5);   // 0.25 linear = 140 Hz
+  s.writeInt32(0); s.writeInt32(5); s.writeInt32(0); s.writeInt32(0);
+  s.writeInt32(1); for (int i = 0; i < kNumParams; ++i) s.writeDouble(i == kEqHPFFreq ? 0.5 : 0.25);   // 0.5 = 260 Hz
+  s.writeInt32(0);
+  PluginState out; CHECK(readState(s, out));
+  CHECK(s.pos == s.buf.size());
+  CHECK(std::fabs(eqNormToHPFFreq(out.params[kEqHPFFreq]) - 140.0f) < 0.05f);
+  CHECK(std::fabs(eqNormToHPFFreq(out.recall[kEqHPFFreq]) - 260.0f) < 0.05f);
+  CHECK(out.params[kEqLMFreq] == 0.5 && out.recall[kEqLMFreq] == 0.25);   // nothing else is touched
+}
+
+void test_state_v14_roundtrip_keeps_the_hpf() {
+  PluginState in; fillDefaultParams(in.params);
+  in.params[kEqHPFFreq] = 0.3;
+  MemStream s; CHECK(writeState(s, in));
+  std::int32_t v = 0; std::memcpy(&v, s.buf.data(), sizeof v);
+  CHECK(v == 14);
+  PluginState out; CHECK(readState(s, out));
+  CHECK(out.params[kEqHPFFreq] == 0.3);
+}
+
+// The limiter of a new instance does nothing (POUND 0, 2026-12-21); a state from before POUND existed keeps the 0.5 the
+// processor used to hard-code, so it keeps its sound.
+void test_limiter_default_is_zero() {
+  CHECK(kDefaultLimiterPound == 0.0);
+  double p[kNumParams]; fillDefaultParams(p);
+  CHECK(p[kLimiterPound] == 0.0);
+}
+
 void test_state_v7_loads_with_defaults() {
   MemStream s;
   s.writeInt32(7);
   for (int i = 0; i < kNumParamsV7; ++i) s.writeDouble(0.01 * (i + 1));
   PluginState out; CHECK(readState(s, out));
-  for (int i = 0; i < kNumParamsV7; ++i) CHECK(out.params[i] == 0.01 * (i + 1));
-  CHECK(out.params[kLimiterPound] == kDefaultLimiterPound);     // new parameters take their defaults
+  for (int i = 0; i < kNumParamsV7; ++i) CHECK(i == kEqHPFFreq || out.params[i] == 0.01 * (i + 1));
+  CHECK(std::fabs(eqNormToHPFFreq(out.params[kEqHPFFreq]) - (20.0f + 0.01f * (kEqHPFFreq + 1) * 480.0f)) < 0.05f);
+  CHECK(out.params[kLimiterPound] == 0.5);     // the pound the processor used before it was a parameter
   CHECK(out.params[kGateThreshold] == kDefaultGateThreshold);
   CHECK(out.modelPath.empty());
   CHECK(s.pos == s.buf.size());
@@ -255,7 +290,7 @@ void test_state_v6_skips_drive_output_and_mix() {
   for (int i = 0; i < 35; ++i) s.writeDouble(0.01 * (i + 1));
   PluginState out; CHECK(readState(s, out));
   CHECK(out.params[kDriveAmount] == 0.01 * (kDriveAmount + 1));    // slot 32 survives
-  CHECK(out.params[kLimiterPound] == kDefaultLimiterPound);
+  CHECK(out.params[kLimiterPound] == 0.5);
 }
 
 void test_state_v5_gets_default_drive() {
@@ -341,6 +376,9 @@ int main() {
   test_state_v9_keeps_the_switch();
   test_state_v12_keeps_the_tape_params();
   test_state_v11_loads_with_tape_off();
+  test_state_v13_hpf_keeps_its_frequency();
+  test_state_v14_roundtrip_keeps_the_hpf();
+  test_limiter_default_is_zero();
   test_state_v7_loads_with_defaults();
   test_state_v6_skips_drive_output_and_mix();
   test_state_v5_gets_default_drive();

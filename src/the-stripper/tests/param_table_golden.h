@@ -3,6 +3,7 @@
  * Generated from the code on 2026-10-10 and checked by test_state.cpp (ids at compile time, defaults at run time):
  * renumbering, renaming or changing the default of a parameter breaks the build or the test. Parameters added
  * later are appended at the end ONLY, and this table is extended in the same commit (existing rows never change).
+ * Changed on purpose: kLimiterPound default 0.5 -> 0.0 (owner decision, 2026-12-21).
  */
 
 #pragma once
@@ -41,7 +42,7 @@
   X(kEqHFBell, 30, 0.0) \
   X(kEqSaturation, 31, 0.0) \
   X(kDriveAmount, 32, 0.0) \
-  X(kLimiterPound, 33, 0.5) \
+  X(kLimiterPound, 33, 0.0) \
   X(kGateThreshold, 34, 0.0) \
   X(kDriveNamOn, 35, 1.0) \
   X(kDriveTapeOn, 36, 1.0) \
