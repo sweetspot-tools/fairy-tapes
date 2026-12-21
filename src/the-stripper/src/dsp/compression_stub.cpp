@@ -23,23 +23,24 @@ void CompressionStub::prepare(int /* maxBlockSize */) {
 }
 
 namespace {
-// Automatic makeup per character, every 0.05 of AMOUNT: minus the level a steady 1 kHz sine at -18 dBFS (the reference
-// level) takes through the engine at 48 kHz. With it the reference comes out at its input level over the whole travel, so
-// AMOUNT changes the dynamics and not the loudness (measured on 2026-12-21; the test fails if an engine drifts from it).
+// Automatic makeup per character, every 0.05 of AMOUNT: minus the level pink noise at -18 dBFS RMS (the reference level,
+// high passed at 20 Hz) takes through the engine at 48 kHz. Pink noise has the peaks of programme material, about 12 dB
+// over its RMS: a first calibration on a steady sine (3 dB) left DRUMS and BUS 3 to 4 dB under the bypass on music. With
+// it, AMOUNT changes the dynamics and not the loudness (measured on 2026-12-21; the test fails if an engine drifts).
 constexpr int kMakeupPoints = 21;
 constexpr float kMakeupDb[4][kMakeupPoints] = {
-    // Opto (VOICE): +3.5 dB of tube and transformers at rest, then the reduction.
-    {-3.54f, -3.54f, -3.54f, -3.54f, -3.54f, -3.54f, -3.54f, -3.00f, -1.51f, 0.13f, 1.84f,
-     3.60f, 5.37f, 7.16f, 8.96f, 10.76f, 12.56f, 14.35f, 16.15f, 17.94f, 19.72f},
-    // FET (DRUMS): the input gain (-10 to +40 dB) into a fixed threshold, minus the reduction.
-    {9.93f, 7.43f, 4.93f, 2.43f, -0.07f, -2.57f, -5.06f, -7.56f, -9.19f, -10.62f, -12.06f,
-     -13.49f, -14.92f, -16.35f, -17.78f, -19.21f, -20.61f, -22.00f, -23.40f, -24.81f, -26.22f},
+    // Opto (VOICE): +3 dB of tube and transformers at rest, then the reduction.
+    {-3.05f, -3.05f, -3.05f, -3.05f, -3.05f, -3.05f, -2.42f, -0.95f, 0.68f, 2.38f, 4.12f,
+     5.89f, 7.68f, 9.47f, 11.27f, 13.06f, 14.85f, 16.64f, 18.43f, 20.22f, 22.00f},
+    // FET (DRUMS): the input gain (-10 to +40 dB) into a fixed threshold, minus the reduction (4:1 to 20:1).
+    {10.30f, 7.81f, 5.32f, 2.88f, 1.20f, 0.21f, -0.52f, -1.11f, -1.61f, -2.02f, -2.37f,
+     -2.66f, -2.91f, -3.12f, -3.29f, -3.43f, -3.55f, -3.65f, -3.73f, -3.80f, -3.85f},
     // VCA (CLASSIC)
-    {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
-     0.f, 0.15f, 0.92f, 2.46f, 4.05f, 5.23f, 6.43f, 7.63f, 8.82f, 10.02f},
-    // Bus (Mix bus): transformers -0.05 dB at rest.
-    {0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f,
-     0.05f, 0.06f, 0.88f, 1.75f, 2.62f, 3.50f, 4.38f, 5.26f, 6.15f, 7.04f},
+    {0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.12f, 0.58f,
+     1.63f, 3.10f, 4.47f, 5.71f, 6.91f, 8.11f, 9.31f, 10.51f, 11.70f, 12.90f},
+    // Bus (Mix bus): transformers at rest, then the reduction.
+    {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.34f, 0.42f, 0.74f, 1.24f, 1.85f, 2.53f,
+     3.24f, 3.99f, 4.76f, 5.55f, 6.35f, 7.17f, 8.00f, 8.83f, 9.67f, 10.52f},
 };
 
 float makeupDb(int engine, float amount) {

@@ -22,7 +22,7 @@ Elenco di **tutti i parametri** esposti al host. Il plugin ha un editor VSTGUI (
 | 9 | `kBypassLimiter` | Limiter Bypass | On/Off | Bypass limiter (BlockParty). |
 | 10 | `kBypassGate` | Gate Bypass | On/Off | Bypass gate (Denoise). |
 | 11 | `kGainStagingTrim` | Gain Staging Trim | % | Trim del gain staging: **inerte** (fuori scopo nella versione 1), nessun controllo nell'editor. |
-| 12 | `kCompressAmount` | Compress Amount | 0…100 % | Amount compressione (Multi-Comp). Default 0 %. Dal 2026-12-21 con recupero automatico: un seno costante a −18 dBFS esce allo stesso livello su tutta la corsa; a 0 % nessuna riduzione fino a −6 dBFS. |
+| 12 | `kCompressAmount` | Compress Amount | 0…100 % | Amount compressione (Multi-Comp). Default 0 %. Dal 2026-12-21 con recupero automatico: rumore rosa a −18 dBFS RMS esce allo stesso livello su tutta la corsa; in DRUMS il rapporto va da 4:1 a 20:1; a 0 % nessuna riduzione fino a −6 dBFS. |
 | 13 | `kCompressMix` | Compress Mix | 0…100 % | Dry/wet compressione (0 = dry, 1 = wet). Default 100 %. |
 | 14 | `kCompressorMode` | Compressor Mode | Voice / Drums / Classic | Solo Channel: 0=Voice (Opto), 1=Drums (FET), 2=Classic (VCA, dbx 160). Mix bus ignora; engine = Bus. Default Voice. |
 | 15 | `kEqHPFFreq` | EQ HPF Freq | Hz | Frequenza high-pass 4K-EQ (20…500 Hz, logaritmica dal 2026-12-21: 100 Hz a metà corsa; prima lineare, gli stati < v14 sono convertiti alla stessa frequenza). Default 20 Hz. Sotto 30 Hz il filtro si apre progressivamente e a 20 Hz è fuori (dal 2026-12-21; prima a 20 Hz toglieva 4 dB a 30 Hz). Entrambe le modalità. |

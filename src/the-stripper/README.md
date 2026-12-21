@@ -37,7 +37,7 @@ The same diagram is on the ROUTING tab of the back panel. In engine order:
 1. **Input.** The input gain, -20 to +20 dB. The input level meter and the IN clip LED read the signal after it.
 2. **Drive, CHAN only at this point.** NAM, then TAPE, each with its own on/off switch. The Drive IN takes out both. NAM is disabled for now: only TAPE runs.
 3. **Filters and EQ.** One 4K-EQ engine: high pass first, then the four bands (LF, LM, HM, HF), then the low pass. SATURATE adds the console saturation as the last step of the EQ. The filters follow only their own IN: with the EQ IN off and the FILTERS IN on, the high pass and low pass still work while the bands and SATURATE are out.
-4. **Compression.** Amount and Mix, with the character set by CHAN / BUS and VOICE / DRUMS / CLASSIC. Amount changes the dynamics, not the loudness: a steady −18 dBFS signal comes out at the same level over the whole travel. The sidechain input feeds the detector when the host routes a signal to it.
+4. **Compression.** Amount and Mix, with the character set by CHAN / BUS and VOICE / DRUMS / CLASSIC. Amount changes the dynamics, not the loudness: music at −18 dBFS RMS comes out at the same level over the whole travel. DRUMS gets harder along the travel, from 4:1 to 20:1. The sidechain input feeds the detector when the host routes a signal to it.
 5. **Drive, BUS only at this point.** The same block as step 2.
 6. **Limiter.** One knob, POUND.
 7. **Gate.** One knob, THRESH.

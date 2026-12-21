@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <tuple>
 #include <cstdio>
 #include <cstring>
@@ -234,17 +235,52 @@ void test_unrouted_sidechain_does_not_key_the_compressor() {
   CHECK(keyed < 0.1);   // a routed but silent key keeps it open
 }
 
-// Steady 1 kHz sine through the compressor alone: output level re input (dB) and the gain reduction meter (dB) at the end.
+// A signal for the compressor tests: `blocks` blocks of 64 samples, the same on both channels.
+std::vector<float> sineSignal(float amp, int blocks) {
+  std::vector<float> x(static_cast<std::size_t>(blocks) * 64);
+  for (std::size_t i = 0; i < x.size(); ++i)
+    x[i] = amp * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 1000.0 * static_cast<double>(i) / 48000.0));
+  return x;
+}
+
+// Pink noise (Kellet's filter on a fixed-seed white noise, high passed at 20 Hz) scaled to the given RMS level: the usual stand-in for programme
+// material, with peaks about 12 dB over its RMS where a sine has 3.
+std::vector<float> pinkSignal(double rmsDb, int blocks) {
+  std::vector<float> x(static_cast<std::size_t>(blocks) * 64);
+  uint32_t seed = 12345u;
+  double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, energy = 0;
+  for (auto& v : x) {
+    seed = seed * 1664525u + 1013904223u;
+    const double w = static_cast<double>(seed) / 4294967296.0 * 2.0 - 1.0;
+    b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+    b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+    v = static_cast<float>(b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362);
+    b6 = w * 0.115926;
+  }
+  // Two one-pole high passes at 20 Hz: music carries little below it, and the transformers' DC blockers would take it.
+  const double a = std::exp(-2.0 * 3.14159265358979 * 20.0 / 48000.0);
+  for (int pass = 0; pass < 2; ++pass) {
+    double xPrev = 0.0, yPrev = 0.0;
+    for (auto& v : x) { const double y = a * (yPrev + v - xPrev); xPrev = v; yPrev = y; v = static_cast<float>(y); }
+  }
+  for (const float v : x) energy += static_cast<double>(v) * v;
+  const double scale = std::pow(10.0, rmsDb / 20.0) / std::sqrt(energy / static_cast<double>(x.size()));
+  for (auto& v : x) v = static_cast<float>(v * scale);
+  return x;
+}
+
+// A signal through the compressor alone: output level re input (dB) over the last second, and the reduction meter (dB).
 struct CompressorLevel { double gainDb, grDb; };
-CompressorLevel compressorLevel(double strip, double mode, double amount, float amp) {
+CompressorLevel compressorLevel(double strip, double mode, double amount, const std::vector<float>& signal) {
   Host h; CHECK(h.open());
   MockChanges c; c.set(kStripMode, strip); c.set(kCompressorMode, mode); c.set(kCompressAmount, amount);
   for (const auto id : {kBypassEQ, kBypassLPHP, kBypassDrive, kBypassLimiter, kBypassGate}) c.set(id, 1.0);
-  h.sine(amp, 1000.0, &c);
+  const int blocks = static_cast<int>(signal.size() / 64);
   double in = 0.0, out = 0.0;
-  for (int b = 0; b < 1600; ++b) {
-    h.sine(amp, 1000.0);
-    if (b < 1552) continue;
+  for (int b = 0; b < blocks; ++b) {
+    for (int i = 0; i < 64; ++i) h.inL[i] = h.inR[i] = signal[static_cast<std::size_t>(b) * 64 + i];
+    h.run(b == 0 ? &c : nullptr);
+    if (b < blocks - 750) continue;
     for (int i = 0; i < 64; ++i) { in += static_cast<double>(h.inL[i]) * h.inL[i]; out += static_cast<double>(h.outL[i]) * h.outL[i]; }
   }
   const double gr = -20.0 * std::log10(1.0 - h.last(kMeterGrComp));
@@ -252,26 +288,46 @@ CompressorLevel compressorLevel(double strip, double mode, double amount, float 
   return {10.0 * std::log10(out / in), gr};
 }
 
-// AMOUNT sets how hard the compressor works, not how loud it plays: a steady -18 dBFS sine (the reference level) comes out
-// at its input level over the whole travel, in the four characters. Before, VOICE added 3.5 dB at rest and DRUMS went from
-// -10 dB to +26 dB, so the knob acted as a volume control. At rest (AMOUNT 0) nothing compresses up to -6 dBFS.
+struct Character { const char* name; double strip, mode; };
+const Character kCharacters[] = {{"VOICE", kStripModeChannel, 0.0}, {"DRUMS", kStripModeChannel, 0.5},
+                                 {"CLASSIC", kStripModeChannel, 1.0}, {"BUS", kStripModeMixBus, 0.0}};
+
+// AMOUNT sets how hard the compressor works, not how loud it plays: pink noise at -18 dBFS RMS (the reference level, with
+// the peaks of programme material) comes out at its input level over the whole travel, in the four characters. Before,
+// VOICE added 3.5 dB at rest and DRUMS went from -10 dB to +26 dB, so the knob acted as a volume control. The first
+// calibration used a steady sine: on music, with peaks far above the RMS, DRUMS and BUS then came out under the bypass.
+// At rest (AMOUNT 0) nothing compresses a sine up to -6 dBFS.
 void test_compress_amount_keeps_the_reference_level() {
-  struct Character { const char* name; double strip, mode; };
-  const Character characters[] = {{"VOICE", kStripModeChannel, 0.0}, {"DRUMS", kStripModeChannel, 0.5},
-                                  {"CLASSIC", kStripModeChannel, 1.0}, {"BUS", kStripModeMixBus, 0.0}};
-  const float reference = static_cast<float>(std::pow(10.0, -18.0 / 20.0));
-  for (const auto& ch : characters) {
+  const auto reference = pinkSignal(-18.0, 2400);
+  for (const auto& ch : kCharacters) {
     for (int k = 0; k <= 20; ++k) {
       const double amount = k / 20.0;
       const auto level = compressorLevel(ch.strip, ch.mode, amount, reference);
       if (!(std::fabs(level.gainDb) < 1.0))
-        std::fprintf(stderr, "  %s amount %.2f: %+.2f dB at -18 dBFS\n", ch.name, amount, level.gainDb);
+        std::fprintf(stderr, "  %s amount %.2f: %+.2f dB on pink noise at -18 dBFS RMS\n", ch.name, amount, level.gainDb);
       CHECK(std::fabs(level.gainDb) < 1.0);
     }
-    const auto rest = compressorLevel(ch.strip, ch.mode, 0.0, 0.5f);
+    const auto rest = compressorLevel(ch.strip, ch.mode, 0.0, sineSignal(0.5f, 1600));
     if (!(rest.grDb < 0.5)) std::fprintf(stderr, "  %s at rest: %.2f dB of reduction at -6 dBFS\n", ch.name, rest.grDb);
     CHECK(rest.grDb < 0.5);
   }
+}
+
+// DRUMS (the 1176 style) is the hardest of the four: its ratio grows with AMOUNT, from 4:1 to 20:1. Its detector read the
+// already compressed signal, so the nominal 4:1 worked as 1.7:1 on a steady sine and AMOUNT did not change it.
+double drumsRiseDb(double amount) {   // output rise for a sine going from -18 to -6 dBFS (both over the threshold)
+  const auto lo = compressorLevel(kStripModeChannel, 0.5, amount, sineSignal(static_cast<float>(std::pow(10.0, -18.0 / 20.0)), 1600));
+  const auto hi = compressorLevel(kStripModeChannel, 0.5, amount, sineSignal(0.5f, 1600));
+  return 12.0 + hi.gainDb - lo.gainDb;
+}
+
+void test_drums_ratio_grows_with_amount() {
+  const double half = drumsRiseDb(0.5), full = drumsRiseDb(1.0);
+  if (!(half < 2.0 && full < 1.0 && full < half))
+    std::fprintf(stderr, "  DRUMS: +12 dB in gives %+.2f dB out at AMOUNT 0.5, %+.2f dB at 1\n", half, full);
+  CHECK(half < 2.0);   // about 9:1 at half travel
+  CHECK(full < 1.0);   // 20:1 at full travel: nearly a limiter
+  CHECK(full < half);
 }
 
 // Output of a fresh plug-in after a few blocks, with the given parameter values set once.
@@ -375,7 +431,8 @@ void test_bus_transient_control_restores_attack() {
   // Sample 144 is a positive crest early in the first burst. The later crest is past the attack.
   CHECK(full[144] > half[144] && half[144] > off[144]);
   CHECK(full[144] - off[144] > 0.03f);
-  CHECK(std::fabs(full[1808] - off[1808]) < 0.005f);
+  // Past the attack the blend has let go: 0.005 before the makeup, which at AMOUNT 0.8 raises the bus by 8.8 dB (x 2.76).
+  CHECK(std::fabs(full[1808] - off[1808]) < 0.014f);
   CHECK(renderCompressor(256, 0.0, false) == renderCompressor(256, 1.0, false));
   CHECK(renderCompressor(256, 0.0, true, 0.0) == renderCompressor(256, 1.0, true, 0.0));
 }
@@ -548,6 +605,7 @@ int main() {
   test_compressor_gain_reduction_uses_the_ssl_encoding();
   test_unrouted_sidechain_does_not_key_the_compressor();
   test_compress_amount_keeps_the_reference_level();
+  test_drums_ratio_grows_with_amount();
   test_bus_compressor_keeps_state_across_blocks();
   test_channel_compressors_keep_state_across_blocks();
   test_bus_compressor_restarts_after_a_stop_or_bypass_flush();

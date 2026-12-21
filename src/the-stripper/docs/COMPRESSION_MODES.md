@@ -14,10 +14,10 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 | UI label (user-facing) | Multi-Comp mode | Typical use | Why this mapping |
 |-------------------------|-----------------|-------------|------------------|
 | **Voice**               | Vintage Opto (LA-2A) | Vocals, smooth leveling | Program-dependent attack/release, gentle, musical. Classic vocal choice. |
-| **Drums**               | Vintage FET (1176)   | Drums, percussion, punch | Very fast attack, aggressive. Fits drums and transient-heavy material. |
+| **Drums**               | Vintage FET (1176)   | Drums, percussion, punch | Very fast attack, aggressive. The ratio grows with Amount, from 4:1 to 20:1. Fits drums and transient-heavy material. |
 | **Classic**             | Classic VCA (dbx 160)| Bass, punch, general | OverEasy soft knee, punchy; ideal for bass and all-round use. |
 
-**Amount** sets how hard the compressor works, not how loud it plays. A steady signal at the reference level of −18 dBFS comes out at its input level over the whole travel, in every character (automatic makeup). Louder parts come down, quieter parts come up. At 0% nothing compresses up to −6 dBFS.
+**Amount** sets how hard the compressor works, not how loud it plays. Programme material at the reference level of −18 dBFS RMS comes out at its input level over the whole travel, in every character (automatic makeup, calibrated on pink noise). A steady tone, with much lower peaks, comes out louder. Louder parts come down, quieter parts come up. At 0% nothing compresses up to −6 dBFS.
 
 **Parameter:** One enum (or stepped) parameter **Compressor Mode** (Channel only), values 0…2 → Voice, Drums, Classic. In Mix bus mode the editor hides the three buttons and the processor ignores the parameter (its value is kept); the engine is always Bus.
 

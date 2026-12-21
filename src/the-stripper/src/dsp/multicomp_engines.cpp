@@ -42,7 +42,7 @@ constexpr float OPTO_RELEASE_SLOW_MAX = 2.0f;
 
 // FET
 constexpr float FET_THRESHOLD_DB = -10.0f;
-constexpr float FET_MAX_REDUCTION_DB = 30.0f;
+constexpr float FET_MAX_REDUCTION_DB = 50.0f;   // +40 dB of input gain at full AMOUNT takes 0 dBFS 50 dB over the threshold
 constexpr float FET_MIN_ATTACK = 0.0001f;
 constexpr float FET_MAX_ATTACK = 0.0008f;
 constexpr float FET_MIN_RELEASE = 0.05f;
@@ -213,6 +213,7 @@ void MultiCompFET::prepare(double sampleRate) {
 
 void MultiCompFET::setParams(float amount, float mix) {
   inputGainDb_ = -10.f + amount * 50.f;  // -10 to +40 dB
+  ratio_ = 4.f * std::pow(5.f, clamp(amount, 0.f, 1.f));  // 4:1 to 20:1, like the 1176 ratio buttons over the travel
   mix_ = clamp(mix, 0.f, 1.f);
 }
 
@@ -222,7 +223,7 @@ void MultiCompFET::processStereo(float* left, float* right, int numSamples,
   const float wetMul = mix_ * makeup_;   // the automatic makeup acts on the compressed signal only
   const float threshold = dbToGain(FET_THRESHOLD_DB);
   const float inputGainLin = dbToGain(inputGainDb_);
-  const float ratio = 4.f;
+  const float ratio = ratio_;
   const float attackTime = FET_MIN_ATTACK * std::pow(FET_MAX_ATTACK / FET_MIN_ATTACK, 0.5f);
   const float releaseTime = FET_MIN_RELEASE * std::pow(FET_MAX_RELEASE / FET_MIN_RELEASE, 0.5f);
   const float attackCoeff = std::exp(-1.f / static_cast<float>(attackTime * sampleRate_));
@@ -238,9 +239,11 @@ void MultiCompFET::processStereo(float* left, float* right, int numSamples,
     float amplifiedR = inR * inputGainLin;
     float compressedL = amplifiedL * envelopeL_;
     float compressedR = amplifiedR * envelopeR_;
+    // Feed-forward: the detector reads the signal before the gain cell. Reading the compressed signal (feedback) turned
+    // the nominal 4:1 into about 1.7:1.
     float detectionLevel = use_sidechain
         ? std::max(std::abs(sidechainL[i]), std::abs(sidechainR ? sidechainR[i] : sidechainL[i]))
-        : std::max(std::abs(compressedL), std::abs(compressedR));
+        : std::max(std::abs(amplifiedL), std::abs(amplifiedR));
 
     float reduction = 0.f;
     if (detectionLevel > threshold) {
@@ -478,9 +481,11 @@ void MultiCompBus::processStereo(float* left, float* right, int numSamples,
     const float targetBlend = 0.60f * clamp((contrast - 0.30f) / 0.55f, 0.f, 1.f);
     transientBlend_ += (targetBlend - transientBlend_) *
                        (targetBlend > transientBlend_ ? transientBlendAttack_ : transientBlendRelease_);
+    // The attack is taken from the uncompressed signal at the same makeup: what the blend would give with no reduction.
     const float blend = transientAmount_ * transientBlend_;
-    left[i] = mixedL + blend * (dryL - mixedL);
-    right[i] = mixedR + blend * (dryR - mixedR);
+    const float open = dryMul + wetMul;
+    left[i] = mixedL + blend * (dryL * open - mixedL);
+    right[i] = mixedR + blend * (dryR * open - mixedR);
   }
   // Keep the new followers out of the subnormal range after long stretches of silence.
   if (transientFast_ < 1e-20f) transientFast_ = 0.f;

@@ -82,6 +82,7 @@ public:
 private:
   double sampleRate_{44100.0};
   float inputGainDb_{-10.f};
+  float ratio_{4.f};
   float mix_{1.f};
   float makeup_{1.f};
   float envelopeL_{1.f};
