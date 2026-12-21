@@ -367,6 +367,23 @@ void checkDisplay(IPluginFactory* f) {
     // Written about once per 16 ms: 40 blocks of 256 samples (213 ms) -> 14 writes, not 40.
     if (out.has(kMeterInL)) CHECK(out.written[kMeterInL].size() >= 10 && out.written[kMeterInL].size() <= 16);
   }
+  {  // The IN meter and the IN clip LED read the line after the INPUT knob (all the suite, 2026-12-21), not the raw input.
+    Plug p(f);
+    if (!p.comp || !p.proc) return;
+    p.start();
+    Changes input;
+    input.q.id = FairyTapes::Doggystyle::kInput;
+    input.q.value = 1.0;   // +kGainRangeDb
+    OutChanges out;
+    const auto in = sineAt(0.5, kBlock);   // -6 dBFS before the knob
+    p.run(in, &input, &out);
+    for (int b = 0; b < 40; ++b) p.run(in, nullptr, &out);
+    const double expected = (-6.0 + kGainRangeDb + 60.0) / 66.0;
+    if (out.has(kMeterInL) && std::fabs(out.last(kMeterInL) - expected) >= 0.03)
+      std::fprintf(stderr, "  IN meter at INPUT max: %g, expected %g\n", out.last(kMeterInL), expected);
+    CHECK(out.has(kMeterInL) && std::fabs(out.last(kMeterInL) - expected) < 0.03);
+    CHECK(out.has(kClipIn) && out.last(kClipIn) == 1.0);   // 0.5 x +12 dB is over 0 dBFS
+  }
 }
 
 void checkClearClips(IPluginFactory* f) {

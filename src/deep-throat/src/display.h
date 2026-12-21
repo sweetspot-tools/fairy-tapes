@@ -16,7 +16,7 @@
 
 namespace FairyTapes::DeepThroat {
 
-// Peaks in dB (floor -120) over the measured span. Input before the Input gain, output after the
+// Peaks in dB (floor -120) over the measured span. Input after the Input gain, output after the
 // Output gain and Bypass. A clip flag is set by any |sample| >= 1.0 and held for kClipHoldSeconds
 // of audio time (or until Engine::clearClips()).
 struct LevelValues {

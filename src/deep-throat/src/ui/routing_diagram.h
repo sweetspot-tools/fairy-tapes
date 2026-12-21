@@ -1,6 +1,6 @@
 // Deep Throat GUI: the ROUTING tab of the back (docs/DESIGN_SYSTEM.md, "Scheda ROUTING"; spec §8), transcribed call by
 // call from the approved preview (docs/mockups/deep_throat_rack.html, ROUTING tab). Order of the engine (engine.cpp): the
-// input meter and clip on the raw input, the input gain, the lookahead delay, Rider, Breath, EQ, De-ess (first line), Comp,
+// the input gain, input meter and clip after it, the lookahead delay, Rider, Breath, EQ, De-ess (first line), Comp,
 // Tone, the two Listen taps, the output gain (second line); the detection runs on the gained, live (not delayed) input,
 // stereo-linked mono, and drives the Rider and the breath reducer (dashed control lines); the global BYPASS sends the raw
 // input, delayed, to the output switch. The delay exists with LATENCY MIX only (spec 9b): LIVE has none. Pure, tested.
@@ -23,13 +23,13 @@ inline FairyTapes::Ui::BackRouting deepThroatRouting() {
   const int Y1 = 178, YD = 300, Y2 = 424;
   const std::string y1 = s(Y1), yd = s(YD), y2 = s(Y2);
 
-  // line 1: input meter and clip (raw input), input gain, lookahead delay, Rider, Breath, EQ, De-ess
+  // line 1: input gain, input meter and clip (after the gain, 2026-12-21), lookahead delay, Rider, Breath, EQ, De-ess
   b.jack(60, Y1, "IN L \xC2\xB7 R");
-  b.ln("M69 " + y1 + " H112");
-  b.tap(86, Y1, 36, "IN METER", "CLIP IN");
-  b.dot(102, Y1);
-  b.amp(112, Y1, "INPUT");
-  b.ln("M140 " + y1 + " H172");
+  b.ln("M69 " + y1 + " H84");
+  b.dot(76, Y1);
+  b.amp(84, Y1, "INPUT");
+  b.ln("M112 " + y1 + " H172");
+  b.tap(128, Y1, 36, "IN METER", "CLIP IN");
   b.dot(154, Y1);
   b.block(172, 250, Y1, 44, "DELAY", {"LOOKAHEAD", "MIX ONLY"});   // LATENCY LIVE has no look-ahead (spec 9b)
   b.ln("M250 " + y1 + " H268");
@@ -77,7 +77,7 @@ inline FairyTapes::Ui::BackRouting deepThroatRouting() {
   b.arrowLeft(335, 278);
   b.txt("HOLD ON BREATH", 372, 272, 8, RoutingInk::Dim);
   // global BYPASS: the raw input, delayed, straight to the output switch
-  b.ln("M102 " + y1 + " V120 H958 V360 H700 V" + s(Y2 - 17));   // the preview's 16.6, rounded
+  b.ln("M76 " + y1 + " V120 H958 V360 H700 V" + s(Y2 - 17));   // the preview's 16.6, rounded
   b.txt("BYPASS", 300, 114, 9, RoutingInk::Dim);
   b.txt("output = input, delayed by the lookahead", 950, 352, 9, RoutingInk::Dim, RoutingAlign::End);
   // line 2: Comp, Tone, Listen, output gain, output switch

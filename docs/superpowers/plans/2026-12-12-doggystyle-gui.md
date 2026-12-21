@@ -244,3 +244,8 @@ Decisione dell'utente; spec del plugin §12, spec della suite `2026-12-18-common
 - [x] `kNamEnabled = false` e `namStageOn` in `src/params.h`; `chain.cpp`, `processor.cpp` (`loadModel`), `ui/layout.h` (`dimmedBy`), `ui/back_settings.h`, `ui/model_strip.cpp`, `ui/editor.cpp`.
 - [x] Preview (IN spento e attenuato, striscia `No model`, FOLDERS... disabilitato), `panel.png` rigenerata, README.
 
+
+### Nota (2026-12-21): meter IN dopo INPUT (spec §12)
+
+- [x] `Chain::inputPeak`, `processor.cpp` legge da lì meter IN e CLIP IN; test del modulo visto fallire, poi verde.
+- [x] Retro cliccabile in un host: correzione comune di `BackView` (`shared/ui`).

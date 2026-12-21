@@ -90,7 +90,7 @@ public:
   void process(const float* inL, const float* inR, float* outL, float* outR, int n);
 
   // Display values accumulated inside process() since the previous call (peaks, extremes), then
-  // reset; never allocate. Input peaks are taken before the Input gain, output peaks after the
+  // reset; never allocate. Input peaks are taken after the Input gain, output peaks after the
   // Output gain and Bypass. The clip flags are held for kClipHoldSeconds of audio (reported until
   // they expire or clearClips()). The processor merges the takes with the accumulators of
   // display.h between two (16 ms) writes.

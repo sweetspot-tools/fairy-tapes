@@ -1524,8 +1524,8 @@ void test_routing_diagram_blocks_in_engine_order() {
   ASSERT_TRUE(r.legend.symbols.size() == 7 && r.legend.notes.size() == 1);
 }
 
-// Engine order at the input (engine.cpp): the input peaks and the input clip are read on the raw input, then the Input gain,
-// then the lookahead delay; the detection taps the gained, not delayed signal. Listen: Breath Listen wins over De-ess Listen.
+// Engine order at the input (engine.cpp): the Input gain, then the input peaks and the input clip (after the gain since
+// 2026-12-21), then the lookahead delay; the detection taps the gained, not delayed signal. Listen: Breath Listen wins over De-ess Listen.
 void test_routing_diagram_input_side_follows_the_engine() {
   const auto r = deepThroatRouting();
   const auto& d = r.flow;
@@ -1534,7 +1534,7 @@ void test_routing_diagram_input_side_follows_the_engine() {
   const RoutingPrim* input = findText(d, "INPUT");
   const RoutingPrim* delay = findText(d, "DELAY");
   ASSERT_TRUE(meter != nullptr && input != nullptr && delay != nullptr);
-  ASSERT_TRUE(meter->x < input->x && input->x < delay->x);
+  ASSERT_TRUE(input->x < meter->x && meter->x < delay->x);
   std::string notes;
   for (const auto& n : r.legend.notes) notes += n;
   ASSERT_TRUE(notes.find("BREATH wins") != std::string::npos && notes.find("DE-ESS band first") == std::string::npos);

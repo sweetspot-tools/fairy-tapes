@@ -316,8 +316,9 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
     const float prob = lookaheadMax(rawProb);
     voiceMaxDb_ = std::max(voiceMaxDb_, levelDb);
     breathMax_ = std::max(breathMax_, rawProb);
-    {  // input peaks and clip: before the Input gain
-      const float absInL = std::fabs(xl), absInR = std::fabs(xr);
+    {  // input peaks and clip: after the Input gain (all the suite, 2026-12-21); bypassed, the gain is out too, so the
+       // meter follows the bypass crossfade back to the input as it came
+      const float absInL = std::fabs(xfade(ll, xl, rBypass)), absInR = std::fabs(xfade(lr, xr, rBypass));
       inPeakL_ = std::max(inPeakL_, absInL);
       inPeakR_ = std::max(inPeakR_, absInR);
       if (absInL >= 1.0f || absInR >= 1.0f) clipInLeft_ = clipHoldSamples_;

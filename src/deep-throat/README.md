@@ -185,7 +185,7 @@ CI (on merge to `master`) builds every target and uploads the bundle as the arti
 
 ### Display parameters
 
-SCOPE and LEVEL are fed by the engine through hidden read-only parameters (IDs from 1000, written about every 16 ms of audio), plus a writable clear-clips trigger (ID 1100). They are outside the saved state and outside automation. Input peaks and input clip are taken before the Input gain; output peaks and output clip after the Output gain and Bypass. The host shows the same value strings as the panel (`src/value_format.h`).
+SCOPE and LEVEL are fed by the engine through hidden read-only parameters (IDs from 1000, written about every 16 ms of audio), plus a writable clear-clips trigger (ID 1100). They are outside the saved state and outside automation. Input peaks and input clip are taken after the Input gain (bypassed, on the input as it came); output peaks and output clip after the Output gain and Bypass. The host shows the same value strings as the panel (`src/value_format.h`).
 
 ### State
 
