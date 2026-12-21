@@ -442,7 +442,10 @@ void checkClipsSticky(IPluginFactory* f) {
   const auto hot = tone(kBlock, 2.0f);
   const auto quiet = tone(kBlock, 0.01f);
   OutChanges out;
-  p.run(quiet, nullptr, &out);
+  Changes dry;   // Mix 0: the +6 dBFS block reaches the output as it is and clips it (the compressed branches hold it below)
+  dry.q.id = kMix;
+  dry.q.value = 0.0;
+  p.run(quiet, &dry, &out);
   p.run(hot, nullptr, &out);
   const std::size_t afterHot = out.written[kClipIn].size();
   for (int b = 0; b < 18; ++b) p.run(quiet, nullptr, &out);   // 6 more writes with nothing clipping
@@ -452,7 +455,7 @@ void checkClipsSticky(IPluginFactory* f) {
   bool held = in.size() > afterHot;
   for (std::size_t i = afterHot; i < in.size(); ++i) held = held && in[i] == 1.0;
   CHECK(held);
-  CHECK(!outc.empty() && outc.back() == 1.0);   // the hot block clips the output too (+6 dBFS in, unity chain)
+  CHECK(!outc.empty() && outc.back() == 1.0);   // the hot block clips the output too (+6 dBFS in, dry at the output)
   for (std::size_t i = 1; i < outc.size(); ++i) CHECK(outc[i - 1] != 1.0 || outc[i] == 1.0);   // never drops back by itself
 
   Changes clear;
