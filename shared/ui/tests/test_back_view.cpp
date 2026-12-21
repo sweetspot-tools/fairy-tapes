@@ -7,6 +7,8 @@
 #include "wide_back_layout.h"
 
 #include "vstgui/lib/cviewcontainer.h"
+#include "vstgui/lib/events.h"
+#include "vstgui/lib/vstguiinit.h"
 
 #include <cstdio>
 #include <vector>
@@ -119,6 +121,34 @@ void test_back_view_items_and_tabs() {
   v->forget();
 }
 
+// A click as the frame delivers it (VSTGUI 4.11+ events, not the legacy onMouseDown): the back must pass it to the child
+// under the pointer. It used to answer "handled" itself, so no tab, setting or "<- BACK" on the back worked in a host.
+void test_back_view_routes_frame_events_to_children() {
+  BackContent c;
+  c.headerLine = "SAMPLE";
+  c.tabs = {{"SETTINGS", BackTabKind::Settings}, {"CREDITS", BackTabKind::Credits}};
+  int presses = 0, backs = 0, tabs = -1;
+  c.items.push_back(buttonItem(3, BackColumn::Behaviour, "LOOK", "RE-ROLL", ""));
+  c.items.back().onPress = [&] { ++presses; };
+  BackView::Callbacks cb;
+  cb.back = [&] { ++backs; };
+  cb.tabChanged = [&](int t) { tabs = t; };
+  auto* v = new BackView(CRect(0, 0, 1000, 628), nullptr, c, cb, 0);
+  auto event = [&](CView* child) {
+    MouseDownEvent e(child->getViewSize().getCenter(), MouseButton::Left);
+    v->dispatchEvent(e);
+    return static_cast<bool>(e.consumed);
+  };
+  CHECK(event(v->getView(2)) && tabs == 1 && v->tab() == 1);   // the CREDITS link
+  CHECK(event(v->getView(1)) && tabs == 0);                    // SETTINGS
+  CHECK(event(v->getView(4)) && presses == 1);                 // the RE-ROLL button
+  CHECK(event(v->getView(3)) && backs == 1);                   // "<- BACK"
+  MouseDownEvent empty(CPoint(5, 600), MouseButton::Left);     // nowhere: still taken, nothing below gets it
+  v->dispatchEvent(empty);
+  CHECK(static_cast<bool>(empty.consumed) && presses == 1 && backs == 1);
+  v->forget();
+}
+
 // A THIS PLUGIN item gets its widget in the BEHAVIOUR box, under the BEHAVIOUR rows and the title row; clicks reach it.
 void test_back_view_this_plugin_row() {
   BackContent c;
@@ -213,6 +243,9 @@ int main() {
   test_segment_row_reports_changes_only();
   test_stepper_and_button();
   test_back_view_items_and_tabs();
+  VSTGUI::init(nullptr);   // the events take their time stamp from the platform factory (no window is opened)
+  test_back_view_routes_frame_events_to_children();
+  VSTGUI::exit();
   test_back_view_uses_given_layout();
   test_back_view_this_plugin_row();
   test_text_link_alignment();

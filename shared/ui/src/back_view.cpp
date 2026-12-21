@@ -6,6 +6,7 @@
 #include "fairy_ui/wear_view.h"
 
 #include "vstgui/lib/cdrawcontext.h"
+#include "vstgui/lib/events.h"
 #include "vstgui/lib/cgraphicspath.h"
 
 namespace FairyTapes::Ui {
@@ -156,9 +157,11 @@ void BackView::setCustomDrawer(int tab, CustomDrawer drawer) {
   invalid();
 }
 
-CMouseEventResult BackView::onMouseDown(CPoint& where, const CButtonState& buttons) {
-  CViewContainer::onMouseDown(where, buttons);
-  return kMouseEventHandled;   // the back covers the front: nothing below receives clicks
+// Not the legacy onMouseDown: CViewContainer::onMouseDownEvent asks it first and, when it answers "handled", never
+// passes the click to the children (no tab, button or link worked in a host).
+void BackView::onMouseDownEvent(MouseDownEvent& event) {
+  CViewContainer::onMouseDownEvent(event);
+  event.consumed = true;   // the back covers the front: nothing below receives clicks
 }
 
 void BackView::text(CDrawContext* ctx, const std::string& s, double x, double baseline, CFontDesc* font, const CColor& colour,
