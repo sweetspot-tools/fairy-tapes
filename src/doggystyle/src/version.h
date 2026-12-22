@@ -1,7 +1,7 @@
 // Fairy Tapes · Doggystyle: the plug-in version, shown in the factory info (plug.cpp).
 #pragma once
 
-#define DOGGYSTYLE_VERSION "0.2.0"
+#define DOGGYSTYLE_VERSION "0.2.1"
 
 namespace FairyTapes::Doggystyle {
 constexpr const char* kPluginVersion = DOGGYSTYLE_VERSION;
