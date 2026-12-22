@@ -18,6 +18,8 @@ public:
   void prepare(int maxBlockSize);
   void prepareChannel();
   void markBusIdle() { busNeedsPrepare_ = true; }
+  /** The Channel engine starts from silence the next time it runs (stage back in after a bypass). */
+  void markChannelIdle() { preparedChannelMode_ = -1; }
 
   /** Mode: 0=Opto (Voice), 1=FET (Drums), 2=VCA (Classic), 3=Bus (Mix bus). */
   void setMode(int mode);
@@ -35,6 +37,7 @@ private:
   float amount_{0.f};
   float mix_{1.f};
   bool busNeedsPrepare_{true};
+  int preparedChannelMode_{-1};   // the Channel engine whose state is live; -1 = none (prepare on the next block)
 
   MultiCompOpto opto_;
   MultiCompFET fet_;

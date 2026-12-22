@@ -106,6 +106,8 @@ Con i font del nastro nel bundle il pacchetto di release (`release.py pack`) sme
 
 ## 12. Decisioni aperte
 
+- **Meter IN dopo INPUT (regola comune dell'utente, 2026-12-21, fatta):** il processor misurava il meter IN e il CLIP IN sull'ingresso grezzo, contro lo schema ROUTING che li mette già dopo INPUT. Ora li misura la `Chain` dopo il gain d'ingresso (`Chain::inputPeak`); in bypass l'ingresso com'è. Test in `test_module.cpp` (`checkDisplay`), visto fallire. Anche il retro torna cliccabile in un host (correzione comune di `BackView`, piano dello Stripper Task 24).
+
 - **Spostare il browser dei modelli in `shared/ui` (scelta mia, 2026-12-12):** alternativa, copiarlo in Doggystyle (nessun rischio per lo Stripper, ma 900 righe duplicate).
 - **Selettore di Slap Ratio (deciso, 2026-12-12):** cinque facce illuminate impilate (4, 8, 12, 20, ALL, la scelta attiva si accende), non a ciclo. Le facce sono 44 × 14 con passo 16; la scritta `RATIO` e il valore stanno sotto, come per una manopola.
 - **Coordinate del pannello e posti dei nastri (approvati dall'utente il 2026-12-12):** la preview `src/doggystyle/docs/mockups/doggystyle_rack.html` li fissa nella tabella `GEO` in testa allo script e `ui/layout.h` la trascrive. Approvati con la disposizione dei riquadri: Slap Ratio a cinque facce, **NAM IN spento di default** (come il parametro NAM Bypass = 1, quindi il riquadro NAM parte attenuato), il pulsante **`FOLDERS…`** in BEHAVIOUR e **Eigen e nlohmann/json in CREDITS**. Sigle dei motori `FET · XFMR`, `VCA · TUBE`, `NAM`. Tre posti dei nastri sono stati spostati di pochi pixel (slot 1 e 2 a y 103,5, slot 4 a y 283) perché il test dei nastri li mostrava a contatto con i puntini delle scale delle manopole: preview e tabella sono allineate.

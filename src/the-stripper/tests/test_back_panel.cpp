@@ -290,8 +290,8 @@ void test_changing_a_row_changes_the_preferences_and_presses_call_the_editor() {
 }
 } // namespace
 
-// The ROUTING diagram follows the engine and the front panel (processor.cpp, ui/layout.h): the input meter reads the raw
-// input (before the INPUT gain), the input clip LED the output of the gain; in BUS the compressor tag is 4K-G, as printed.
+// The ROUTING diagram follows the engine and the front panel (processor.cpp, ui/layout.h): the input meter and the input clip
+// LED read the output of the INPUT gain (one tap, 2026-12-21); in BUS the compressor tag is 4K-G, as printed.
 void test_routing_matches_the_engine_and_the_panel() {
   const auto r = stripperRouting();
   const FairyTapes::Ui::RoutingPrim* meter = nullptr;
@@ -307,7 +307,7 @@ void test_routing_matches_the_engine_and_the_panel() {
     if (contains(p.text, "VCA-160") && contains(p.text, "BUS")) oldBus = true;
   }
   CHECK(meter != nullptr && clip != nullptr && input != nullptr);
-  if (meter && clip && input) CHECK(meter->x < input->x && input->x < clip->x);
+  if (meter && clip && input) CHECK(input->x < meter->x && meter->x == clip->x);
   CHECK(busTag && !oldBus);
 }
 

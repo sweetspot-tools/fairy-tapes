@@ -7,6 +7,7 @@
 #include "fairy_ui/user_dirs.h"
 
 #include "vstgui/lib/cdrawcontext.h"
+#include "vstgui/lib/events.h"
 #include "vstgui/lib/cfileselector.h"
 #include "vstgui/lib/cfont.h"
 #include "vstgui/lib/cframe.h"
@@ -172,9 +173,11 @@ void ModelBrowser::drawBackgroundRect(CDrawContext* ctx, const CRect&) {
   ctx->restoreGlobalState();
 }
 
-CMouseEventResult ModelBrowser::onMouseDown(CPoint& where, const CButtonState& buttons) {
-  CViewContainer::onMouseDown(where, buttons);
-  return kMouseEventHandled;   // modal: nothing below the overlay receives clicks
+// Not the legacy onMouseDown: CViewContainer::onMouseDownEvent asks it first and, when it answers "handled", never
+// passes the click to the children (no tab, button or link worked in a host).
+void ModelBrowser::onMouseDownEvent(MouseDownEvent& event) {
+  CViewContainer::onMouseDownEvent(event);
+  event.consumed = true;   // modal: nothing below the overlay receives clicks
 }
 
 void ModelBrowser::valueChanged(CControl* control) {

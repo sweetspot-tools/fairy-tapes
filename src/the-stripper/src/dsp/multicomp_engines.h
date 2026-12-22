@@ -34,6 +34,8 @@ public:
     return g >= 1.f ? 0.f : -20.f * std::log10(std::max(g, 1e-4f));
   }
   /** When sidechainL/sidechainR are non-null, envelope detection uses sidechain instead of main. */
+  /** Makeup gain (dB) on the compressed signal, before the dry/wet blend. */
+  void setMakeupDb(float db) { makeup_ = std::pow(10.f, db * 0.05f); }
   void processStereo(float* left, float* right, int numSamples,
                      const float* sidechainL = nullptr, const float* sidechainR = nullptr);
 
@@ -41,6 +43,7 @@ private:
   double sampleRate_{44100.0};
   float peakReduction_{0.f};
   float mix_{1.f};
+  float makeup_{1.f};
   float envelopeL_{1.f};
   float envelopeR_{1.f};
   float fastMemoryL_{0.f};
@@ -71,13 +74,17 @@ public:
     return g >= 1.f ? 0.f : -20.f * std::log10(std::max(g, 1e-4f));
   }
   /** When sidechainL/sidechainR are non-null, envelope detection uses sidechain instead of main. */
+  /** Makeup gain (dB) on the compressed signal, before the dry/wet blend. */
+  void setMakeupDb(float db) { makeup_ = std::pow(10.f, db * 0.05f); }
   void processStereo(float* left, float* right, int numSamples,
                      const float* sidechainL = nullptr, const float* sidechainR = nullptr);
 
 private:
   double sampleRate_{44100.0};
   float inputGainDb_{-10.f};
+  float ratio_{4.f};
   float mix_{1.f};
+  float makeup_{1.f};
   float envelopeL_{1.f};
   float envelopeR_{1.f};
   float previousLevelL_{0.f};
@@ -98,6 +105,8 @@ public:
     return g >= 1.f ? 0.f : -20.f * std::log10(std::max(g, 1e-4f));
   }
   /** When sidechainL/sidechainR are non-null, envelope detection uses sidechain (RMS) instead of main. */
+  /** Makeup gain (dB) on the compressed signal, before the dry/wet blend. */
+  void setMakeupDb(float db) { makeup_ = std::pow(10.f, db * 0.05f); }
   void processStereo(float* left, float* right, int numSamples,
                      const float* sidechainL = nullptr, const float* sidechainR = nullptr);
 
@@ -106,6 +115,7 @@ private:
   float thresholdDb_{-12.f};
   float ratio_{3.f};
   float mix_{1.f};
+  float makeup_{1.f};
   float envelopeL_{1.f};
   float envelopeR_{1.f};
   float rmsL_{0.f};
@@ -127,6 +137,8 @@ public:
     return g >= 1.f ? 0.f : -20.f * std::log10(std::max(g, 1e-4f));
   }
   /** When sidechainL/sidechainR are non-null, envelope detection uses sidechain (with 60Hz HP) instead of main. */
+  /** Makeup gain (dB) on the compressed signal, before the dry/wet blend. */
+  void setMakeupDb(float db) { makeup_ = std::pow(10.f, db * 0.05f); }
   void processStereo(float* left, float* right, int numSamples,
                      const float* sidechainL = nullptr, const float* sidechainR = nullptr);
 
@@ -135,6 +147,7 @@ private:
   float thresholdDb_{-12.f};
   float ratio_{2.5f};
   float mix_{1.f};
+  float makeup_{1.f};
   float envelopeL_{1.f};
   float envelopeR_{1.f};
   float hpStateL_{0.f};

@@ -3238,7 +3238,7 @@ void test_display_peaks_and_clip() {
   const double sr = 48000.0;
   Settings s = engineDefaults();
   s.bypass = true;  // the output is the delayed input: its peak is the input peak
-  s.inputDb = 12.0f;  // the input peaks are taken BEFORE the input gain
+  s.inputDb = 12.0f;  // bypassed, the Input gain is out too: the IN meter reads the input as it came
   const auto x = sineVec(sr, 1000.0, std::pow(10.0, -6.0 / 20.0), 1.0);
   std::vector<float> r(x.size());
   for (size_t i = 0; i < x.size(); ++i) r[i] = 0.5f * x[i];  // R is 6 dB lower
@@ -3263,6 +3263,26 @@ void test_display_peaks_and_clip() {
     runBlocks(e2, g, x, x, 256, [&](size_t) { l2 = e2.takeLevels(); });
     ASSERT_NEAR(l2.inL, -6.0, 0.5);
     ASSERT_NEAR(l2.outL, -12.0, 0.6);
+  }
+
+  // The IN meter reads the line after the Input gain (all the suite, 2026-12-21): +3 dB on a -6 dB sine shows -3 dB, and a
+  // gain that pushes it over full scale lights the IN clip LED.
+  {
+    Settings g = engineDefaults();
+    g.eqOn = g.deEssOn = g.compOn = g.toneOn = g.riderOn = g.breathOn = false;
+    g.inputDb = 3.0f;
+    Engine e3;
+    e3.prepare(sr);
+    LevelValues l3;
+    runBlocks(e3, g, x, x, 256, [&](size_t) { l3 = e3.takeLevels(); });
+    ASSERT_NEAR(l3.inL, -3.0, 0.5);
+    ASSERT_TRUE(!l3.clipIn);
+    g.inputDb = 12.0f;
+    Engine e4;
+    e4.prepare(sr);
+    bool clipped = false;
+    runBlocks(e4, g, x, x, 256, [&](size_t) { clipped = e4.takeLevels().clipIn || clipped; });
+    ASSERT_TRUE(clipped);
   }
 
   // A full-scale sample lights clipIn at once and holds it for 2 s of audio.

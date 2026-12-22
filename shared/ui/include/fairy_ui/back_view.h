@@ -50,7 +50,8 @@ public:
   const BackLayout& layout() const { return layout_; }   // the one given, or tall / short from the height of the view
 
   void drawBackgroundRect(VSTGUI::CDrawContext* context, const VSTGUI::CRect& updateRect) override;
-  VSTGUI::CMouseEventResult onMouseDown(VSTGUI::CPoint& where, const VSTGUI::CButtonState& buttons) override;
+  // The children get the click as usual; a click that none of them takes is still swallowed here.
+  void onMouseDownEvent(VSTGUI::MouseDownEvent& event) override;
 
 protected:
   ~BackView() override;

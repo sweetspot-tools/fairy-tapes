@@ -134,14 +134,16 @@ inline double thumpAttackMsFromNorm(double n) { return logFromNorm(n, 5.0, 60.0)
 inline double thumpReleaseMsFromNorm(double n) { return logFromNorm(n, 40.0, 800.0); }
 inline double detectorHpHzFromNorm(double n) { return logFromNorm(n, 20.0, 250.0); }
 
-// Constant-power crossfade between the two branches
+// Crossfade between the two branches (constant amplitude, see blendGains)
 struct BlendGains {
   float slap;
   float thump;
 };
+// Constant amplitude: the branches carry the same hits in phase and add in amplitude (a constant-power law, cos and sin,
+// put the middle 3 dB above the ends).
 inline BlendGains blendGains(float blend) {
-  const float a = std::clamp(blend, 0.0f, 1.0f) * 1.57079632679f;
-  return {std::cos(a), std::sin(a)};
+  const float b = std::clamp(blend, 0.0f, 1.0f);
+  return {1.0f - b, b};
 }
 
 } // namespace FairyTapes::Doggystyle

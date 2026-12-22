@@ -39,7 +39,7 @@ Questo spec dipende dai §2-3 dello spec dello Stripper.
    - **Slap (FET-style):** il rilevatore è un picco sul segnale filtrato, con attacco e rilascio sul livello rilevato (così un fronte ripido non scavalca il fondo scala). Input gain in un trasformatore (profilo FET 1176) da 0 a +30 dB secondo Amount. Soglia fissa. Ratio a scelta fra 4, 8, 12, 20, **All**: All = 20:1 con attacco e rilascio dimezzati e uscita del trasformatore più spinta. Attacco 0.02-0.8 ms, rilascio 20-1100 ms (scale logaritmiche).
    - **Thump (VCA pesante):** feedforward, rilevatore RMS+picco, soglia da -6 a -30 dB secondo Amount, ratio 8:1 con ginocchio morbido di 6 dB, attacco 5-60 ms, rilascio 40-800 ms a due stadi (programma-dipendente). Dopo la compressione, stadio a valvola (triodo 12BH7) con drive legato ad Amount.
    - **Compensazione di livello:** ogni ramo compensa il proprio guadagno in modo che un segnale stazionario a -18 dBFS RMS esca entro ±3 dB dal livello d'ingresso per qualunque Amount.
-4. **Blend:** crossfade a potenza costante fra i due rami (0 = solo Slap, 1 = solo Thump). Guadagni `gSlap = cos(blend·π/2)`, `gThump = sin(blend·π/2)`.
+4. **Blend:** crossfade ad ampiezza costante fra i due rami (0 = solo Slap, 1 = solo Thump). Guadagni `gSlap = 1 − blend`, `gThump = blend`. Fino al 2026-12-21 era a potenza costante (`cos`, `sin`): i due rami portano gli stessi colpi in fase e si sommano in ampiezza, quindi a metà corsa il livello saliva di 3 dB (misurato su rumore rosa a −18 dBFS).
 5. **Mix:** miscela segnale originale (dry, dopo l'input gain) e compresso (wet).
 6. **NAM Drive (opzionale):** `NamDrive` di `shared/nam_drive`, bypassabile.
 7. **Output** (-12..+12 dB).
@@ -84,7 +84,7 @@ Il modello NAM si carica come nello Stripper (spec dello Stripper §3) e dal 202
 ## 8. Test
 
 - Parametri: range, default, mapping, ordine dell'enum.
-- Legge del blend: potenza costante (±0.05 dB) per 0, 0.25, 0.5, 0.75, 1.
+- Legge del blend: ampiezza costante (`gSlap + gThump = 1`) per 0, 0.25, 0.5, 0.75, 1; a metà corsa il livello resta quello degli estremi (±1 dB).
 - Slap: più ratio → più riduzione; attacco più veloce → picco in uscita più basso; compensazione di livello a Amount 0, 0.5, 1.
 - Thump: attacco lento lascia passare più picco di attacco veloce; più Amount → più riduzione; compensazione di livello.
 - Detector HP: una sinusoide a 40 Hz produce meno riduzione con HP a 250 Hz che a 20 Hz.
@@ -100,6 +100,8 @@ Il modello NAM si carica come nello Stripper (spec dello Stripper §3) e dal 202
 - Motori Opto, VCA e Bus dello Stripper.
 
 ## 10. Decisioni aperte
+
+- **Correzioni del 2026-12-21 (dalla misura del suono, l'utente trovava tutto "saturo, poco reattivo, finto"):** Blend ad ampiezza costante (§4). I trasformatori del ramo Slap (`shared/hardware_emulation`) ora hanno il polo degli acuti alla frequenza del profilo; prima un errore di formula lo metteva vicino a 8 kHz a 48 kHz. Il clic a −6 dBFS con Amount pieno ora supera il fondo scala di 0,9 dB (prima l'errore di formula ne arrotondava il fronte): il test accetta fino a +1 dBFS. Il campione registrato in `test_output_matches_recorded_golden` è stato registrato di nuovo. Da valutare: su un seno a −18 dBFS il ramo Slap esce 8 dB sopra l'ingresso, perché la compensazione è tarata su un programma con picchi a −9 dBFS (`kNominalDetectorDb`).
 
 - **Pacchetto di release (risolta il 2026-12-12):** `tools/release/release.py pack` pretende in `Contents/Resources` i font del nastro, che ora il bundle di Doggystyle contiene (editor, `fairy_ui_add_tape_fonts`): il pacchetto `Doggystyle-0.1.0-linux.zip` (bundle, `LICENSE`, `THIRD_PARTY.md`, `LICENSES/`) si costruisce e i test di `tools/release` lo pretendono (accettato con font e licenze, rifiutato senza). Il primo tag `doggystyle-v*` resta all'utente, dopo le prove in host.
 - **Livello con tempi non di default (da valutare a orecchio, 2026-12-10):** la compensazione di Slap è statica; entro ±3 dB con attacco e rilascio di default, agli estremi dei tempi lo scarto misurato va da -1,2 a +5,2 dB (Thump: da -1,5 a +3,0 dB).

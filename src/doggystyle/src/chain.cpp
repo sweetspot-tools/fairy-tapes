@@ -45,10 +45,24 @@ void Chain::setParams(const double* p) {
   parallel_.setParams(toParallelParams(p));
 }
 
+namespace {
+float peakOf(const float* x, int n, float peak) {
+  for (int i = 0; i < n; ++i) {
+    const float a = std::fabs(x[i]);
+    if (a > peak) peak = a;   // false for NaN
+  }
+  return peak;
+}
+}  // namespace
+
 void Chain::process(float* left, float* right, int numSamples) {
+  inputPeak_[0] = inputPeak_[1] = 0.0f;
   const int capacity = static_cast<int>(dry_[0].size());
-  if (capacity == 0 || active_.restsAt(0.0f))
-    return;   // not prepared, or bypassed: the buffers stay as they are
+  if (capacity == 0 || active_.restsAt(0.0f)) {
+    inputPeak_[0] = peakOf(left, numSamples, 0.0f);   // not prepared, or bypassed: the buffers stay as they are
+    inputPeak_[1] = peakOf(right, numSamples, 0.0f);
+    return;
+  }
   for (int offset = 0; offset < numSamples; offset += capacity)
     processChunk(left + offset, right + offset, std::min(capacity, numSamples - offset));
 }
@@ -61,6 +75,8 @@ void Chain::processChunk(float* left, float* right, int numSamples) {
     left[i] = sane(left[i]) * gain;
     right[i] = sane(right[i]) * gain;
   }
+  inputPeak_[0] = peakOf(left, numSamples, inputPeak_[0]);   // after the INPUT gain: the IN meter
+  inputPeak_[1] = peakOf(right, numSamples, inputPeak_[1]);
   parallel_.process(left, right, numSamples);
   if (namOn_) {
     nam_.setSampleRate(sampleRate_);   // free while unchanged

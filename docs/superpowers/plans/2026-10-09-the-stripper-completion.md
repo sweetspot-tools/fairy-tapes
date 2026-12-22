@@ -437,3 +437,17 @@ Due correzioni separate, in due commit (la prima in `shared/ui`, la seconda nel 
 - [x] `kNamEnabled = false` e `namStageOn` in `src/params.h`; `processor.cpp`, `ui/back_content.h`, `ui/back_panel.h`, `ui/model_strip.*`, `ui/editor.cpp`.
 - [x] Preview (interruttore NAM spento e attenuato, striscia `No model`, MANAGE... disabilitato), `panel.png` rigenerata, README.
 
+
+### Task 24 (2026-12-21): correzioni segnalate dall'utente (spec §11, "Correzioni del 2026-12-21")
+
+- [x] Retro: `BackView` e `ModelBrowser` su `onMouseDownEvent` (`shared/ui`); test `test_back_view_routes_frame_events_to_children` con eventi veri, visto fallire.
+- [x] Compressione CHAN: niente `prepareChannel()` a ogni blocco; `CompressionStub` prepara il motore che entra (`markChannelIdle` al bypass, all'attivazione e al Bypass globale); test `test_channel_compressors_keep_state_across_blocks`, visto fallire per i tre modi.
+- [x] POUND predefinito 0 (`kDefaultLimiterPound`, tabella congelata aggiornata di proposito), stati < v8 a `kLegacyLimiterPound` 0,5.
+- [x] HIGH PASS logaritmico (`eqNormToHPFFreq`, `eqHPFFreqToNorm`), stato v14 con conversione dei valori vecchi; test in `test_params.cpp` e `test_state.cpp`.
+- [x] Meter IN dopo INPUT (`processor.cpp`); test `test_input_meter_follows_the_input_knob`, visto fallire. ROUTING, preview, immagini, README, `docs/CONTROLS.md`.
+- [x] Sidechain `kAux` spento all'avvio, letto solo quando l'host lo attiva; test `test_unrouted_sidechain_does_not_key_the_compressor`, visto fallire.
+- [x] AMOUNT tarato: soglie distribuite sulla corsa, recupero automatico su rumore rosa a −18 dBFS RMS (`compression_stub.cpp`, ritarato dal seno su richiesta dell'utente); test `test_compress_amount_keeps_the_reference_level`, visto fallire.
+- [x] DRUMS feed-forward con rapporto da 4:1 a 20:1 lungo AMOUNT; test `test_drums_ratio_grows_with_amount`, visto fallire.
+- [x] Trasformatori con il polo esatto alla frequenza del profilo (`shared/hardware_emulation`); test `hardware_emulation_tests`, visto fallire.
+- [x] HIGH PASS fuori a 20 Hz, aperto progressivamente da 30 Hz; test `test_fourkeq_hpf_opens_at_the_bottom`, visto fallire.
+- [ ] Prova d'ascolto in un host (VOICE e DRUMS con AMOUNT basso, corsa dell'HIGH PASS, retro cliccabile), build Windows e macOS.

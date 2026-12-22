@@ -317,3 +317,9 @@ Spec della suite `docs/superpowers/specs/2026-12-18-common-prefs-design.md`, pia
 - **Copertura della spec del GUI:** §2-3 struttura e decisioni → Task 1-12; §4 pannello e controlli → Task 4, 5, 8; §5 dati di visualizzazione → Task 2, 9; §6 stato v2 e preferenze → Task 3, 6, 10, 11; §7 tabella unica → Task 1, 5, 12; §8 retro → Task 11, 12; §9 test e render → in ogni task e Task 7, 13; §10 rischi (VSTGUI pesante, parametri nascosti) → vincoli globali e Task 2, 7; §11 decisioni aperte (finestra scope fissa, confronto manuale) → Task 9 e 13.
 - **Coerenza dei tipi:** `Decor` (Task 3) usato da Task 6 (`layoutFromSeed`), 10 e 11; `ModeRow`/`modeRow` (Task 1) usati da Task 5 e 12; `DisplayID`, `displayNorms` (Task 2) usati da Task 9; `kControls`/`ControlSpec` (Task 4) usati da Task 5, 8, 9; `Prefs` (Task 6) usato da Task 10 e 11.
 - **Soglie e coordinate:** le coordinate dei controlli vengono dalla preview; i test del Task 4 fissano invarianti (parametri legati una volta, rettangoli dentro i riquadri, nessuna sovrapposizione), non i pixel.
+
+### Nota (2026-12-21): meter IN dopo INPUT (spec del GUI §11)
+
+- [x] `engine.cpp`: picchi e CLIP IN dopo il gain d'ingresso (con il Bypass verso l'ingresso com'è); test visto fallire, poi verde.
+- [x] ROUTING (editor e preview), `routing.png`, README.
+- [x] Retro cliccabile in un host: correzione comune di `BackView` (`shared/ui`, piano dello Stripper Task 24).

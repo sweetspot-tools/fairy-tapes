@@ -37,7 +37,7 @@ and two tapes. The NAM box is dimmed: NAM is disabled for now.*
    Non-finite samples (NaN, infinity) become silence.
 2. **Slap and Thump.** Two compressors in parallel, each with its own gain-reduction row on the panel. **Detector HP**
    filters only what both of them listen to (a control signal, the dashed line), never the audio.
-3. **Blend.** Constant-power balance between the two branches (SLAP to THUMP).
+3. **Blend.** Balance between the two branches (SLAP to THUMP). The gains add up to one, so the middle plays at the level of the ends.
 4. **Mix.** Dry/compressed balance: the dry signal is taken after Input.
 5. **NAM.** An optional Neural Amp Modeler stage. With the IN button off, with no model or after a load error it passes
    the signal through unchanged. Disabled for now: the stage is always skipped.

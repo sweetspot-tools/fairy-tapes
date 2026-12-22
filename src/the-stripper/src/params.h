@@ -6,6 +6,7 @@
 #pragma once
 
 #include "pluginterfaces/vst/vsttypes.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -131,7 +132,8 @@ constexpr Steinberg::Vst::ParamValue kDefaultEqSaturation = 0.0;
 constexpr Steinberg::Vst::ParamValue kDefaultDriveAmount = 0.0;   // unity (coloration only)
 
 // Limiter / Gate defaults (match the values that were hard-coded in the processor before they became parameters)
-constexpr Steinberg::Vst::ParamValue kDefaultLimiterPound = 0.5;
+constexpr Steinberg::Vst::ParamValue kDefaultLimiterPound = 0.0;   // limiter at rest on a new instance (2026-12-21; was 0.5)
+constexpr Steinberg::Vst::ParamValue kLegacyLimiterPound = 0.5;    // what the processor used before POUND was a parameter (states < v8)
 constexpr Steinberg::Vst::ParamValue kDefaultGateThreshold = 0.0;
 constexpr Steinberg::Vst::ParamValue kDefaultDriveNamOn = 1.0;   // NAM on, as before the switch existed
 
@@ -209,9 +211,24 @@ inline double driveAmountToLinear(Steinberg::Vst::ParamValue norm) {
 }
 
 // 4K-EQ: normalized 0..1 <-> frequency / gain / Q
+// HIGH PASS: 20..500 Hz on a logarithmic taper since state v14 (2026-12-21): 100 Hz at the middle of the knob. The linear
+// taper it had before put 116 Hz at a fifth of the travel, so the first touch already cut hard.
+constexpr double kHpfMinHz = 20.0;
+constexpr double kHpfMaxHz = 500.0;
 inline float eqNormToHPFFreq(Steinberg::Vst::ParamValue n) {
-  if (n <= 0.0) return 20.0f;
-  return 20.0f + static_cast<float>(n) * (500.0f - 20.0f);
+  if (!(n > 0.0)) return static_cast<float>(kHpfMinHz);
+  if (n >= 1.0) return static_cast<float>(kHpfMaxHz);
+  return static_cast<float>(kHpfMinHz * std::pow(kHpfMaxHz / kHpfMinHz, n));
+}
+inline Steinberg::Vst::ParamValue eqHPFFreqToNorm(double hz) {
+  if (!(hz > kHpfMinHz)) return 0.0;
+  if (hz >= kHpfMaxHz) return 1.0;
+  return std::log(hz / kHpfMinHz) / std::log(kHpfMaxHz / kHpfMinHz);
+}
+// The value a state before v14 stored (linear taper) as the value of the same frequency today.
+inline Steinberg::Vst::ParamValue eqHPFNormFromLinearTaper(Steinberg::Vst::ParamValue linear) {
+  const double n = std::isfinite(linear) ? std::clamp(linear, 0.0, 1.0) : 0.0;
+  return eqHPFFreqToNorm(kHpfMinHz + n * (kHpfMaxHz - kHpfMinHz));
 }
 inline float eqNormToLPFFreq(Steinberg::Vst::ParamValue n) {
   if (n >= 1.0) return 20000.0f;

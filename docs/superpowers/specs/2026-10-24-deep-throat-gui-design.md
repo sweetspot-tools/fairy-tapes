@@ -110,6 +110,8 @@ Template fisso (quello di `stripper_rack.html`, vedi `DESIGN_SYSTEM.md`; il retr
 
 ## 11. Decisioni aperte
 
+- **Meter IN dopo INPUT (regola comune dell'utente, 2026-12-21, fatta):** il picco e il CLIP IN si leggono dopo il gain d'ingresso; con il Bypass seguono la dissolvenza verso l'ingresso com'è (il gain è fuori). ROUTING: IN METER e CLIP IN tra INPUT e DELAY, il Bypass parte dalla presa prima di INPUT (preview, editor, `routing.png`). Test in `test_deep_throat.cpp` (`test_display_peaks_and_clip`) e `test_ui.cpp`. Supera le voci del 2026-11-02 sul meter all'ingresso grezzo.
+
 Da decidere con l'utente (emerse durante l'implementazione):
 
 - **Viti sul retro della preview:** il retro della preview disegna le quattro viti, il template condiviso no (l'editor segue il template). È l'unica differenza rimasta tra retro della preview e template (verificato il 2026-12-03: SETTINGS con SIZE, posizione dei link, LEGEND di ROUTING e riquadro DEEP THROAT di CREDITS coincidono). Togliere le viti dalla preview o aggiungerle al template condiviso.

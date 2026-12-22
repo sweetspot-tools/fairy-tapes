@@ -126,6 +126,14 @@ void test_eqNormToHPFFreq() {
   ASSERT_APPROX(eqNormToHPFFreq(0.0), 20.0f);
   ASSERT_APPROX(eqNormToHPFFreq(1.0), 500.0f);
   ASSERT_TRUE(eqNormToHPFFreq(0.5) > 20.0f && eqNormToHPFFreq(0.5) < 500.0f);
+  // Logarithmic taper (2026-12-21): the middle of the knob is 100 Hz, the geometric middle of 20..500. The linear one put
+  // 116 Hz at a fifth of the travel, so the first touch already cut the bass hard.
+  ASSERT_APPROX_EPS(eqNormToHPFFreq(0.5), 100.0f, 0.01f);
+  ASSERT_APPROX_EPS(eqNormToHPFFreq(0.2), 20.0f * std::pow(25.0f, 0.2f), 0.01f);   // about 38 Hz
+  for (double f : {20.0, 45.0, 100.0, 250.0, 500.0})
+    ASSERT_APPROX_EPS(eqNormToHPFFreq(eqHPFFreqToNorm(f)), static_cast<float>(f), 0.01f);
+  ASSERT_APPROX_EPS(eqHPFFreqToNorm(10.0), 0.0, 1e-12);   // clamped to the range
+  ASSERT_APPROX_EPS(eqHPFFreqToNorm(900.0), 1.0, 1e-12);
 }
 
 void test_eqNormToLPFFreq() {
@@ -543,6 +551,18 @@ void test_fourkeq_hpf_passband_is_flat() {
   ASSERT_APPROX_EPS(fourkHpfGainDb(20.0f, 5000.0), 0.0, 0.3);
   ASSERT_TRUE(fourkHpfGainDb(200.0f, 50.0) < -12.0);   // well below the corner: cut
   ASSERT_APPROX_EPS(fourkHpfGainDb(200.0f, 2000.0), 0.0, 0.3);
+}
+
+void test_fourkeq_hpf_opens_at_the_bottom() {
+  // At rest (20 Hz, the default) the HPF left 30 Hz 4 dB down and 60 Hz 1 dB down: not neutral. Like the low pass at the top,
+  // it now opens over the bottom of its travel (30 to 20 Hz) and is out exactly at 20 Hz.
+  ASSERT_APPROX_EPS(fourkHpfGainDb(20.0f, 30.0), 0.0, 0.01);
+  ASSERT_APPROX_EPS(fourkHpfGainDb(20.0f, 60.0), 0.0, 0.01);
+  ASSERT_TRUE(fourkHpfGainDb(20.5f, 40.0) >= fourkHpfGainDb(25.0f, 40.0));
+  ASSERT_TRUE(fourkHpfGainDb(25.0f, 40.0) >= fourkHpfGainDb(29.0f, 40.0));
+  ASSERT_TRUE(fourkHpfGainDb(20.5f, 40.0) > -0.1);
+  ASSERT_APPROX_EPS(fourkHpfGainDb(29.9f, 40.0), fourkHpfGainDb(30.0f, 40.0), 0.3);   // no step where the opening ends
+  ASSERT_TRUE(fourkHpfGainDb(30.0f, 40.0) < -2.0);                                    // above it, the real corner
 }
 
 // ---------------------------------------------------------------------------
@@ -1377,6 +1397,7 @@ int main() {
   RUN_TEST(test_fourkeq_new_sample_rate_redesigns_the_filters);
   RUN_TEST(test_fourkeq_hpf_attenuates_dc);
   RUN_TEST(test_fourkeq_hpf_passband_is_flat);
+  RUN_TEST(test_fourkeq_hpf_opens_at_the_bottom);
   RUN_TEST(test_fourkeq_filters_only_with_the_bands_out);
   RUN_TEST(test_gate_threshold_text_matches_the_dsp);
 

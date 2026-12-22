@@ -10,3 +10,7 @@
 add_library(hardware_emulation INTERFACE)
 target_compile_features(hardware_emulation INTERFACE cxx_std_20)
 target_include_directories(hardware_emulation INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+add_executable(hardware_emulation_tests tests/test_transformer.cpp)
+target_link_libraries(hardware_emulation_tests PRIVATE hardware_emulation)
+add_test(NAME hardware_emulation_tests COMMAND hardware_emulation_tests)

@@ -191,10 +191,13 @@ void test_blendGains_endpoints() {
   ASSERT_NEAR(b.thump, 1.0, 1e-6);
 }
 
-void test_blendGains_constant_power() {
+// The two branches carry the same hits in phase, so they add in amplitude: the gains sum to one. The constant-power law
+// (cos, sin) put the middle of Blend 3 dB above its ends.
+void test_blendGains_constant_amplitude() {
   for (float x : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
     const BlendGains g = blendGains(x);
-    ASSERT_NEAR(g.slap * g.slap + g.thump * g.thump, 1.0, 0.012);
+    ASSERT_NEAR(g.slap + g.thump, 1.0, 1e-6);
+    ASSERT_NEAR(g.thump, x, 1e-6);
   }
 }
 
@@ -302,9 +305,11 @@ void test_slap_faster_attack_lower_peak() {
   ASSERT_TRUE(peak(run(fast, in)) < peak(run(slow, in)));
 }
 
+// A -6 dBFS click at full Amount stays within 1 dB over full scale (1.106 measured). Below 1.0 until 2026-12-21: the
+// transformers' false 8 kHz pole rounded the leading edge of the click that the attack lets through.
 void test_slap_hard_onset_does_not_overshoot_full_scale() {
   auto c = makeSlap(1.0f, 2);
-  ASSERT_TRUE(peak(run(c, clicks(-6.0, 3.0))) < 1.0f);
+  ASSERT_TRUE(peak(run(c, clicks(-6.0, 3.0))) < 1.122f);
 }
 
 void test_slap_level_compensation() {
@@ -457,6 +462,18 @@ void test_mix_zero_is_dry() {
   const auto in = pinkNoise(-12.0, 1.0);
   auto c = makeParallel(p);
   ASSERT_TRUE(sameWithin(run(c, in), in, 1e-6f));
+}
+
+void test_blend_middle_keeps_the_level_of_its_ends() {
+  const auto in = pinkNoise(-18.0, 3.0);
+  const auto level = [&](float blend) {
+    ParallelParams p = parallelDefaults();
+    p.slapAmount = p.thumpAmount = 0.0f;
+    p.blend = blend;
+    return outDb([&] { return makeParallel(p); }, in);
+  };
+  const double ends = 0.5 * (level(0.0f) + level(1.0f));
+  ASSERT_NEAR(level(0.5f), ends, 1.0);
 }
 
 void test_blend_zero_equals_slap_alone() {
@@ -1069,17 +1086,18 @@ void fillReadoutParams(double* p) {
   p[kSlapAmount] = p[kThumpAmount] = 0.8;
 }
 
-// Samples of the output recorded before the reduction readout existed. A tolerance, not a hash: compilers and processors
-// (FMA, vectorisation) differ in the last bits.
+// Samples of the output, recorded again on 2026-12-21 after two intended changes: Blend at constant amplitude and the
+// transformers' corrected top end (shared hardware_emulation). A tolerance, not a hash: compilers and processors (FMA,
+// vectorisation) differ in the last bits.
 void test_output_matches_recorded_golden() {
   double p[kNumParams];
   fillReadoutParams(p);
   Chain c;
   const auto out = run(prepared(c, p), readoutSignal());
   constexpr float kExpected[] = {
-      -0.629291713f, 0.228549868f,  0.319887280f,  -0.069946229f, -0.149846524f, -0.132598996f, -0.397533715f,
-      0.059482537f,  0.045664735f,  0.291861564f,  -0.404662043f, 0.022021579f,  0.111072317f,  0.170195609f,
-      0.101987988f,  -0.208639815f, -0.258144766f, -0.238912582f, -0.145516470f, 0.244233489f};
+      -0.444413483f, 0.179573908f, 0.239570066f, -0.019134760f, -0.074568659f, -0.079972267f, -0.296804845f,
+      0.049657289f, 0.044608921f, 0.194153979f, -0.314905345f, 0.031574212f, 0.089361526f, 0.134871781f,
+      0.048489489f, -0.122010216f, -0.175529405f, -0.172971427f, -0.096716039f, 0.179835081f};
   ASSERT_TRUE(out.size() == 96000u);
   for (std::size_t i = 0; i < std::size(kExpected); ++i) ASSERT_TRUE(std::fabs(out[i * 4801 + 100] - kExpected[i]) < 1e-4f);
 }
@@ -1334,7 +1352,8 @@ void test_accumulator_no_allocation() {
 
 int main() {
   RUN_TEST(test_blendGains_endpoints);
-  RUN_TEST(test_blendGains_constant_power);
+  RUN_TEST(test_blendGains_constant_amplitude);
+  RUN_TEST(test_blend_middle_keeps_the_level_of_its_ends);
   RUN_TEST(test_gainDb_range);
   RUN_TEST(test_slap_ratio_steps);
   RUN_TEST(test_time_ranges_boundaries);

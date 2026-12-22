@@ -1,6 +1,6 @@
 // Doggystyle GUI: the ROUTING tab of the back (docs/DESIGN_SYSTEM.md, "Scheda ROUTING"; spec 2026-12-12 §7), transcribed call by
 // call from the approved preview (src/doggystyle/docs/mockups/doggystyle_rack.html, ROUTING tab) in the order of the audio
-// engine (chain.cpp): IN -> meter IN -> INPUT gain -> dry tap -> SLAP and THUMP in parallel (each with its own gain reduction),
+// engine (chain.cpp): IN -> INPUT gain -> meter IN -> dry tap -> SLAP and THUMP in parallel (each with its own gain reduction),
 // listening to the signal through the DETECTOR HP (a control line only, never audio) -> BLEND (constant-power crossfade) -> MIX
 // (dry from the tap) -> NAM (its IN switch drawn off, the default) -> OUTPUT gain -> meter OUT -> OUT; the global BYPASS goes from
 // the input to the output switch. One row at Y 204 (SLAP 54 px above, THUMP 54 px below). Pure, unit tested (tests/test_back.cpp).

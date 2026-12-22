@@ -50,7 +50,8 @@ public:
   void valueChanged(VSTGUI::CControl* control) override;
 
   void drawBackgroundRect(VSTGUI::CDrawContext* context, const VSTGUI::CRect& updateRect) override;
-  VSTGUI::CMouseEventResult onMouseDown(VSTGUI::CPoint& where, const VSTGUI::CButtonState& buttons) override;
+  // The children get the click as usual; a click that none of them takes is still swallowed here.
+  void onMouseDownEvent(VSTGUI::MouseDownEvent& event) override;
 
 protected:
   ~ModelBrowser() override;

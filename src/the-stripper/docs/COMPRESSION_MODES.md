@@ -14,8 +14,10 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 | UI label (user-facing) | Multi-Comp mode | Typical use | Why this mapping |
 |-------------------------|-----------------|-------------|------------------|
 | **Voice**               | Vintage Opto (LA-2A) | Vocals, smooth leveling | Program-dependent attack/release, gentle, musical. Classic vocal choice. |
-| **Drums**               | Vintage FET (1176)   | Drums, percussion, punch | Very fast attack, aggressive. Fits drums and transient-heavy material. |
+| **Drums**               | Vintage FET (1176)   | Drums, percussion, punch | Very fast attack, aggressive. The ratio grows with Amount, from 4:1 to 20:1. Fits drums and transient-heavy material. |
 | **Classic**             | Classic VCA (dbx 160)| Bass, punch, general | OverEasy soft knee, punchy; ideal for bass and all-round use. |
+
+**Amount** sets how hard the compressor works, not how loud it plays. Programme material at the reference level of −18 dBFS RMS comes out at its input level over the whole travel, in every character (automatic makeup, calibrated on pink noise). A steady tone, with much lower peaks, comes out louder. Louder parts come down, quieter parts come up. At 0% nothing compresses up to −6 dBFS.
 
 **Parameter:** One enum (or stepped) parameter **Compressor Mode** (Channel only), values 0…2 → Voice, Drums, Classic. In Mix bus mode the editor hides the three buttons and the processor ignores the parameter (its value is kept); the engine is always Bus.
 
@@ -41,7 +43,7 @@ So we always use the same Multi-Comp DSP; we only expose the modes that fit the 
 
 The plugin exposes a **stereo sidechain input** (second audio bus). When the host routes a signal to this bus (e.g. kick to duck the bass), the compressor uses that signal **only for envelope detection**; gain reduction is still applied to the main input. So you get classic sidechain ducking or “key” compression.
 
-- **Bus layout:** Main Input (stereo) + optional **Sidechain** (stereo). If the host uses only one input bus, detection is internal (main signal). If two input busses are active, the second is the sidechain.
+- **Bus layout:** Main Input (stereo) + optional **Sidechain** (stereo aux bus, off by default). The compressor listens to the sidechain only while the host has the bus switched on, that is while something is routed to it. Otherwise detection is internal (main signal), even if the host passes a silent sidechain buffer.
 - **All four engines** (Opto, FET, VCA, Bus) support external sidechain: when sidechain is present, detection is driven by the sidechain; when not connected, detection uses the main input.
 - **Bus engine:** External sidechain is high-pass filtered at 60 Hz (same as internal detection) for consistent behaviour.
 

@@ -633,9 +633,9 @@ var RT=(function(){
   return {ln:ln,arrow:arrow,arrowUp:arrowUp,arrowDown:arrowDown,arrowLeft:arrowLeft,dot:dot,ring:ring,jack:jack,amp:amp,block:block,inSwitch:inSwitch,tap:tap,conn:conn};})();
 box(24,102,952,388,'SIGNAL FLOW','top');
 (function(){var Y1=178,YD=300,Y2=424,L=RT.ln;
-  /* row 1: input meter and clip (raw input), input gain, lookahead delay, rider, breath, eq, de-ess (engine.cpp) */
-  RT.jack(60,Y1,'IN L · R');L('M69 '+Y1+' H112');RT.tap(86,Y1,36,'IN METER','CLIP IN');RT.dot(102,Y1);
-  RT.amp(112,Y1,'INPUT');L('M140 '+Y1+' H172');RT.dot(154,Y1);
+  /* row 1: input gain, input meter and clip (after the gain), lookahead delay, rider, breath, eq, de-ess (engine.cpp) */
+  RT.jack(60,Y1,'IN L · R');L('M69 '+Y1+' H84');RT.dot(76,Y1);
+  RT.amp(84,Y1,'INPUT');L('M112 '+Y1+' H172');RT.tap(128,Y1,36,'IN METER','CLIP IN');RT.dot(154,Y1);
   RT.block(172,250,Y1,44,'DELAY',['LOOKAHEAD','MIX ONLY']);L('M250 '+Y1+' H268');
   L('M280 '+Y1+' H284');RT.block(284,364,Y1,44,'RIDER',['GAIN']);RT.inSwitch(268,Y1,382,140);L('M364 '+Y1+' H396');
   L('M408 '+Y1+' H412');RT.block(412,492,Y1,44,'BREATH',['REDUCER']);RT.inSwitch(396,Y1,510,140);L('M492 '+Y1+' H524');
@@ -653,7 +653,7 @@ box(24,102,952,388,'SIGNAL FLOW','top');
   RT.block(380,460,350,36,'MAX',['LOOKAHEAD']);L('M430 332 V207',true);RT.arrowUp(430,200);
   L('M400 332 V278 H342',true);RT.arrowLeft(335,278);txt('HOLD ON BREATH',372,272,8,DIMW,'middle',800);
   /* global BYPASS: the raw input, delayed, straight to the output switch */
-  L('M102 '+Y1+' V120 H958 V360 H700 V'+(Y2-16.6));txt('BYPASS',300,114,9,DIMW,'middle',800);txt('output = input, delayed by the lookahead',950,352,9,DIMW,'end',700);
+  L('M76 '+Y1+' V120 H958 V360 H700 V'+(Y2-16.6));txt('BYPASS',300,114,9,DIMW,'middle',800);txt('output = input, delayed by the lookahead',950,352,9,DIMW,'end',700);
   /* row 2: comp, tone, listen, output */
   RT.conn(60,Y2,'A');L('M70 '+Y2+' H90');
   L('M102 '+Y2+' H106');RT.block(106,236,Y2,48,'COMP',['RATIO · DIST','SC HPF ON DETECTOR']);RT.inSwitch(90,Y2,254,390);L('M236 '+Y2+' H290');RT.tap(270,Y2,26,'GR');

@@ -195,15 +195,15 @@ Steinberg::tresult PLUGIN_API Processor::process(Steinberg::Vst::ProcessData& da
     clearClipsRequested_ = false;
     clearClipsAck_ = true;
   }
-  // The input is read before the chain runs: hosts may hand the same buffers for input and output.
   DisplayValues block{{kDisplayFloorDb, kDisplayFloorDb}, {kDisplayFloorDb, kDisplayFloorDb}, 0.f, 0.f, false, false};
   float peak = 0.0f;
-  for (int c = 0; c < 2; ++c) {
-    scan(in->channelBuffers32[c], data.numSamples, peak, block.clipIn);
-    block.inPeakDb[c] = peakDb(peak);
-  }
   chain_.setParams(params_);
   chain_.process(out.channelBuffers32[0], out.channelBuffers32[1], data.numSamples);
+  for (int c = 0; c < 2; ++c) {   // IN meter and IN clip: after the INPUT knob (the chain measures it there)
+    const float in = chain_.inputPeak(c);
+    block.inPeakDb[c] = peakDb(in);
+    block.clipIn = block.clipIn || in >= 1.0f;
+  }
   for (int c = 0; c < 2; ++c) {
     scan(out.channelBuffers32[c], data.numSamples, peak, block.clipOut);
     block.outPeakDb[c] = peakDb(peak);

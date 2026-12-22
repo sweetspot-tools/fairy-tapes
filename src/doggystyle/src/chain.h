@@ -26,6 +26,10 @@ public:
   /// The largest reduction of each branch since the last call; starts over from 0. Audio thread only.
   BranchReduction takeReductionDb() { return parallel_.takeReductionDb(); }
 
+  /// The largest |sample| of channel c (0 L, 1 R) after the INPUT gain in the last process() call: what the IN meter and
+  /// the IN clip LED read (all the suite, 2026-12-21). Bypassed, the gain is out and it is the input as it came.
+  float inputPeak(int c) const { return inputPeak_[c & 1]; }
+
   Shared::DSP::NamDrive& nam() { return nam_; }
 
 private:
@@ -37,6 +41,7 @@ private:
   DSP::Ramp inputGain_, outputGain_;
   DSP::Ramp active_;                 // 1 = processing, 0 = bypassed
   std::vector<float> dry_[2];        // the untouched input while crossfading into or out of bypass
+  float inputPeak_[2] = {0.0f, 0.0f};
   float namDrive_ = 0.0f;
   bool namOn_ = false;
 };

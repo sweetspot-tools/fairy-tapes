@@ -21,7 +21,7 @@ public:
     this->numChannels = numChannels;
     const float dcCutoff = 10.0f;
     dcBlockerCoeff = 1.0f - (6.283185f * dcCutoff / static_cast<float>(sampleRate));
-    updateHFRolloff(20000.0f);
+    updateHFRolloff(profile.highFreqRolloff);   // the profile's, also when it was set before prepare()
     reset();
   }
 
@@ -71,14 +71,16 @@ private:
   float dcBlockerCoeff = 0.999f;
   float dcBlockerX1[2] = {0.0f, 0.0f};
   float dcBlockerY1[2] = {0.0f, 0.0f};
-  float hfRolloffCoeff = 0.99f;
+  float hfRolloffCoeff = 0.5f;   // 1 - exp(-2 pi fc / fs)
   float hfFilterState[2] = {0.0f, 0.0f};
   float lastSample[2] = {0.0f, 0.0f};
   float hfEstimate[2] = {0.0f, 0.0f};
 
+  // One pole placed exactly (impulse invariant): it follows the analog pole up to the top octave, with no zero at Nyquist
+  // to crush it (a bilinear pole took 13 dB at 20 kHz from two transformers at 48 kHz). The old w / (w + 1) coefficient held
+  // only far below Nyquist and put a "20 kHz" pole near 8 kHz at 48 kHz.
   void updateHFRolloff(float cutoffFreq) {
-    float w = 6.283185f * cutoffFreq / static_cast<float>(sampleRate);
-    hfRolloffCoeff = w / (w + 1.0f);
+    hfRolloffCoeff = static_cast<float>(1.0 - std::exp(-6.283185307179586 * cutoffFreq / sampleRate));
   }
 
   float estimateHighFrequencyContent(float input, int channel) {

@@ -367,6 +367,23 @@ void checkDisplay(IPluginFactory* f) {
     // Written about once per 16 ms: 40 blocks of 256 samples (213 ms) -> 14 writes, not 40.
     if (out.has(kMeterInL)) CHECK(out.written[kMeterInL].size() >= 10 && out.written[kMeterInL].size() <= 16);
   }
+  {  // The IN meter and the IN clip LED read the line after the INPUT knob (all the suite, 2026-12-21), not the raw input.
+    Plug p(f);
+    if (!p.comp || !p.proc) return;
+    p.start();
+    Changes input;
+    input.q.id = FairyTapes::Doggystyle::kInput;
+    input.q.value = 1.0;   // +kGainRangeDb
+    OutChanges out;
+    const auto in = sineAt(0.5, kBlock);   // -6 dBFS before the knob
+    p.run(in, &input, &out);
+    for (int b = 0; b < 40; ++b) p.run(in, nullptr, &out);
+    const double expected = (-6.0 + kGainRangeDb + 60.0) / 66.0;
+    if (out.has(kMeterInL) && std::fabs(out.last(kMeterInL) - expected) >= 0.03)
+      std::fprintf(stderr, "  IN meter at INPUT max: %g, expected %g\n", out.last(kMeterInL), expected);
+    CHECK(out.has(kMeterInL) && std::fabs(out.last(kMeterInL) - expected) < 0.03);
+    CHECK(out.has(kClipIn) && out.last(kClipIn) == 1.0);   // 0.5 x +12 dB is over 0 dBFS
+  }
 }
 
 void checkClearClips(IPluginFactory* f) {
@@ -425,7 +442,10 @@ void checkClipsSticky(IPluginFactory* f) {
   const auto hot = tone(kBlock, 2.0f);
   const auto quiet = tone(kBlock, 0.01f);
   OutChanges out;
-  p.run(quiet, nullptr, &out);
+  Changes dry;   // Mix 0: the +6 dBFS block reaches the output as it is and clips it (the compressed branches hold it below)
+  dry.q.id = kMix;
+  dry.q.value = 0.0;
+  p.run(quiet, &dry, &out);
   p.run(hot, nullptr, &out);
   const std::size_t afterHot = out.written[kClipIn].size();
   for (int b = 0; b < 18; ++b) p.run(quiet, nullptr, &out);   // 6 more writes with nothing clipping
@@ -435,7 +455,7 @@ void checkClipsSticky(IPluginFactory* f) {
   bool held = in.size() > afterHot;
   for (std::size_t i = afterHot; i < in.size(); ++i) held = held && in[i] == 1.0;
   CHECK(held);
-  CHECK(!outc.empty() && outc.back() == 1.0);   // the hot block clips the output too (+6 dBFS in, unity chain)
+  CHECK(!outc.empty() && outc.back() == 1.0);   // the hot block clips the output too (+6 dBFS in, dry at the output)
   for (std::size_t i = 1; i < outc.size(); ++i) CHECK(outc[i - 1] != 1.0 || outc[i] == 1.0);   // never drops back by itself
 
   Changes clear;
