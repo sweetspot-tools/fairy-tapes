@@ -2,6 +2,13 @@
 # Build from this directory: mkdir build && cd build && cmake .. && cmake --build .
 
 cmake_minimum_required(VERSION 3.25)
+
+# macOS: universal binaries (Apple Silicon and Intel) that run from macOS 11. Must stay before project(), which would
+# otherwise default both to the build machine. Override with -D (e.g. -DCMAKE_OSX_ARCHITECTURES=arm64 for a faster
+# local build). Ignored on the other systems.
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+
 project(FairyTapes VERSION 1.0.0 LANGUAGES CXX)
 
 # VSTGUI enables Objective-C++ only inside its own directory; the plugin targets

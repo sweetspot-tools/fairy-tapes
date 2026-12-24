@@ -44,6 +44,8 @@ To install, copy the `.vst3` bundle into your host's VST3 folder:
 | macOS | `~/Library/Audio/Plug-Ins/VST3` (or `/Library/Audio/Plug-Ins/VST3`) |
 | Linux | `~/.vst3` (or `/usr/lib/vst3`) |
 
+The macOS builds are universal (Apple Silicon and Intel) and need macOS 11 or newer.
+
 On Linux the editors embed only in X11 windows: the host must run on X11 or XWayland.
 
 ## Getting the sources
@@ -91,6 +93,9 @@ path of The Stripper):
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGPU_NAM_DISABLE_CUDA=ON
 cmake --build build --config Release -j2 --target hotline
 ```
+
+On macOS the build is universal by default; add `-DCMAKE_OSX_ARCHITECTURES=arm64` (or `x86_64`) to build one architecture
+faster.
 
 Targets: `the_stripper`, `pillow_talk`, `hotline`, `deep_throat`, `happy_ending`, `doggystyle`. Each bundle is written to `dist/`
 (`TheStripper.vst3`, `PillowTalk.vst3`, `Hotline.vst3`, `DeepThroat.vst3`, `HappyEnding.vst3`, `Doggystyle.vst3`). Building every target

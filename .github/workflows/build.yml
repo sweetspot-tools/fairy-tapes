@@ -87,6 +87,18 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel 3
 
+      # The bundles must run on Apple Silicon and Intel, from macOS 11 (set in the root CMakeLists.txt).
+      - name: Check architectures and minimum macOS version
+        if: matrix.os == 'macos-latest'
+        run: |
+          for bundle in TheStripper PillowTalk Hotline DeepThroat HappyEnding Doggystyle; do
+            bin="dist/$bundle.vst3/Contents/MacOS/$bundle"
+            lipo -info "$bin"
+            lipo "$bin" -verify_arch arm64 x86_64
+            minos=$(otool -arch all -l "$bin" | awk '$1 == "minos" { print $2 }' | sort -u)
+            [ "$minos" = 11.0 ] || { echo "::error::$bundle: minimum macOS is '$minos', expected 11.0"; exit 1; }
+          done
+
       # The release workflow publishes only commits of master whose Build run is green: these tests are that gate.
       # The render smoke tests are left out: their developer tools are not built by default (CTest reports "Not Run").
       - name: Test (Linux, under a virtual X server for the editor tests)
