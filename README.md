@@ -134,15 +134,23 @@ One GitHub release per plug-in, built by [.github/workflows/release.yml](.github
 - **Tag:** `<plugin>-v<MAJOR.MINOR.PATCH>`, with `<plugin>` the folder under `src/` (`the-stripper-v1.2.0`,
   `happy-ending-v1.0.0`), pushed on a commit that is on `master`.
 - **Version:** the tag must match `project(<Bundle> VERSION x.y.z)` in `src/<plugin>/CMakeLists.txt` and the string in
-  `src/<plugin>/src/version.h`; raise both in the same commit before tagging.
+  `src/<plugin>/src/version.h`. The script below keeps the three aligned.
 - **Assets:** one zip per platform, `<Bundle>-<version>-<platform>.zip` with `<platform>` = `windows`, `macos` or
   `linux` (`TheStripper-1.2.0-windows.zip`). Each holds the `.vst3` bundle, `LICENSE`, `THIRD_PARTY.md` and `LICENSES/`.
   The Sweetspot Tools website builds its download buttons from these names, so the workflow refuses any other name.
 
+Releases are made only with [tools/release/release.sh](tools/release/release.sh). Do not create or push the tags by hand.
+
 ```bash
-git tag the-stripper-v1.2.0 master
-git push origin the-stripper-v1.2.0
+tools/release/release.sh --all --dry-run  # show the current and the proposed versions, change nothing
+tools/release/release.sh the-stripper     # one plug-in, or --all for every plug-in with something new
 ```
+
+1. On `pre-release`, the script proposes the version from the commits, writes it to the two files and commits.
+2. Push `pre-release` and merge it into `master`.
+3. When the Build on `master` is green, run the script again. It asks whether the plug-in was tried in a host, then creates
+   and pushes the tag, which starts the release workflow.
+4. Merge `master` back into `pre-release`.
 
 The naming rule and the packing live in [tools/release/release.py](tools/release/release.py) (tests:
 `python -m pytest tools/release`). macOS builds are not signed or notarized yet.
